@@ -8,6 +8,13 @@ k-NN fit falls towards zero whatever the surrogate has actually learned.
 
 from __future__ import annotations
 
+# Run as a bare script by ROSE, so make sibling imports work without the
+# caller having to set PYTHONPATH.
+import sys as _sys
+from pathlib import Path as _Path
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))
+
 import numpy as np
 from _common import ACL_OUT, load, parse_args
 from sim import respond

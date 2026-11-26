@@ -7,6 +7,13 @@ to steer on.
 
 from __future__ import annotations
 
+# Run as a bare script by ROSE, so make sibling imports work without the
+# caller having to set PYTHONPATH.
+import sys as _sys
+from pathlib import Path as _Path
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))
+
 from _common import SIM_OUT, TRAIN_OUT, load, parse_args, save
 from sklearn.metrics import mean_squared_error
 from sklearn.neighbors import KNeighborsRegressor

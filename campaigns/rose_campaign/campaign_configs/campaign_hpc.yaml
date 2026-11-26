@@ -25,7 +25,7 @@ budget:
 
 rose:
   metric_name: mean_squared_error_mse
-  mse_threshold: 0.02
+  mse_threshold: 0.001
   max_iter: 20
   parallel_learners: 4
   n_labeled: 2000

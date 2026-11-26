@@ -92,7 +92,7 @@ class RoseConfig:
         root = Path(os.path.expanduser(self.run_dir)) if self.run_dir else HERE / "runs"
         return root.joinpath(*parts)
 
-    def task_cmd(self, script: str, workdir: Path | str, **kwargs: Any) -> str:
+    def task_cmd(self, script: str, default_workdir: Path | str, **kwargs: Any) -> str:
         """A shell command for one ROSE task.
 
         `kwargs` are ROSE's per-task keyword arguments; they arrive as either
@@ -101,20 +101,25 @@ class RoseConfig:
         """
         # A LearnerConfig may carry its own workdir, so that parallel learners
         # inside one workflow do not share state; it wins over the default.
+        # The parameter is named default_workdir because ROSE passes the
+        # LearnerConfig kwargs through verbatim: a parameter called workdir
+        # would be given two values and raise before this body ran.
         override = kwargs.pop("workdir", None) or kwargs.pop("--workdir", None)
         argv = [
             self.interpreter,
             str(self.tasks_dir / f"{script}.py"),
             "--workdir",
-            str(override or workdir),
+            str(override or default_workdir),
         ]
         for key, value in kwargs.items():
             if value is None:
                 continue
             flag = key if key.startswith("--") else f"--{key}"
             argv += [flag, str(value)]
-        # PYTHONPATH so the task scripts can import their _common helper.
-        return f"PYTHONPATH={shlex.quote(str(self.tasks_dir))} " + shlex.join(argv)
+        # A plain argv: an env-var prefix would only work if the command were
+        # run through a shell, and the task scripts put their own directory on
+        # sys.path instead of relying on PYTHONPATH.
+        return shlex.join(argv)
 
     def learner_configs(self, workdir: Path) -> list[Any]:
         """One LearnerConfig per parallel learner, each with its own directory.
@@ -141,6 +146,10 @@ class RoseConfig:
                     active_learn=TaskConfig(
                         kwargs={"workdir": str(own), "batch": self.batch, "noise": self.noise}
                     ),
+                    # The criterion too, or it reads the workflow's base
+                    # directory while the learner wrote into its own and the
+                    # run dies on a missing acl_output.pkl.
+                    criterion=TaskConfig(kwargs={"workdir": str(own)}),
                 )
             )
         return configs

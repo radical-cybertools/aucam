@@ -38,7 +38,11 @@ class RoseController(CampaignController):
         self.experiment = experiment
         self.best_mse: dict[str, float] = {}  # workflow type → best seen
         self.converged: list[str] = []  # workflow ids that reached the bar
-        self.completed = 0
+        # Not "completed": the base class keeps that name for its own
+        # dict[workflow_type, int], and shadowing it with an int silently
+        # disabled its counters (on_complete skips a counter that is not a
+        # dict) while counting cancelled learners as finished.
+        self.succeeded = 0
 
     # ── goals ────────────────────────────────────────────────────────────────
 
@@ -79,7 +83,7 @@ class RoseController(CampaignController):
     def is_goal_reached(self) -> bool:
         """Experiment 1 also ends once goal_n learners have finished."""
         if self.experiment == 1:
-            return self.completed >= self.cfg.controller.goal_n
+            return self.succeeded >= self.cfg.controller.goal_n
         return super().is_goal_reached()
 
     # ── observation and decisions ───────────────────────────────────────────
@@ -96,17 +100,22 @@ class RoseController(CampaignController):
 
     def on_complete(self, result: WorkflowResult) -> None:
         super().on_complete(result)
-        self.completed += 1
+        if result.returncode == 0:
+            self.succeeded += 1  # a cancelled learner has not met anything
         mse = (result.final_metrics or {}).get("best_mse")
         if isinstance(mse, (int, float)):
             wf_type = result.workflow_type
             previous = self.best_mse.get(wf_type)
             if previous is None or mse < previous:
                 self.best_mse[wf_type] = float(mse)
+            # Deliberately regardless of returncode: a learner that drove its
+            # surrogate under the threshold and was then cancelled — because
+            # the campaign had what it needed — did converge.  So `converged`
+            # can exceed `succeeded`, which counts only clean finishers.
             if mse <= self.cfg.rose.mse_threshold:
                 self.converged.append(result.workflow_id)
         logger.info(
-            "[ROSE] %s finished (rc=%s): best mse %s — campaign best %s, converged %s",
+            "[ROSE] %s ended (rc=%s): best mse %s — campaign best %s, converged %s",
             result.workflow_type,
             result.returncode,
             mse,
@@ -117,7 +126,10 @@ class RoseController(CampaignController):
     def get_summary(self) -> dict:
         return {
             "experiment": self.experiment,
-            "completed": self.completed,
+            "succeeded": self.succeeded,
+            "completed": dict(self.completed),
+            "cancelled": dict(self.cancelled),
+            "failed": dict(self.failed),
             "converged": len(self.converged),
             "best_mse_by_type": dict(self.best_mse),
             "best_mse": min(self.best_mse.values()) if self.best_mse else None,

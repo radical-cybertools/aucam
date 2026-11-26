@@ -78,9 +78,14 @@ ROSE must be importable:
 
 ```bash
 source ~/projects/ve/campaign/bin/activate
-pip install -e ~/projects/ROSE        # plus scikit-learn for the task scripts
+pip install -e ~/projects/ROSE
+pip install scikit-learn              # the task scripts need it
 python run_campaign.py --experiment 1
 ```
+
+The task scripts run under the same interpreter as the campaign
+(`rose.python` is empty by default, so `sys.executable`), so scikit-learn has
+to be in *that* environment — a system-wide copy will not be found.
 
 On Delta, set `--account` in `delta_sbatch.sh`, then:
 
@@ -90,6 +95,48 @@ sbatch delta_sbatch.sh --experiment 2
 
 `delta_env_setup.sh` exports `ROSE_PYTHON` and `ROSE_RUN_DIR`, which
 `campaign_hpc.yaml` expands, and reports any missing dependency.
+
+## Reading the summary
+
+`get_summary()` reports `succeeded` (learners that finished with rc 0),
+`completed` / `cancelled` / `failed` (the base controller's per-type counts)
+and `converged` (learners whose surrogate reached `rose.mse_threshold`).
+
+**`converged` can exceed `succeeded`, and that is correct.** A learner that
+drove its surrogate under the threshold and was then cancelled — because
+another learner had satisfied the campaign goal and AuCaM stopped the rest —
+did converge. The two counts answer different questions: `succeeded` is who
+finished, `converged` is who got the science done.
+
+Experiment 1, as actually run:
+
+```
+exit_reason=goals_satisfied
+succeeded=1  completed={'algo_select': 1}
+cancelled={'sequential_al': 1, 'parallel_al': 1}
+converged=2
+best_mse_by_type={'algo_select': 0.00208, 'parallel_al': 0.00244,
+                  'sequential_al': 0.00300}
+```
+
+`algo_select` reached the bar and finished; `parallel_al` had reached it too
+and was cancelled when the goal was met; `sequential_al` was cancelled short
+of it. One succeeded, two converged.
+
+Experiment 2 on the same stand-in, showing `Goal(count=2)` ending the campaign
+as soon as the second learner is under the bar:
+
+```
+exit_reason=goals_satisfied
+succeeded=2  completed={'algo_select': 1, 'parallel_al': 1}
+cancelled={'sequential_al': 1}
+converged=2
+best_mse_by_type={'algo_select': 0.00230, 'parallel_al': 0.00173,
+                  'sequential_al': 0.00270}
+```
+
+`sequential_al` was still above the threshold and was cancelled once the other
+two had satisfied the count.
 
 ## The task scripts
 

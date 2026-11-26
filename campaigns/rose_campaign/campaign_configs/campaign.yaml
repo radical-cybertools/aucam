@@ -22,8 +22,12 @@ budget:
 
 rose:
   metric_name: mean_squared_error_mse
-  mse_threshold: 0.05       # ROSE's stop criterion and the campaign's goal
-  max_iter: 6
+  # ROSE's stop criterion and the campaign's goal.  Keep it below what one
+  # active-learning round reaches on this stand-in (~0.003), or a learner
+  # converges at iteration 0 and the campaign ends before AuCaM has steered
+  # anything.
+  mse_threshold: 0.0025
+  max_iter: 8
   parallel_learners: 2
   n_labeled: 100
   n_features: 1

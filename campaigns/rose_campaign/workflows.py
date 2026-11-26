@@ -41,6 +41,16 @@ from src.aucam import CampaignDecision, WorkflowReporter
 
 logger = logging.getLogger(__name__)
 
+#: Why no adapter calls ``learner.shutdown()``.
+#:
+#: ROSE's ``Learner.shutdown()`` is ``await self.asyncflow.shutdown()`` — it
+#: tears down the engine it was handed, and here that engine is AuCaM's, shared
+#: by every workflow in the campaign.  Calling it from one workflow shut the
+#: whole campaign's engine down and every other learner was cancelled with it.
+#: AuCaM shuts its own engine down when the campaign ends; a learner that
+#: borrowed it must leave it alone.
+_NO_SHUTDOWN = True
+
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -161,12 +171,10 @@ def make_sequential_learner(cfg: Any):
         workdir = cfg.workdir(reporter.wf_id)
         learner = SequentialActiveLearner(flow)
         _register_tasks(learner, cfg, workdir)
-        try:
-            iterations, best = await _stream_states(
-                learner.start(max_iter=cfg.max_iter), reporter, f"seq:{reporter.wf_id}"
-            )
-        finally:
-            await learner.shutdown()
+        # No learner.shutdown(): see _NO_SHUTDOWN below.
+        iterations, best = await _stream_states(
+            learner.start(max_iter=cfg.max_iter), reporter, f"seq:{reporter.wf_id}"
+        )
         logger.info(
             "[seq:%s] done after %s iterations, best mse %s", reporter.wf_id, iterations, best
         )
@@ -183,18 +191,16 @@ def make_parallel_learner(cfg: Any):
         workdir = cfg.workdir(reporter.wf_id)
         learner = ParallelActiveLearner(flow)
         _register_tasks(learner, cfg, workdir)
-        try:
-            iterations, best = await _stream_states(
-                learner.start(
-                    parallel_learners=cfg.parallel_learners,
-                    max_iter=cfg.max_iter,
-                    learner_configs=cfg.learner_configs(workdir),
-                ),
-                reporter,
-                f"par:{reporter.wf_id}",
-            )
-        finally:
-            await learner.shutdown()
+        # No learner.shutdown(): see _NO_SHUTDOWN below.
+        iterations, best = await _stream_states(
+            learner.start(
+                parallel_learners=cfg.parallel_learners,
+                max_iter=cfg.max_iter,
+                learner_configs=cfg.learner_configs(workdir),
+            ),
+            reporter,
+            f"par:{reporter.wf_id}",
+        )
         logger.info("[par:%s] done after %s states, best mse %s", reporter.wf_id, iterations, best)
 
     return parallel_al
@@ -214,19 +220,26 @@ def make_algorithm_selector(cfg: Any):
         workdir = cfg.workdir(reporter.wf_id)
         selector = AlgorithmSelector(flow)
         _register_tasks(selector, cfg, workdir, algorithms=cfg.algorithms)
-        try:
-            result = await selector.start(max_iter=cfg.max_iter)
-        finally:
-            await selector.shutdown()
+        # No selector.shutdown(): see _NO_SHUTDOWN below.
+        result = await selector.start(max_iter=cfg.max_iter)
 
         best_name = result.get("best_algorithm")
         stats = result.get("best_stats") or {}
-        mse = stats.get(cfg.metric_name, stats.get("metric_value"))
+        # AlgorithmSelector stores a pipeline's criterion value under
+        # "last_result" ({"iterations": n, "last_result": value}), not under
+        # the metric's name.
+        mse = stats.get("last_result", stats.get(cfg.metric_name, stats.get("metric_value")))
+        score = _fit_score(mse)
         await reporter.emit(
-            score=_fit_score(mse),
+            score=score,
+            # best_mse as well as mse: the controller reads best_mse, which for
+            # the streaming flavours is the best over a run's iterations and
+            # here is simply the winning pipeline's value.
             metrics={
-                "mse": float(mse) if _fit_score(mse) is not None else None,
+                "mse": float(mse) if score is not None else None,
+                "best_mse": float(mse) if score is not None else None,
                 "best_algorithm": best_name,
+                "iterations": stats.get("iterations"),
                 "algorithms_tried": len(result.get("algorithm_results") or {}),
             },
             iteration=cfg.max_iter,
