@@ -1,0 +1,48 @@
+# ROSE campaign — local / dev defaults.
+#
+# Three workflow types, one per ROSE flavour:
+#   sequential_al  — SequentialActiveLearner, one iteration at a time
+#   parallel_al    — ParallelActiveLearner, parallel_learners inside one workflow
+#   algo_select    — AlgorithmSelector, races the strategies in rose.algorithms
+#
+# Expect roughly a minute per campaign locally: each iteration is four short
+# scikit-learn tasks, and max_iter caps the iterations per learner.
+
+controller:
+  goal_n: 3                 # experiment 1: stop after N learners finish
+  converged_n: 2            # experiment 2: how many must reach mse_threshold
+  score_floor: 0.0          # cancel a learner whose fit score stays below this
+
+budget:
+  max_concurrent: 3         # learners running at once
+  max_concurrency_per_workflow: 2
+  capacity:
+    cpus: 6
+  spending: {}              # e.g. {cpu_hours: 0.5} to cap the whole campaign
+
+rose:
+  metric_name: mean_squared_error_mse
+  mse_threshold: 0.05       # ROSE's stop criterion and the campaign's goal
+  max_iter: 6
+  parallel_learners: 2
+  n_labeled: 100
+  n_features: 1
+  batch: 10
+  noise: 0.1
+  algorithms: [uncertainty, random]
+  python: ""                # empty → the interpreter running the campaign
+  run_dir: ""               # empty → campaigns/rose_campaign/runs
+
+workflows:
+  sequential_resources: {cpus: 1}
+  parallel_resources:   {cpus: 2}
+  selector_resources:   {cpus: 2}
+  # Per-learner spending limits. AuCaM cancels a learner that goes past its own.
+  sequential_spending_limit: {cpu_hours: 0.05}
+  parallel_spending_limit:   {cpu_hours: 0.10}
+  selector_spending_limit:   {cpu_hours: 0.10}
+  stale_timeout_s: 300.0
+
+policy_interval_s: 1.0
+shutdown_timeout_s: 30.0
+checkpoint_dir: ~

@@ -1,0 +1,50 @@
+# ROSE campaign — Delta (NSF ACCESS) defaults.
+#
+# Launched by delta_sbatch.sh, which sets up the environment and runs
+# run_campaign.py --hpc.  Sized for one node: the learners are small, so the
+# point of the HPC configuration is concurrency and the Dragon backend, not
+# per-task size.
+#
+# NOTE the task scripts chain through pickle files in each learner's --workdir.
+# Set run_dir to somewhere on a shared filesystem the compute nodes can all
+# see, and read the README's "Execution backends" section before switching
+# engine to radical, whose per-task sandboxes break that chaining.
+
+controller:
+  goal_n: 6
+  converged_n: 4
+  score_floor: 0.0
+
+budget:
+  max_concurrent: 8
+  max_concurrency_per_workflow: 4
+  capacity:
+    cpus: 32
+  spending:
+    cpu_hours: 8.0
+
+rose:
+  metric_name: mean_squared_error_mse
+  mse_threshold: 0.02
+  max_iter: 20
+  parallel_learners: 4
+  n_labeled: 2000
+  n_features: 8
+  batch: 100
+  noise: 0.1
+  algorithms: [uncertainty, random]
+  python: "${ROSE_PYTHON}"
+  run_dir: "${ROSE_RUN_DIR}"
+
+workflows:
+  sequential_resources: {cpus: 2}
+  parallel_resources:   {cpus: 8}
+  selector_resources:   {cpus: 8}
+  sequential_spending_limit: {cpu_hours: 0.5}
+  parallel_spending_limit:   {cpu_hours: 2.0}
+  selector_spending_limit:   {cpu_hours: 2.0}
+  stale_timeout_s: 1800.0
+
+policy_interval_s: 2.0
+shutdown_timeout_s: 120.0
+checkpoint_dir: "${ROSE_RUN_DIR}/checkpoints"
