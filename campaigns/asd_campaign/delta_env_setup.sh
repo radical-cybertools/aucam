@@ -276,6 +276,21 @@ pip install --quiet "openmm[cuda13]" mdtraj
 # -- which is exactly why this script has to.
 pip install --quiet botorch
 
+# pytest-asyncio, so this VE can run the suites it is the interpreter for.
+#
+# `impress-a` declares it under the `dev` extra and this script installs
+# `[dragon,telemetry]`, so it was absent -- and `pyproject.toml` sets
+# `asyncio_mode = "auto"`, which without the plugin turns every `async def` test
+# into a failure reading "async def functions are not natively supported". On
+# 2026-11-28 that was 31 of them in `tests/test_real_toolkits.py` alone: a third
+# of the file unrunnable, and unrunnable in the way most likely to be read as
+# "these tests are broken" rather than "this venv cannot run them".
+#
+# Just the plugin rather than the whole `dev` extra: ruff, httpx and cloudpickle
+# are not what a Delta allocation is for, and a test dependency that earns its
+# place here is one that decides whether a change can be checked at all.
+pip install --quiet pytest-asyncio
+
 # ── The real design chain's own dependencies ─────────────────────────────────
 #
 # Everything above this line serves the mock chain and the MD labels. These four
