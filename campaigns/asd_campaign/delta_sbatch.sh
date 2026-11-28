@@ -180,6 +180,28 @@ echo "tleap      : $(
     else
         echo "MISSING -- md_label cannot build a system"
     fi)"
+# The real chain's two, reported the same way and for the same reason: where a
+# thing resolved, not where it was meant to be.  Both are MISSING on a mock-chain
+# run and that is not a failure -- `mock_*` tools need neither.
+echo "boltz      : $(command -v boltz 2>/dev/null || echo 'MISSING -- real chain only')"
+# `find_spec`, not `import`: importing PyRosetta loads a 1.7 GB library and
+# initialises a process-global singleton, and a banner has no business doing
+# either.  This answers the only question a banner should ask -- is it there,
+# and which one.
+#
+# A heredoc rather than `python -c '...'`, because the obvious one-liner cannot
+# be written: the Python needs double quotes, it sits inside a single-quoted
+# bash string inside a double-quoted `$(...)`, and the escaping that survives
+# `bash -n` produces a SyntaxError that `2>/dev/null` then hides -- reporting
+# MISSING for a package that is installed.  Caught by running it; not by reading it.
+PYROSETTA_WHERE="$(python - <<'PY' 2>/dev/null
+import importlib.metadata as md
+import importlib.util as iu
+spec = iu.find_spec("pyrosetta")
+print(f'{spec.origin.rsplit("/", 2)[0]} ({md.version("pyrosetta")})' if spec else "")
+PY
+)"
+echo "pyrosetta  : ${PYROSETTA_WHERE:-MISSING -- real chain only}"
 echo ""
 echo "DESIGN_SPEC : ${ASD_DESIGN_SPEC}"
 echo "LABEL_SPEC  : ${ASD_LABEL_SPEC}"

@@ -137,6 +137,30 @@ fi
 AMBERHOME="${AMBERHOME:-}"
 export AMBERHOME
 
+# Boltz, for `boltz_predict`.  It is EXECUTED and never imported: the tool runs
+# `boltz predict ...` through `run_cmd` and preflight only does `shutil.which("boltz")`
+# (`boltz_agents.py:157`, `cli/__init__.py:1083`).  So it does not need to be importable
+# by this 3.13 VE -- which is just as well, because `boltz 2.2.1` declares
+# `requires_python: <3.13` and pins `numpy<2.0` and `scipy==1.13.1`, and this VE has
+# numpy 2.5.5 and scipy 1.18.1.  Trying to install it here fails building scipy from
+# source, which is the symptom rather than the cause.
+#
+# `${WORK_DIR}/ve/small_mol` (Python 3.12.12) has boltz 2.2.1 with a shebang pointing at
+# its own interpreter, so it runs self-contained -- verified under
+# `env -i PATH=/usr/bin:/bin`.
+#
+# A SYMLINK IN A DIRECTORY OF ITS OWN, not that venv's `bin/` appended to PATH: that
+# directory also holds a `python`, and a second interpreter anywhere on a campaign's PATH
+# is the kind of thing that gets discovered three hours into an allocation.  One name is
+# exposed, and it is the one the tool asks for.
+BOLTZ_BIN="${BOLTZ_BIN:-${WORK_DIR}/ve/small_mol/bin/boltz}"
+if ! command -v boltz >/dev/null 2>&1 && [ -x "${BOLTZ_BIN}" ]; then
+    BOLTZ_SHIM_DIR="${WORK_DIR}/ve/shims"
+    mkdir -p "${BOLTZ_SHIM_DIR}"
+    ln -sfn "${BOLTZ_BIN}" "${BOLTZ_SHIM_DIR}/boltz"
+    export PATH="${PATH}:${BOLTZ_SHIM_DIR}"
+fi
+
 # mpi4py needs libmpi.so at runtime; Cray MPICH sets MPICH_DIR but not LD_LIBRARY_PATH.
 if [ -n "${MPICH_DIR:-}" ]; then
     export LD_LIBRARY_PATH="${MPICH_DIR}/lib:${LD_LIBRARY_PATH:-}"
@@ -251,6 +275,59 @@ pip install --quiet "openmm[cuda13]" mdtraj
 # itgt, because the surrogates are an example rather than a library dependency
 # -- which is exactly why this script has to.
 pip install --quiet botorch
+
+# ── The real design chain's own dependencies ─────────────────────────────────
+#
+# Everything above this line serves the mock chain and the MD labels. These four
+# are what `delta-small-molecule*.yaml` needs, and without them
+# `impress-a preflight` fails on the real chain while passing on the mock one --
+# which is how M2 could be green on 2026-11-27 with none of them installed.
+#
+# PyRosetta is NOT on PyPI. It ships as a ~1.7 GB wheel from Rosetta Commons,
+# one per interpreter version, and `pyrosetta-installer` exists to find the
+# right one. It is installed here rather than through that installer because
+# the installer also runs a bare `pip install numpy` as its last act, and this
+# VE's numpy is pinned by everything else in it.
+#
+# IT MUST BE IN *THIS* VE AND NOT MERELY ON THE BOX. The Rosetta tools run a
+# generated worker script in a fresh interpreter, and that interpreter is
+# `sys.executable` (`rosetta_agents.py:287,301`) -- the campaign's own. The
+# copies in ve/impress_a and ve/small_mol are Python 3.12 and cannot serve it.
+#
+# A cp313 wheel exists (verified 2026-11-27: pyrosetta 2026.48, 1.67 GB, built
+# 2026-11-20) and its only dependency is an unpinned numpy, so it installs into
+# this VE without moving anything. Boltz is the opposite case and is handled by
+# the shim near the top of this file -- see there.
+PYROSETTA_WHEEL_BASE="${PYROSETTA_WHEEL_BASE:-https://west.rosettacommons.org/pyrosetta/release/release}"
+PYROSETTA_WHEEL_DIR="PyRosetta4.Release.python$(python -c 'import sys;print(f"{sys.version_info.major}{sys.version_info.minor}")').ubuntu.wheel"
+if python -c 'import pyrosetta' 2>/dev/null; then
+    echo "  pyrosetta already installed, skipping the 1.7 GB download"
+else
+    # `latest.html` is a redirect stub naming the current wheel; this is the same
+    # two-step `pyrosetta-installer` does, without its trailing numpy install.
+    PYROSETTA_WHEEL="$(curl -fsSL --max-time 120 \
+        "${PYROSETTA_WHEEL_BASE}/${PYROSETTA_WHEEL_DIR}/latest.html" 2>/dev/null \
+        | grep -o 'url=[^"]*' | head -1 | cut -c5-)"
+    if [ -n "${PYROSETTA_WHEEL}" ]; then
+        echo "  pyrosetta: ${PYROSETTA_WHEEL}"
+        pip install --quiet --no-cache-dir \
+            "${PYROSETTA_WHEEL_BASE}/${PYROSETTA_WHEEL_DIR}/${PYROSETTA_WHEEL}"
+    else
+        echo "  WARNING: no PyRosetta wheel for this interpreter at"
+        echo "           ${PYROSETTA_WHEEL_BASE}/${PYROSETTA_WHEEL_DIR}/"
+        echo "           The mock chain is unaffected; the real chain will fail preflight."
+    fi
+fi
+
+# LigandMPNN's imports, which its own requirements.txt cannot supply: that file
+# pins torch 2.2.1, numpy 1.23.5 and scipy 1.12.0, and installing it would walk
+# this VE backwards past openmm and torch. These are the three it actually
+# imports -- `prody` and, through its vendored openfold, `ml_collections` and
+# `tree` (the dm-tree package). Unpinned on purpose: all three resolved clean
+# on 3.13 (prody 2.6.1, ml_collections 1.1.0, dm-tree 0.1.10) and moved no
+# other distribution. `dm-tree` needs >= 0.1.9 for a cp313 wheel; 0.1.8, which
+# LigandMPNN pins, has none and would try to build from source.
+pip install --quiet prody ml-collections "dm-tree>=0.1.9"
 # The middleware refs, last, so an explicit install is the last word on which
 # asyncflow and rhapsody this VE holds.
 #
