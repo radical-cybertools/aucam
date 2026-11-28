@@ -194,7 +194,13 @@ echo "boltz      : $(command -v boltz 2>/dev/null || echo 'MISSING -- real chain
 # bash string inside a double-quoted `$(...)`, and the escaping that survives
 # `bash -n` produces a SyntaxError that `2>/dev/null` then hides -- reporting
 # MISSING for a package that is installed.  Caught by running it; not by reading it.
-PYROSETTA_WHERE="$(python - <<'PY' 2>/dev/null
+# `|| true` IS LOAD-BEARING.  This script runs under `set -e`, and an assignment
+# from a command substitution that exits non-zero aborts it -- so without this,
+# a VE with no PyRosetta (which is every mock-chain VE) would kill the job at the
+# banner, before a single task ran.  Verified by running it under `set -e` both
+# ways, because the first version of this line passed `bash -n` and still did the
+# wrong thing.
+PYROSETTA_WHERE="$(python - <<'PY' 2>/dev/null || true
 import importlib.metadata as md
 import importlib.util as iu
 spec = iu.find_spec("pyrosetta")
