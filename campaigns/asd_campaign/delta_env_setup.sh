@@ -291,6 +291,18 @@ pip install --quiet botorch
 # place here is one that decides whether a change can be checked at all.
 pip install --quiet pytest-asyncio
 
+# openai, which `impress-a` declares under its `oracle` extra -- the live client
+# for every arm that has a reasoner.  Absent for the same reason pytest-asyncio
+# was: this script installs [dragon,telemetry].
+#
+# The failure was loud rather than quiet, and that is worth recording because the
+# opposite was the real risk: `--model B` with no profile falls back to
+# `RehearsalOracle`, so a missing client could have produced a clean, plausible,
+# entirely fake campaign.  It raised instead, naming the extra
+# (`policy/llm.py:266`).  H2's probe exists to catch exactly that class of thing,
+# and here the code caught it first.
+pip install --quiet "openai>=1.40"
+
 # ── The real design chain's own dependencies ─────────────────────────────────
 #
 # Everything above this line serves the mock chain and the MD labels. These four
