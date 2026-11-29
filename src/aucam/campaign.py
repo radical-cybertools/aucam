@@ -2065,9 +2065,12 @@ class _CampaignInstance:
             except Exception:
                 logger.debug("[CM] get_report(%s) raised — no report this cycle", wf_id)
                 report = None
-            if report is not None:
-                self._active[wf_id].last_report = report
-                _fold_report(self._active[wf_id], report)
+            # The workflow may have finished while get_report() was awaited
+            # (a remote backend reads in a thread): it is no longer active.
+            inst = self._active.get(wf_id)
+            if report is not None and inst is not None:
+                inst.last_report = report
+                _fold_report(inst, report)
                 reports[wf_id] = report
         return reports
 
