@@ -85,12 +85,15 @@ def _class(cls: type) -> dict:
         return d
     if dataclasses.is_dataclass(cls):
         d["fields"] = {f.name: _field_default(f) for f in dataclasses.fields(cls)}
+        # Order matters: dataclasses can be built positionally.
+        d["field_order"] = [f.name for f in dataclasses.fields(cls) if f.init]
     model_fields = getattr(cls, "model_fields", None)
     if isinstance(model_fields, dict):
         d["fields"] = {
             k: "<required>" if v.is_required() else (_default(v.default) or "None")
             for k, v in model_fields.items()
         }
+        d["field_order"] = list(model_fields)
     if "__init__" in vars(cls) and not dataclasses.is_dataclass(cls):
         d["init"] = _params(cls.__init__)
     methods = {}
@@ -156,6 +159,10 @@ def differences(old: dict, new: dict, path: str = "") -> list[str]:
             out.append(f"ADDED    {where}")
         elif isinstance(old[key], dict) and isinstance(new[key], dict):
             out += differences(old[key], new[key], where)
+        elif (
+            key == "field_order" and old[key] != new[key] and new[key][: len(old[key])] == old[key]
+        ):
+            out.append(f"ADDED    {where}: appended {new[key][len(old[key]) :]} (compatible)")
         elif old[key] != new[key]:
             out.append(f"CHANGED  {where}: {old[key]!r} -> {new[key]!r}")
     return out
