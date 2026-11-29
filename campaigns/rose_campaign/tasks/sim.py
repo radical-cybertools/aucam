@@ -1,18 +1,19 @@
-"""Simulation task: produce labelled and unlabelled samples.
+"""Simulation task: the initial labelled and unlabelled samples.
 
-A stand-in for a real simulation campaign.  The response is a sharp
-transition — a steep tanh front at the middle of the domain — and only a few
-points are labelled to begin with, so held-out error starts high and falls as
-active learning picks what to label next.
+A stand-in for a real simulation campaign.  The response is a steep tanh
+front and only a few points start labelled, so held-out error starts high and
+falls as active learning picks what to label next.  Against a smooth response
+blind random sampling is already near-optimal, so a localized feature is what
+makes *where* you label matter.
 
-The shape is chosen deliberately.  Against a smooth response and a uniform
-pool, blind random sampling is already near-optimal coverage and no active
-learning strategy can beat it; the campaign would then be measuring nothing.
-A localized feature is what makes *where* you label matter, which is the
-premise of active learning and the thing AuCaM is steering.
+**It runs once per learner.**  ROSE calls the simulation task every
+iteration, so without the guard in main() each one would discard the points
+active learning had chosen and start again from a fresh draw — silently, with
+the learner's metric becoming the scatter of a 40-point model.
 
---n_labeled and --n_features let an adaptive schedule grow the problem
-between iterations.
+`active.py` selects *and* labels the points it picks, so the per-iteration
+simulation work lives there.  A campaign with an expensive real simulation
+would move that call back here.
 """
 
 from __future__ import annotations
@@ -46,6 +47,12 @@ def main() -> None:
     args = parse_args(
         n_labeled=(int, 12), n_features=(int, 1), noise=(float, 0.02), pool=(int, 500)
     )
+    existing = _Path(args.workdir) / SIM_OUT
+    if existing.exists():
+        # Already bootstrapped: leave what active learning has accumulated.
+        print(f"simulation: already bootstrapped in {args.workdir}, nothing to do")
+        return
+
     rng = np.random.default_rng()
     x = rng.random((args.n_labeled, args.n_features))
     y = respond(x, args.noise, rng)

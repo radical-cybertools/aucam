@@ -8,14 +8,9 @@
 #SBATCH --time=01:00:00
 #SBATCH --output=rose-campaign-%j.out
 #
-# Run the ROSE campaign on Delta:
-#
-#   sbatch delta_sbatch.sh                 # experiment 1
-#   sbatch delta_sbatch.sh --experiment 2  # arguments pass through
-#
-# Set --account before submitting.  AuCaM shuts down gracefully on SIGTERM,
-# so --signal gives it time to write a final checkpoint before the walltime
-# limit kills the job.
+# Run the ROSE campaign on Delta; arguments pass through to run_campaign.py.
+# Set --account before submitting.  --signal gives AuCaM time to write a final
+# checkpoint before the walltime limit kills the job.
 #SBATCH --signal=B:TERM@120
 
 set -euo pipefail

@@ -1,82 +1,71 @@
-"""ROSE AuCaM adapters — ROSE learners run as AuCaM campaign workflows.
+"""One AuCaM workflow per ROSE learner class.
 
-Each adapter returns a block function that AuCaM launches as one workflow.
-The block builds a ROSE learner on **AuCaM's own** AsyncFlow engine: AuCaM
-passes ``flow=`` to any block that declares a ``flow`` parameter
-(``_wants_flow`` in src/aucam/campaign.py), and that is the same argument
-ROSE's learners take, so ROSE's simulation / training / active-learning
-tasks register on the engine already running the campaign.  No second
-engine, no nesting.
+Each builder returns a block function AuCaM launches as one workflow, which
+builds a ROSE learner on **AuCaM's own** AsyncFlow engine: AuCaM passes
+``flow=`` to any block declaring a ``flow`` parameter, and that is the same
+argument ROSE's learners take, so ROSE's tasks register on the engine already
+running the campaign.  No second engine, no nesting.
 
-Three flavors, one workflow type each:
+* ``make_sequential_learner`` — one learner, one iteration at a time.
+* ``make_parallel_learner`` — several learners in one workflow, each yielding
+  its own states (``state.learner_id``).
+* ``make_algorithm_selector`` — ROSE races several algorithms and picks one.
 
-* ``make_sequential_learner`` — ``SequentialActiveLearner``: one learner,
-  one iteration at a time.
-* ``make_parallel_learner`` — ``ParallelActiveLearner``: several learners
-  inside one workflow, each yielding its own states (``state.learner_id``).
-* ``make_algorithm_selector`` — ``AlgorithmSelector``: several AL algorithms
-  race and ROSE picks the best.
+**Steerability differs.**  The first two ``start()`` methods are async
+iterators, so the block sees every iteration: it emits a score and checks for
+a CANCEL signal between them.  ``AlgorithmSelector.start()`` is a plain
+coroutine, so nothing is observable until it finishes.
 
-**Steerability differs, and that is the point of experiment 3.**  The first
-two ``start()`` methods are async iterators, so the block sees every
-iteration: it emits a score AuCaM can act on and checks for a CANCEL signal
-between iterations.  ``AlgorithmSelector.start()`` is a plain coroutine
-returning a dict, so there is nothing to observe until it is finished: AuCaM
-can bound its spending but cannot cancel it early or steer it.
+**Score polarity.**  The criterion metric is MSE, where lower is better, but
+AuCaM reads a score as higher-is-better, so a block emits
+``score=-log10(mse)`` for the policy and the raw value as ``metrics["mse"]``
+for a ``Goal(direction="minimize")``.  Read the goal off the metric.
 
-**Score polarity.**  ROSE's criterion metric here is MSE, where lower is
-better, but AuCaM's scheduling policy and cancel rules read the score as
-higher-is-better.  So the block emits ``score=1/(1+mse)`` (bounded, rises as
-the surrogate improves) for the policy, and the raw value as
-``metrics["mse"]`` for a ``Goal(..., direction="minimize")``.  Read the goal
-off the metric, never off the score.
+**No block calls ``learner.shutdown()``.**  ROSE's is
+``await self.asyncflow.shutdown()``, which tears down the engine it was handed
+— here AuCaM's, shared by the whole campaign.  One workflow calling it shut
+every other learner down with it.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 
 from src.aucam import CampaignDecision, WorkflowReporter
 
 logger = logging.getLogger(__name__)
 
-#: Why no adapter calls ``learner.shutdown()``.
-#:
-#: ROSE's ``Learner.shutdown()`` is ``await self.asyncflow.shutdown()`` — it
-#: tears down the engine it was handed, and here that engine is AuCaM's, shared
-#: by every workflow in the campaign.  Calling it from one workflow shut the
-#: whole campaign's engine down and every other learner was cancelled with it.
-#: AuCaM shuts its own engine down when the campaign ends; a learner that
-#: borrowed it must leave it alone.
-_NO_SHUTDOWN = True
-
-
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 
 def _fit_score(mse: Any) -> float | None:
-    """MSE as a higher-is-better score in (0, 1], or None if unusable.
+    """MSE as a higher-is-better score, or None if unusable.
 
-    1/(1+mse): 1.0 for a perfect fit, falling towards 0 as error grows.
+    ``-log10(mse)``: one unit per decade of error, so a step of 0.02 is a 5%
+    cut in MSE anywhere on the curve.  The obvious ``1/(1+mse)`` maps every
+    MSE here into [0.999, 1.0], where a whole iteration of progress moves the
+    score by ~0.0005 and every learner looks stalled.  None at an MSE of 0,
+    which would otherwise be an unbeatable best.
     """
     try:
         value = float(mse)
     except (TypeError, ValueError):
         return None
-    if value != value or value < 0:  # NaN, or a metric that cannot be an error
+    if value != value or value <= 0:  # NaN, or not an error measure
         return None
-    return 1.0 / (1.0 + value)
+    return -math.log10(value)
 
 
-def _register_tasks(learner: Any, cfg: Any, workdir: Any, algorithms: Any = None) -> None:
+def _register_tasks(
+    learner: Any, cfg: Any, workdir: Any, algorithms: Any = None, strategy: str | None = None
+) -> None:
     """Register ROSE's four task slots as shell commands.
 
-    `cfg.task_cmd` builds each command line, so the same adapters serve the
-    laptop and Delta configurations unchanged.  Everything is scoped to
-    `workdir` — this workflow's own directory — because the task scripts chain
-    through pickle files and concurrent learners would otherwise overwrite
-    each other's state.
+    Everything is scoped to `workdir`, this workflow's own directory: the task
+    scripts chain through pickle files, so concurrent learners sharing one
+    directory would overwrite each other.
     """
 
     @learner.simulation_task
@@ -98,11 +87,13 @@ def _register_tasks(learner: Any, cfg: Any, workdir: Any, algorithms: Any = None
 
         @learner.active_learn_task
         async def active_learn(*args, task_description={"shell": True}, **kwargs):  # noqa: B006
-            return cfg.task_cmd("active", workdir, **{**cfg.active_kwargs(), **kwargs})
+            return cfg.task_cmd("active", workdir, **{**cfg.active_kwargs(strategy), **kwargs})
 
-    @learner.as_stop_criterion(metric_name=cfg.metric_name, threshold=cfg.mse_threshold)
+    # ROSE's own criterion, far stricter than the campaign's, so the learner
+    # keeps going until AuCaM decides the campaign has enough.
+    @learner.as_stop_criterion(metric_name=cfg.metric_name, threshold=cfg.criterion_threshold)
     async def criterion(*args, task_description={"shell": True}, **kwargs):  # noqa: B006
-        return cfg.task_cmd("check_mse", workdir, **kwargs)
+        return cfg.task_cmd("check_mse", workdir, **{**cfg.criterion_kwargs(), **kwargs})
 
 
 async def _stream_states(
@@ -112,9 +103,8 @@ async def _stream_states(
 ) -> tuple[int, float | None]:
     """Consume a learner's IterationState stream, reporting each one.
 
-    Returns the number of iterations seen and the best (lowest) MSE.
-    Honours a CANCEL signal between iterations: AuCaM gives the workflow its
-    type's cancel_grace_s to return of its own accord before cancelling it.
+    Returns the iterations seen and the best (lowest) MSE, and honours a
+    CANCEL signal between iterations.
     """
     iterations = 0
     best: float | None = None
@@ -170,8 +160,8 @@ def make_sequential_learner(cfg: Any):
 
         workdir = cfg.workdir(reporter.wf_id)
         learner = SequentialActiveLearner(flow)
-        _register_tasks(learner, cfg, workdir)
-        # No learner.shutdown(): see _NO_SHUTDOWN below.
+        _register_tasks(learner, cfg, workdir, strategy=cfg.strategy_for("sequential_al"))
+        # No learner.shutdown(): it would tear down AuCaM's shared engine.
         iterations, best = await _stream_states(
             learner.start(max_iter=cfg.max_iter), reporter, f"seq:{reporter.wf_id}"
         )
@@ -190,8 +180,8 @@ def make_parallel_learner(cfg: Any):
 
         workdir = cfg.workdir(reporter.wf_id)
         learner = ParallelActiveLearner(flow)
-        _register_tasks(learner, cfg, workdir)
-        # No learner.shutdown(): see _NO_SHUTDOWN below.
+        _register_tasks(learner, cfg, workdir, strategy=cfg.strategy_for("parallel_al"))
+        # No learner.shutdown(): it would tear down AuCaM's shared engine.
         iterations, best = await _stream_states(
             learner.start(
                 parallel_learners=cfg.parallel_learners,
@@ -220,7 +210,7 @@ def make_algorithm_selector(cfg: Any):
         workdir = cfg.workdir(reporter.wf_id)
         selector = AlgorithmSelector(flow)
         _register_tasks(selector, cfg, workdir, algorithms=cfg.algorithms)
-        # No selector.shutdown(): see _NO_SHUTDOWN below.
+        # No selector.shutdown(): it would tear down AuCaM's shared engine.
         result = await selector.start(max_iter=cfg.max_iter)
 
         best_name = result.get("best_algorithm")
@@ -233,7 +223,7 @@ def make_algorithm_selector(cfg: Any):
         await reporter.emit(
             score=score,
             # best_mse as well as mse: the controller reads best_mse, which for
-            # the streaming flavours is the best over a run's iterations and
+            # the streaming learners is the best over a run's iterations and
             # here is simply the winning pipeline's value.
             metrics={
                 "mse": float(mse) if score is not None else None,

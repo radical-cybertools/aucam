@@ -1,27 +1,27 @@
 """Run the ROSE campaign under AuCaM.
 
-    python run_campaign.py --experiment 1     # steering across the three flavours
-    python run_campaign.py --experiment 2     # a quality bar: N converged surrogates
-    python run_campaign.py --experiment 3     # AuCaM steering vs ROSE's own selector
-    python run_campaign.py --experiment 1 --hpc   # Delta sizing (see delta_sbatch.sh)
+The experiment asks what a campaign goal is worth, in cpu-hours: how much
+compute it takes to reach a good-enough surrogate, against the two ways you
+would run the same learners without a campaign manager.
 
-Experiment 1 launches all three ROSE flavours and lets AuCaM's policy decide
-which gets resources; it ends when a surrogate reaches the error threshold, or
-after controller.goal_n learners have finished.
+    goal           python run_campaign.py              # stop when the science is in
+    single batch   python run_campaign.py --mode none  # run the batch, then end
+    no goal        python run_campaign.py --mode budget  # until the allocation is gone
 
-Experiment 2 replaces that with a quality bar — controller.converged_n
-learners must *each* have driven their surrogate below the threshold — which
-is what Goal(count=...) expresses.
+`run_experiments.sh` runs all three, repeated, and draws the figure.
 
-Experiment 3 runs the steerable flavours against ROSE's AlgorithmSelector and
-scopes the goal to the former with Goal(workflows=...), so the question "does
-AuCaM's steering get there" is not answered by the selector running alongside.
+Two further AuCaM capabilities are wired up but are not part of that
+comparison, because neither produced a signal on this stand-in (the README
+says why): `--policy fifo` swaps the bandit scheduler for first-come, and
+`--cancel` stops learners falling behind their peers (`--stall-cancel` adds
+AuCaM's own CostCancelRule).
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import sys
 from pathlib import Path
@@ -29,27 +29,63 @@ from pathlib import Path
 # Run from anywhere: the campaign imports src.aucam from the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from config import CampaignConfig, GlobalConfig, load_campaign, load_global  # noqa: E402
-from controller import PARALLEL, SELECTOR, SEQUENTIAL, RoseController  # noqa: E402
+from config import (  # noqa: E402
+    CampaignConfig,
+    GlobalConfig,
+    expand,
+    load_campaign,
+    load_global,
+)
+from controller import (  # noqa: E402
+    MODES,
+    PARALLEL,
+    SELECTOR,
+    SEQUENTIAL,
+    RoseController,
+    quality_reward,
+)
 from workflows import (  # noqa: E402
     make_algorithm_selector,
     make_parallel_learner,
     make_sequential_learner,
 )
 
-from src.aucam import CampaignBudget, CampaignManager, CampaignSpec, WorkflowConfig  # noqa: E402
+from src.aucam import (  # noqa: E402
+    BanditSchedulingPolicy,
+    CampaignBudget,
+    CampaignManager,
+    CampaignSpec,
+    FIFOSchedulingPolicy,
+    WorkflowConfig,
+)
 
 logger = logging.getLogger("rose_campaign")
+
+
+def spending_for(ccfg: CampaignConfig, mode: str) -> dict:
+    """The allocation this mode runs under.
+
+    A goal-seeking run stops on its goal, so its allocation is a safety limit.
+    A fixed-budget run has no goal and the allocation *is* the experiment, so
+    it gets its own, larger number, and the campaign spends all of it.
+    """
+    if mode == "budget" and ccfg.budget.spending_fixed:
+        return dict(ccfg.budget.spending_fixed)
+    return dict(ccfg.budget.spending or {})
 
 
 def build_spec(
     name: str,
     gcfg: GlobalConfig,
     ccfg: CampaignConfig,
-    experiment: int,
+    *,
+    mode: str = "goals",
+    cancel: bool = False,
+    stall_cancel: bool = False,
+    policy: str = "bandit",
 ) -> CampaignSpec:
     """Wire the controller, budget and the three ROSE workflow types into a spec."""
-    ctrl = RoseController(ccfg, experiment=experiment)
+    ctrl = RoseController(ccfg, mode=mode, cancel=cancel, stall_cancel=stall_cancel)
     wcfg = ccfg.workflows
 
     types = [
@@ -87,10 +123,20 @@ def build_spec(
             max_concurrent_workflows=ccfg.budget.max_concurrent,
             max_concurrency_per_workflow=ccfg.budget.max_concurrency_per_workflow,
             capacity=ccfg.budget.capacity,
-            spending=ccfg.budget.spending,
+            spending=spending_for(ccfg, mode),
         ),
         controller=ctrl,
         workflows=types,
+        scheduling_policy=(
+            FIFOSchedulingPolicy()
+            if policy == "fifo"
+            # Not AuCaM's default bandit: that one rewards throughput, which
+            # cannot tell these types apart (see controller.quality_reward).
+            else BanditSchedulingPolicy(
+                exploration=gcfg.scheduling.exploration,
+                reward_fn=quality_reward(ccfg),
+            )
+        ),
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
         checkpoint_dir=ccfg.checkpoint_dir,
@@ -102,12 +148,45 @@ def _parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.ArgumentParser
         description=__doc__,
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("--experiment", type=int, choices=(1, 2, 3), default=1)
+    p.add_argument(
+        "--mode",
+        choices=MODES,
+        default="goals",
+        help="goals: ask for learners and stop on the goal; "
+        "budget: ask for learners and spend the whole allocation (no goal); "
+        "none: a single batch, no goal",
+    )
+    p.add_argument(
+        "--no-goals",
+        dest="mode",
+        action="store_const",
+        const="none",
+        help="deprecated alias for --mode none",
+    )
+    p.add_argument(
+        "--cancel",
+        action="store_true",
+        help="cancel a learner that is falling behind what its peers reached by the same iteration",
+    )
+    p.add_argument(
+        "--stall-cancel",
+        action="store_true",
+        help="also apply AuCaM's CostCancelRule, which stops a learner that "
+        "spends without improving (see the README on why it is not the "
+        "default here)",
+    )
+    p.add_argument(
+        "--policy",
+        choices=("bandit", "fifo"),
+        default=gcfg.scheduling.policy,
+        help="which scheduling policy decides who runs next",
+    )
+    p.add_argument("--results-out", default=None, help="write this run's results as JSON")
     p.add_argument("--hpc", action="store_true", help="use campaign_hpc.yaml")
     p.add_argument("--name", default="rose")
     p.add_argument("--global-config", default=None)
     p.add_argument("--campaign-config", default=None)
-    p.add_argument("--engine", choices=["concurrent", "dragon", "radical"], default=gcfg.engine)
+    p.add_argument("--engine", choices=["concurrent", "dragon"], default=gcfg.engine)
     p.add_argument("--max-concurrent", type=int, default=ccfg.budget.max_concurrent)
     p.add_argument("--max-iter", type=int, default=ccfg.rose.max_iter)
     p.add_argument("--mse-threshold", type=float, default=ccfg.rose.mse_threshold)
@@ -123,12 +202,6 @@ async def _backend(engine: str):
         from rhapsody.backends.execution.dragon import DragonExecutionBackend  # noqa: PLC0415
 
         return await DragonExecutionBackend()
-    if engine == "radical":
-        from rhapsody.backends.execution.radical_pilot import (  # noqa: PLC0415
-            RadicalExecutionBackend,
-        )
-
-        return await RadicalExecutionBackend({"resource": "local.localhost"})
     return None  # AuCaM creates a local concurrent backend itself
 
 
@@ -145,7 +218,7 @@ async def main() -> int:
     ccfg.budget.max_concurrent = args.max_concurrent
     ccfg.rose.max_iter = args.max_iter
     ccfg.rose.mse_threshold = args.mse_threshold
-    ccfg.checkpoint_dir = args.checkpoint_dir
+    ccfg.checkpoint_dir = expand(args.checkpoint_dir) if args.checkpoint_dir else None
 
     logging.basicConfig(
         level=logging.DEBUG if gcfg.verbose else logging.INFO,
@@ -153,10 +226,15 @@ async def main() -> int:
     )
 
     ccfg.rose.workdir().mkdir(parents=True, exist_ok=True)
-    spec = build_spec(f"{args.name}-e{args.experiment}", gcfg, ccfg, args.experiment)
+    spec = build_spec(args.name, gcfg, ccfg, mode=args.mode, cancel=args.cancel, policy=args.policy)
     logger.info(
-        "experiment %s: engine=%s max_concurrent=%s max_iter=%s mse<=%s run_dir=%s",
-        args.experiment,
+        "%s: mode=%s policy=%s cancel=%s spending=%s engine=%s "
+        "max_concurrent=%s max_iter=%s mse<=%s run_dir=%s",
+        args.name,
+        args.mode,
+        args.policy,
+        args.cancel,
+        spending_for(ccfg, args.mode),
         gcfg.engine,
         ccfg.budget.max_concurrent,
         ccfg.rose.max_iter,
@@ -178,7 +256,42 @@ async def main() -> int:
         outcome.spent,
     )
     logger.info("summary=%s", outcome.summary)
-    return 0 if outcome.exit_reason in ("goals_satisfied", "campaign_idle") else 1
+
+    if args.results_out:
+        ctrl = spec.controller
+        out = Path(args.results_out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(
+            json.dumps(
+                {
+                    "name": args.name,
+                    "mode": args.mode,
+                    "cancel": args.cancel,
+                    "stall_cancel": args.stall_cancel,
+                    "policy": args.policy,
+                    "exploration": gcfg.scheduling.exploration,
+                    "exit_reason": outcome.exit_reason,
+                    "mse_threshold": ccfg.rose.mse_threshold,
+                    "max_iter": ccfg.rose.max_iter,
+                    "n_labeled": ccfg.rose.n_labeled,
+                    "noise": ccfg.rose.noise,
+                    "budget": spending_for(ccfg, args.mode),
+                    "capacity": dict(ccfg.budget.capacity or {}),
+                    "max_concurrent": ccfg.budget.max_concurrent,
+                    "spent": dict(outcome.spent or {}),
+                    "summary": outcome.summary,
+                    "workflows": ctrl.records,
+                },
+                indent=2,
+                default=str,
+            )
+        )
+        logger.info("results written to %s", out)
+
+    # spending_limit is a legitimate end, not a failure: it is how a campaign
+    # with no goal stops, and in `--mode budget` it is the expected ending.
+    expected = ("goals_satisfied", "campaign_idle", "spending_limit")
+    return 0 if outcome.exit_reason in expected else 1
 
 
 if __name__ == "__main__":

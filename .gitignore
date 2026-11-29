@@ -49,3 +49,5 @@ docs/s1-design-note.md
 
 # per-learner / per-run state written by the campaigns
 campaigns/*/runs/
+campaigns/*/results/
+campaigns/*/logs/

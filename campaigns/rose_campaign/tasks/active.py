@@ -1,14 +1,15 @@
 """Active-learning task: label the most informative samples and refit.
 
---strategy is what the AlgorithmSelector flavour races:
+--strategy is what the AlgorithmSelector learner races:
 
 * ``coverage`` — take the pool points furthest from anything already
   labelled, filling in the parts of the domain the surrogate has not seen.
 * ``uncertainty`` — take the points whose labelled neighbours disagree most,
-  the usual query-by-variance heuristic.  On a noisy response it spends its
-  budget where the noise is rather than where the model is wrong, and loses
-  to plain random sampling here — which is a fair illustration of why one
-  races strategies instead of assuming one.
+  the usual query-by-variance heuristic.  Best of the three once the domain
+  is broadly covered, because the error left is at the front; with few
+  initial labels it instead spends its budget where the *noise* is and loses
+  to blind sampling, which is a fair illustration of why one races strategies
+  rather than assuming one.
 * ``random`` — sample the pool blindly: the baseline.
 """
 

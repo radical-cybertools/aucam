@@ -1,39 +1,95 @@
 # ROSE campaign — local / dev defaults.
 #
-# Three workflow types, one per ROSE flavour:
+# Three workflow types, one per kind of ROSE learner:
 #   sequential_al  — SequentialActiveLearner, one iteration at a time
 #   parallel_al    — ParallelActiveLearner, parallel_learners inside one workflow
-#   algo_select    — AlgorithmSelector, races the strategies in rose.algorithms
+#   algo_select    — AlgorithmSelector, races the strategies in `algorithms` below
 #
-# Expect roughly a minute per campaign locally: each iteration is four short
-# scikit-learn tasks, and max_iter caps the iterations per learner.
+# Each iteration is four short scikit-learn tasks: about 11 s of wall clock
+# and 0.0033 cpu-h per cpu the learner holds.
 
 controller:
-  goal_n: 3                 # experiment 1: stop after N learners finish
-  converged_n: 2            # experiment 2: how many must reach mse_threshold
-  score_floor: 0.0          # cancel a learner whose fit score stays below this
+  goal_n: 6                 # end anyway once this many learners have finished
+  # Cancel a learner that has spent this much since its surrogate last
+  # improved (only with --stall-cancel).  A learner spends about
+  # 0.0055 cpu-h an iteration, so this is three and a half iterations with no
+  # new best; min_delta is in score units (-log10 mse), where 0.02 is a 5%
+  # reduction in MSE.
+  cancel_without_improvement: {cpu_hours: 0.02}
+  cancel_min_delta: 0.02
+  # The peer-relative cancel rule, which is what --cancel turns on.  Stop a
+  # learner whose surrogate is this many times worse than the best any learner
+  # had reached by the same iteration, once peer_min of them have been there.
+  # The strategies are 1.1x apart at iteration 2 and 2.0x by iteration 4, so
+  # 1.8 waits out the early scatter and then acts.
+  peer_factor: 1.8
+  peer_min: 3
 
 budget:
-  max_concurrent: 3         # learners running at once
+  # Deliberately less capacity than the queue wants: the LaunchRules keep
+  # requesting learners, so AuCaM has to choose which type gets the next slot
+  # rather than running everything at once.  Raising it does not help: the
+  # goal needs one learner to cross the threshold, so every extra learner
+  # running alongside adds cpu-hours without bringing that moment closer.
+  max_concurrent: 3
   max_concurrency_per_workflow: 2
   capacity:
-    cpus: 6
-  spending: {}              # e.g. {cpu_hours: 0.5} to cap the whole campaign
+    cpus: 4
+  # What a goal-seeking run may spend.  Enough for the single-batch arm to run
+  # its three learners to the end: 0.040 for the 1-cpu sequential learner and
+  # 0.079 each for the two 2-cpu ones.
+  spending:
+    cpu_hours: 0.4
+  # What a run with no goal gets (--mode budget), where the allocation is the
+  # only thing that ends the campaign rather than a safety limit.  0.8 cpu-h
+  # buys a dozen or more learners.
+  spending_fixed:
+    cpu_hours: 0.8
 
 rose:
   metric_name: mean_squared_error_mse
-  # ROSE's stop criterion and the campaign's goal.  Keep it below what one
-  # active-learning round reaches on this stand-in (~0.003), or a learner
-  # converges at iteration 0 and the campaign ends before AuCaM has steered
-  # anything.
-  mse_threshold: 0.0025
-  max_iter: 8
+  # The threshold: good enough for the science, and the single number the
+  # whole experiment turns on.
+  #
+  # It has to be measured against the *field* the campaign sees, not against
+  # one learner.  Three workflows run at once and parallel_al reports the best
+  # of its two internal learners, so the goal is reading the minimum of about
+  # four draws — and the minimum of a field is far below the mean of one.
+  # Measured that way, the best-of-field crosses 0.0025 at iteration 2 of 12
+  # (the campaign ends before it has steered anything) and 0.0005 at
+  # iteration 5 to 7, which is mid-run, reached on every run, and still twenty
+  # times above the 2.5e-5 noise floor.
+  mse_threshold: 0.0005
+  # ROSE's own stop criterion, below what any strategy reaches, so a learner
+  # keeps working until AuCaM stops it.  Set equal to mse_threshold, every
+  # learner converges and there is nothing for a campaign manager to cut short.
+  criterion_threshold: 0.00005
+  # Far enough that a learner has a visible dead tail for the cancel rule to
+  # find, short enough that the strategies have not all converged on the floor
+  # — past about 12 the three of them bunch up and no bar separates them.
+  max_iter: 12
   parallel_learners: 2
-  n_labeled: 100
+  # The most important number in this file.  The response is 1-D, so 100
+  # starting points resolve it to the noise floor and every learner was
+  # already under the goal at iteration 1 — nothing left to steer.  At 30 the
+  # error starts near 0.008 and falls over a dozen iterations.
+  n_labeled: 30
   n_features: 1
-  batch: 10
-  noise: 0.1
+  pool: 500                 # unlabelled candidates to query from
+  batch: 10                 # points labelled per iteration
+  n_eval: 500               # held-out points the criterion scores on
+  # Response noise.  The MSE floor is about noise^2, so this sets how much
+  # room the learning curve has: at 0.02 the floor is 0.0004, every strategy
+  # was sitting on it by iteration 12, and no bar could tell them apart.  At
+  # 0.005 the floor is 2.5e-5 and they finish a factor of three apart.
+  noise: 0.005
   algorithms: [uncertainty, random]
+  # One strategy per learner type, so the types differ in cost and quality and
+  # the scheduling policy has something to choose between.  uncertainty
+  # reaches about 0.0005 on this problem where coverage plateaus near 0.001.
+  strategies:
+    sequential_al: coverage
+    parallel_al: uncertainty
   python: ""                # empty → the interpreter running the campaign
   run_dir: ""               # empty → campaigns/rose_campaign/runs
 
@@ -42,9 +98,11 @@ workflows:
   parallel_resources:   {cpus: 2}
   selector_resources:   {cpus: 2}
   # Per-learner spending limits. AuCaM cancels a learner that goes past its own.
-  sequential_spending_limit: {cpu_hours: 0.05}
-  parallel_spending_limit:   {cpu_hours: 0.10}
-  selector_spending_limit:   {cpu_hours: 0.10}
+  # Sized to let a learner reach max_iter: 0.0033 cpu-h per cpu-iteration, so
+  # 12 iterations costs 0.040 on one cpu and 0.079 on two, plus headroom.
+  sequential_spending_limit: {cpu_hours: 0.07}
+  parallel_spending_limit:   {cpu_hours: 0.13}
+  selector_spending_limit:   {cpu_hours: 0.13}
   stale_timeout_s: 300.0
 
 policy_interval_s: 1.0
