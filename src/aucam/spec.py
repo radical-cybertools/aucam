@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
@@ -9,6 +10,20 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, field_validator, model_validator
 
 from .types import WorkflowResult
+
+# A shell variable name: what the command-line wrapper may export.
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def env_name_part(key: object) -> str:
+    """``key`` as the tail of a variable name: ``CM_CTX_<tail>``.
+
+    Upper-cased; every character other than A-Z, 0-9 and _ becomes _, so a
+    key from a LaunchRequest (written by a controller, maybe an AI policy)
+    can never inject shell code.  ``"my-key"`` -> ``"MY_KEY"``.
+    """
+    return re.sub(r"[^A-Z0-9_]", "_", str(key).upper())
+
 
 if TYPE_CHECKING:
     pass
@@ -144,6 +159,17 @@ class WorkflowConfig(BaseModel):
     on_completion: Callable[[WorkflowResult], None] | None = None
 
     model_config = {"arbitrary_types_allowed": True}
+
+    @field_validator("env")
+    @classmethod
+    def _env_names(cls, env: dict[str, str]) -> dict[str, str]:
+        bad = [k for k in env if not ENV_NAME.fullmatch(k)]
+        if bad:
+            raise ValueError(
+                f"env names must be shell variable names (letters, digits, _; "
+                f"not starting with a digit): {bad}"
+            )
+        return env
 
     @model_validator(mode="before")
     @classmethod

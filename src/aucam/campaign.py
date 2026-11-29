@@ -35,7 +35,7 @@ from .scheduler import (
     SchedulingPolicy,
     SizingContext,
 )
-from .spec import CampaignSpec, WorkflowConfig
+from .spec import ENV_NAME, CampaignSpec, WorkflowConfig, env_name_part
 from .types import (
     RESOURCE_KEYS,
     Allocation,
@@ -942,15 +942,16 @@ class _CampaignInstance:
     ) -> dict[str, str]:
         """Environment for a command-line workflow's process (wrapper script)."""
         env = {"CM_WORKFLOW_ID": wf_id, "CM_CAMPAIGN_ID": self.name, **wfc.env}
-        # Per-instance context from LaunchRequest is surfaced as CM_CTX_{KEY}.
+        # Per-instance context from LaunchRequest is surfaced as CM_CTX_{KEY};
+        # keys come from controllers, so they are made into safe names.
         for k, v in (context or {}).items():
-            env[f"CM_CTX_{k.upper()}"] = str(v)
+            env[f"CM_CTX_{env_name_part(k)}"] = str(v)
         # The run's spending limit, one variable per dimension.
         for k, v in (spending_limit or {}).items():
-            env[f"CM_SPENDING_LIMIT_{k.upper()}"] = repr(float(v))
+            env[f"CM_SPENDING_LIMIT_{env_name_part(k)}"] = repr(float(v))
         # The resources it may use at once, one variable per key.
         for k, v in (resources or {}).items():
-            env[f"CM_RESOURCES_{k.upper()}"] = repr(float(v))
+            env[f"CM_RESOURCES_{env_name_part(k)}"] = repr(float(v))
         ep = self.spec.data_backend.endpoint() if self.spec.data_backend is not None else None
         if ep is not None:
             env["CM_DATA_ENDPOINT"] = ep
@@ -1019,7 +1020,12 @@ class _CampaignInstance:
         """Inline wrapper: ``bash -c 'export K=V; ...; exec launch_cmd'``.
 
         ``exec`` replaces the shell, so the program's exit code is the task's.
+        Names are written unquoted, so each must be a shell variable name;
+        values are quoted.
         """
+        bad = [k for k in env if not ENV_NAME.fullmatch(str(k))]
+        if bad:
+            raise ValueError(f"not shell variable names: {bad}")
         lines = [f"export {k}={shlex.quote(str(v))}" for k, v in env.items()]
         lines.append("exec " + " ".join(shlex.quote(str(c)) for c in launch_cmd))
         return "bash -c " + shlex.quote("\n".join(lines))

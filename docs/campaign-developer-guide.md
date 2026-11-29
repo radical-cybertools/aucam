@@ -169,6 +169,12 @@ exist on the compute node. The program's environment has:
 | `CM_DATA_ENDPOINT`, `CM_DATA_BACKEND` | How to reach the data backend (Redis or Dragon only) |
 | *`WorkflowConfig.env`* | As given |
 
+`<KEY>` and `<DIM>` are the key upper-cased, with every character other than
+`A-Z`, `0-9` and `_` replaced by `_`: context key `my-key` becomes
+`CM_CTX_MY_KEY`. Names in `WorkflowConfig.env` must already be shell variable
+names (letters, digits and `_`, not starting with a digit), or the
+`WorkflowConfig` is rejected.
+
 Its exit code becomes `WorkflowResult.returncode` (§12).
 
 ### `on_completion`

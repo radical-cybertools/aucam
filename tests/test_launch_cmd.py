@@ -20,6 +20,7 @@ from src.aucam import (
     WorkflowConfig,
 )
 from src.aucam.campaign import _CampaignInstance
+from src.aucam.spec import ENV_NAME, env_name_part
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -117,3 +118,65 @@ def test_program_environment(tmp_path) -> None:
     assert env["CM_CAMPAIGN_ID"] == "cmdcamp"
     assert env["CM_CTX_SEED"] == "7"
     assert env["MY_VAR"] == "x y 'z'"
+
+
+@pytest.mark.parametrize(
+    "name", ["A=1; touch /tmp/x; B", "MY-KEY", "1ABC", "A B", "$(id)", "A\nB", ""]
+)
+def test_wrap_cmd_rejects_names_that_are_not_shell_variables(name) -> None:
+    with pytest.raises(ValueError, match="not shell variable names"):
+        _CampaignInstance._wrap_cmd(["prog"], {name: "v"})
+
+
+@pytest.mark.parametrize(
+    ("key", "part"),
+    [
+        ("seed", "SEED"),
+        ("my-key", "MY_KEY"),
+        ("a=1; touch /tmp/x; b", "A_1__TOUCH__TMP_X__B"),
+        ("$(id)", "__ID_"),
+        ("név", "N_V"),
+        (3, "3"),
+    ],
+)
+def test_env_name_part(key, part) -> None:
+    assert env_name_part(key) == part
+    assert ENV_NAME.fullmatch("CM_CTX_" + part)
+
+
+@pytest.mark.parametrize("name", ["MY-VAR", "1X", "A=B", "X; rm -rf ~"])
+def test_workflow_env_names_are_validated(name) -> None:
+    with pytest.raises(ValueError, match="shell variable names"):
+        WorkflowConfig(
+            name="w",
+            launch_cmd=["true"],
+            spending_limit={"cpu_hours": 1.0},
+            resources={"cpus": 1},
+            env={name: "v"},
+        )
+
+
+def test_controller_context_keys_cannot_inject_shell(tmp_path) -> None:
+    marker = tmp_path / "injected"
+    out = tmp_path / "env.json"
+    script = (
+        "import json, os, sys; "
+        "json.dump({k: v for k, v in os.environ.items() if k.startswith('CM_CTX_')}, "
+        "open(sys.argv[1], 'w'))"
+    )
+    wf = WorkflowConfig(
+        spending_limit={"cpu_hours": 1000.0},
+        resources={"cpus": 1},
+        name="envprog",
+        launch_on_start=False,
+        launch_cmd=[sys.executable, "-c", script, str(out)],
+    )
+    context = {f"a=1; touch {marker}; b": "v", "my-key": "x", "$(touch " + str(marker) + ")": 1}
+    req = LaunchRequest.make("envprog", LaunchPriority.NORMAL, context=context)
+    ctl = _run([wf], [req])
+    assert ctl.results[0].returncode == 0
+    assert not marker.exists()  # nothing in a key ran
+    env = json.loads(out.read_text())
+    assert env["CM_CTX_MY_KEY"] == "x"
+    assert env[f"CM_CTX_{env_name_part(f'a=1; touch {marker}; b')}"] == "v"
+    assert len(env) == 3
