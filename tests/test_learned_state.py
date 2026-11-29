@@ -93,9 +93,9 @@ def test_learned_state_survives_a_restart(tmp_path: Path):
     assert ckpt.type_resource_stats["sim"]["cpus"]["mean"] == 3
     assert ckpt.type_totals["sim"]["completed"] == 3
 
-    # A restarted campaign sizes from what was learned at once.
+    # A related next run (learn_from_last_run) sizes from what was learned at once.
     ctl = Collect(2)
-    _run(_spec(ctl, tmp_path))
+    _run(_spec(ctl, tmp_path, learn_from_last_run=True))
     assert "sim" in ctl.learned[0]
     assert round(ctl.results[0].spending_limit["cpu_hours"] * H, 6) == 5.0
     assert ctl.results[0].resources["cpus"] == 4

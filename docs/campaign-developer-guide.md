@@ -429,8 +429,8 @@ their type has a grace period, see below; waiting up to `shutdown_timeout_s`
 in all), writes a final checkpoint and `run()` returns the outcome.
 
 **Restarting a campaign.** With `checkpoint_dir` set, AuCaM saves the
-campaign's state after every policy cycle. Started again with the same spec,
-it continues from it: the queue (with each request's own limits), requests
+campaign's state after every policy cycle. Started again with the same spec
+after it was interrupted (a signal, a crash), it continues from it: the queue (with each request's own limits), requests
 held by dependencies, counters, spending, learned costs and raised limits,
 the allocation history, goals (with the controller's changes) together with
 the best metric values recorded for them (for all workflow types and per
@@ -446,6 +446,18 @@ Workflows that were running:
   can be cancelled only through CANCEL (AuCaM has no handle to its task);
 - any other workflow died with AuCaM: AuCaM charges what it had spent by the
   last checkpoint and runs it again from the start.
+
+A campaign that **finished** on its own (goals, terminate, idle, spending
+limit) marks its last checkpoint finished. The next run with the same name
+and `checkpoint_dir` does not continue it: it moves it aside as
+`<name>.finished-<time>.json` and starts a new run. Whether the two runs are
+related is your choice, `CampaignSpec.learn_from_last_run`:
+
+- `False` (default) — independent: the new run starts from scratch. Use this
+  when you built the new spec from the last run's outcome yourself.
+- `True` — related: the new run starts with what the last one learned
+  (learned costs and resources per type, the scheduling policy's state);
+  its queue, counters, spending and goals still start fresh.
 
 **Graceful cancel.** Every cancel — by the controller, a rule, a limit, or at
 shutdown — is graceful for a workflow type with `cancel_grace_s > 0`
@@ -539,7 +551,8 @@ ranking, or after errors, the `fallback` policy decides (default: a bandit).
   `$OPENAI_API_KEY`). `client=` replaces the built-in HTTP client, e.g. with a
   stub in tests.
 - **`ADRController(policy)`** makes the campaign's decisions with a radical.adr
-  `Policy` (`pip install -e ../radical.adr`): every cycle AuCaM awaits
+  `Policy` (`pip install -e ".[adr]"`, which installs radical.adr from
+  GitHub): every cycle AuCaM awaits
   `policy.decide(obs)` and applies the Decision — spawn → launch request
   (`task_name` is the workflow type, `task_kwargs` its context), cancel →
   CANCEL, goals, stop → end the campaign. Its `launch` / `rules` only decide
@@ -810,6 +823,7 @@ Planned features and known problems: [known gaps](known-gaps.md).
 | `age_threshold_s` | 300.0 | NORMAL requests waiting longer become HIGH |
 | `data_backend` | `None` → `LocalDictBackend` | §4 |
 | `checkpoint_dir` | `None` | Save state after every policy cycle; restore on restart (§6, "Restarting a campaign") |
+| `learn_from_last_run` | `False` | After a finished run with the same name: start with what it learned (§6) |
 | `scheduling_policy` | `None` → new `BanditSchedulingPolicy` | §8 |
 
 ### `WorkflowResult`

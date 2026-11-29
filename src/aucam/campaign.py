@@ -1307,15 +1307,19 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         if ckpt_path is not None:
             ckpt = read_checkpoint(ckpt_path)
             if ckpt is not None and ckpt.finished:
-                # A new run: fresh queue, counters, spending and goals; keep
-                # only what was learned about the workflow types (R3).
-                self._restore_learned(ckpt)
+                # A new run: fresh queue, counters, spending and goals; what
+                # the last run learned only if the spec says the runs are
+                # related (R3).
+                learned = self.spec.learn_from_last_run
+                if learned:
+                    self._restore_learned(ckpt)
                 kept = archive_checkpoint(ckpt_path, "finished")
                 logger.info(
-                    "[CM] %s: the last run finished (%s) — starting a new run with what it "
-                    "learned; its checkpoint is now %s",
+                    "[CM] %s: the last run finished (%s) — starting a new run %s; "
+                    "its checkpoint is now %s",
                     self.name,
                     ckpt.exit_reason,
+                    "with what it learned" if learned else "from scratch",
                     kept,
                 )
                 ckpt = None

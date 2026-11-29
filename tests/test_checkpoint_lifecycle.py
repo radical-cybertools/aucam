@@ -1,8 +1,8 @@
 """Checkpoint lifecycle: finished runs, thread-safe writes, aging, other versions.
 
 R3 — a finished campaign's checkpoint was restored by the next run with the
-     same name, which then did nothing.  Now it starts a new run and keeps
-     only what was learned.
+     same name, which then did nothing.  Now it starts a new run; with
+     CampaignSpec.learn_from_last_run it keeps what the last one learned.
 R4 — policy-cycle checkpoints were serialized in a thread from live state.
 M5 — a request's aged priority was lost in a checkpoint.
 M6 — a checkpoint with fields this version does not know failed to load.
@@ -65,7 +65,7 @@ class RunN(CampaignController):
         return res
 
 
-def _spec(ctl, ckpt_dir: Path, name: str = "life") -> CampaignSpec:
+def _spec(ctl, ckpt_dir: Path, name: str = "life", **kw) -> CampaignSpec:
     return CampaignSpec(
         name=name,
         budget=CampaignBudget(
@@ -84,6 +84,7 @@ def _spec(ctl, ckpt_dir: Path, name: str = "life") -> CampaignSpec:
         shutdown_timeout_s=5.0,
         min_cost_samples=1,
         checkpoint_dir=str(ckpt_dir),
+        **kw,
     )
 
 
@@ -100,9 +101,7 @@ def test_finished_run_is_marked_finished(tmp_path: Path) -> None:
     assert ckpt.finished and ckpt.exit_reason == "controller_terminate"
 
 
-def test_next_run_after_a_finished_one_starts_fresh_but_keeps_what_was_learned(
-    tmp_path: Path,
-) -> None:
+def test_next_run_after_a_finished_one_starts_from_scratch_by_default(tmp_path: Path) -> None:
     first = _run(_spec(RunN(2), tmp_path))
     assert first.completed == {"sim": 2}
 
@@ -110,9 +109,17 @@ def test_next_run_after_a_finished_one_starts_fresh_but_keeps_what_was_learned(
     second = _run(_spec(ctl, tmp_path))
     assert second.completed == {"sim": 2}  # it ran again, counters from 0
     assert abs(second.spent["cpu_hours"] - 4.0 / H) < 1e-9  # only this run's spending
+    assert ctl.learned[0] == {}  # independent: nothing learned carried over
+    assert len(list(tmp_path.glob("life.finished-*.json"))) == 1  # first run kept aside
+
+
+def test_related_next_run_keeps_what_was_learned(tmp_path: Path) -> None:
+    _run(_spec(RunN(2), tmp_path))
+    ctl = RunN(2)
+    second = _run(_spec(ctl, tmp_path, learn_from_last_run=True))
+    assert second.completed == {"sim": 2}  # still a new run, counters from 0
+    assert abs(second.spent["cpu_hours"] - 4.0 / H) < 1e-9
     assert "sim" in ctl.learned[0]  # learned costs carried over
-    archived = list(tmp_path.glob("life.finished-*.json"))
-    assert len(archived) == 1  # the first run's checkpoint, kept aside
 
 
 def test_interrupted_run_still_resumes(tmp_path: Path) -> None:

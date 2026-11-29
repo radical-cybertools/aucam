@@ -49,9 +49,9 @@ telemetry = [
 ]
 
 # ADR bridge (ADRController, ADRSchedulingPolicy) for radical.adr policies.
-# radical.adr is not yet on PyPI; install editable:  pip install -e ../radical.adr
+# radical.adr is not on PyPI: installed from its GitHub repository.
 adr = [
-    "radical.adr",
+    "radical.adr @ git+https://github.com/radical-cybertools/radical.adr.git",
     "pydantic>=2",
 ]
 

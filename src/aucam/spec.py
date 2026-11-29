@@ -326,6 +326,14 @@ class CampaignSpec(BaseModel):
     data_backend: Any | None = None  # DataBackend
     # Directory to write/read checkpoint files.  None = no checkpointing.
     checkpoint_dir: str | None = None
+    # When the last run with this name and checkpoint_dir finished on its own
+    # (goals, terminate, idle, spending limit), whether this run is related to
+    # it (R3).  False (default): a new, independent run — e.g. one whose spec
+    # the caller already built from the last run's outcome.  True: start with
+    # what the last run learned (per-type costs and resource use, the
+    # scheduling policy's state); queue, counters, spending and goals start
+    # fresh either way.  An interrupted run (signal, crash) always resumes.
+    learn_from_last_run: bool = False
     # Scheduling policy for this campaign.  None = a new BanditSchedulingPolicy().
     # The instance keeps what it learned; reuse it in the next campaign's spec
     # to carry that knowledge over.
