@@ -20,11 +20,16 @@ from typing import Any
 
 from .budget import BudgetAllocator
 from .checkpoint import (
+    CHECKPOINT_VERSION,
+    FINISHED_EXIT_REASONS,
     ActiveWorkflowRecord,
     CampaignCheckpoint,
     QueuedRequestRecord,
+    archive_checkpoint,
     checkpoint_path,
+    known_fields,
     read_checkpoint,
+    serialize_checkpoint,
     write_checkpoint,
 )
 from .controller import CampaignController, Goal, PolicyResult
@@ -254,11 +259,13 @@ def _jsonable(value: Any, what: str) -> Any:
     return value
 
 
-def _request_record(req: LaunchRequest) -> QueuedRequestRecord:
-    """A LaunchRequest as a checkpoint record (R2)."""
+def _request_record(
+    req: LaunchRequest, priority: LaunchPriority | None = None
+) -> QueuedRequestRecord:
+    """A LaunchRequest as a checkpoint record (R2); ``priority``: as aged in the queue."""
     return QueuedRequestRecord(
         workflow_type=req.workflow_type,
-        priority=req.priority.value,
+        priority=(priority or req.priority).value,
         enqueued_at=req.enqueued_at,
         context=req.context,
         requester=req.requester,
@@ -1703,7 +1710,7 @@ class _CampaignInstance:
     def _build_checkpoint(self) -> CampaignCheckpoint:
         """Snapshot current mutable state into a serializable checkpoint."""
         now = time.time()
-        queue_records = [_request_record(req) for _, _, _, req in self._queue._heap]
+        queue_records = [_request_record(req, pri) for req, pri in self._queue.entries()]
         active_records = [
             ActiveWorkflowRecord(
                 wf_id=inst.wf_id,
@@ -1768,14 +1775,18 @@ class _CampaignInstance:
             return None
         return checkpoint_path(self.spec.checkpoint_dir, self.name)
 
-    def _save_checkpoint(self) -> None:
+    def _save_checkpoint(self, finished: bool = False) -> None:
         path = self._checkpoint_path()
         if path is None:
             return
         self._ckpt_seq += 1
-        self._write_ckpt(self._ckpt_seq, path, self._build_checkpoint())
+        ckpt = self._build_checkpoint()
+        if finished:
+            ckpt.finished = True
+            ckpt.exit_reason = self._exit_reason
+        self._write_ckpt(self._ckpt_seq, path, ckpt)
 
-    def _write_ckpt(self, seq: int, path: Any, ckpt: CampaignCheckpoint) -> None:
+    def _write_ckpt(self, seq: int, path: Any, ckpt: CampaignCheckpoint | str) -> None:
         """Write a checkpoint unless a newer one is already on disk.
 
         Policy-cycle checkpoints are written in a thread; one can finish after a
@@ -1786,6 +1797,19 @@ class _CampaignInstance:
                 return
             write_checkpoint(path, ckpt)
             self._ckpt_written = seq
+
+    def _restore_learned(self, ckpt: CampaignCheckpoint) -> None:
+        """Only what was learned: per-type costs and resource use, and the
+        scheduling policy's state (B3) — for a new run after a finished one."""
+        self._type_cost_stats = {k: dict(v) for k, v in ckpt.type_cost_stats.items()}
+        self._type_resource_stats = {k: dict(v) for k, v in ckpt.type_resource_stats.items()}
+        if ckpt.policy_state is not None and hasattr(self._policy, "restore"):
+            try:
+                self._policy.restore(ckpt.policy_state)
+            except Exception:
+                logger.warning(
+                    "[CKPT] %s: restoring the scheduling policy failed", self.name, exc_info=True
+                )
 
     def _restore_from_checkpoint(self, ckpt: CampaignCheckpoint) -> None:
         """Apply checkpoint state before the first policy cycle.
@@ -1821,7 +1845,10 @@ class _CampaignInstance:
         self._type_cost_stats = {k: dict(v) for k, v in ckpt.type_cost_stats.items()}
         self._type_resource_stats = {k: dict(v) for k, v in ckpt.type_resource_stats.items()}
         self._type_totals = {k: dict(v) for k, v in ckpt.type_totals.items()}
-        self._allocations = [AllocationRecord(**r) for r in ckpt.allocations]
+        self._allocations = [
+            AllocationRecord(**known_fields(AllocationRecord, r, "allocation"))
+            for r in ckpt.allocations
+        ]
         self._alloc_by_id = {r.workflow_id: r for r in self._allocations}
         self._pending_credit = dict(ckpt.pending_credit)
         raised = ckpt.type_raised or {}
@@ -1830,7 +1857,7 @@ class _CampaignInstance:
         # Goals as they were (with the controller's changes), and what the
         # scheduling policy and the controller learned (R1).
         if ckpt.goals is not None:
-            self._goals = [Goal(**g) for g in ckpt.goals]
+            self._goals = [Goal(**known_fields(Goal, g, "goal")) for g in ckpt.goals]
         self._metric_range = self._restore_ranges(ckpt.metric_range, "metric_range")
         self._metric_range_by_type = {}
         for wf_type, ranges in (ckpt.metric_range_by_type or {}).items():
@@ -2901,7 +2928,8 @@ class _CampaignInstance:
                     self._write_ckpt,
                     self._ckpt_seq,
                     self._checkpoint_path(),
-                    self._build_checkpoint(),
+                    # Serialized here, in the loop: the thread gets only text.
+                    serialize_checkpoint(self._build_checkpoint()),
                 )
             )
 
@@ -3198,8 +3226,10 @@ class _CampaignInstance:
             self._allocator.clear_in_flight(self.name, wf_id)
 
         # Final checkpoint — written synchronously so it's always on disk before
-        # the summary log (which is the last thing the caller sees).
-        self._save_checkpoint()
+        # the summary log (which is the last thing the caller sees).  Marked
+        # finished when the campaign ended on its own, so the next run with
+        # this name starts fresh (R3).
+        self._save_checkpoint(finished=self._exit_reason in FINISHED_EXIT_REASONS)
 
         logger.info(
             f"[CM] Campaign {self.name} SUMMARY — "
@@ -3238,6 +3268,30 @@ class _CampaignInstance:
         ckpt_path = self._checkpoint_path()
         if ckpt_path is not None:
             ckpt = read_checkpoint(ckpt_path)
+            if ckpt is not None and ckpt.finished:
+                # A new run: fresh queue, counters, spending and goals; keep
+                # only what was learned about the workflow types (R3).
+                self._restore_learned(ckpt)
+                kept = archive_checkpoint(ckpt_path, "finished")
+                logger.info(
+                    "[CM] %s: the last run finished (%s) — starting a new run with what it "
+                    "learned; its checkpoint is now %s",
+                    self.name,
+                    ckpt.exit_reason,
+                    kept,
+                )
+                ckpt = None
+            elif ckpt is not None and ckpt.version > CHECKPOINT_VERSION:
+                kept = archive_checkpoint(ckpt_path, f"v{ckpt.version}")
+                logger.warning(
+                    "[CM] %s: checkpoint version %s is newer than this AuCaM reads (%s) — "
+                    "starting fresh; it is now %s",
+                    self.name,
+                    ckpt.version,
+                    CHECKPOINT_VERSION,
+                    kept,
+                )
+                ckpt = None
             if ckpt is not None:
                 self._restore_from_checkpoint(ckpt)
                 restored = True
