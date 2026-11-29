@@ -84,9 +84,6 @@ class CampaignCheckpoint:
     campaign_name: str
     written_at: float = field(default_factory=time.time)
     version: int = CHECKPOINT_VERSION
-    # Written by a campaign that ended on its own (FINISHED_EXIT_REASONS).
-    finished: bool = False
-    exit_reason: str | None = None
 
     # Queue state
     queue: list[QueuedRequestRecord] = field(default_factory=list)
@@ -150,6 +147,10 @@ class CampaignCheckpoint:
     goal_hits: dict[str, int] | None = None
     policy_state: Any = None
     controller_state: Any = None
+    # Written by a campaign that ended on its own (FINISHED_EXIT_REASONS).
+    # Last, so existing positional construction keeps working.
+    finished: bool = False
+    exit_reason: str | None = None
 
 
 # ── Serialization ─────────────────────────────────────────────────────────────
