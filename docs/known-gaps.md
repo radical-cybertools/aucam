@@ -26,6 +26,7 @@ that must land first.
 | External | X1 | More accurate task data in AsyncFlow telemetry | Open | |
 | External | X2 | RHAPSODY concurrent backend does not kill cancelled programs | Open | |
 | External | X3 | Reattach to running tasks after a restart | Open | |
+| External | X4 | Redis data backend with a password | Open | RHAPSODY readiness check with `AUTH` |
 
 ---
 
@@ -94,3 +95,19 @@ the type's starting values and what AuCaM learned, passed to the workflow and en
   RHAPSODY to look up a running task by id (e.g. on a Dragon runtime that
   outlives AuCaM). Related: AuCaM saves no "paused" state — a workflow that was
   paused is adopted or re-run as running.
+- **X4 — Redis with a password.** AuCaM uses the Redis server the way
+  RHAPSODY starts it, without a password. rhapsody-py 0.7.0's
+  `RedisDataBackend` checks that a server is ready with a `PING` sent without
+  `AUTH`, so a server started with `--requirepass` (through `extra_args`)
+  never answers `+PONG` and startup times out. Until then, the server's
+  network access is set through RHAPSODY's options, e.g.
+  `extra_args: ["--bind", "127.0.0.1", "<internal address>"]` (the readiness
+  `PING` goes to `hosts`, `localhost` by default). Once RHAPSODY supports a
+  password, AuCaM would need:
+  - `RhapsodyRedisBackend` to take the password (from RHAPSODY's endpoint or
+    a parameter) and pass it to its shared redis-py client;
+  - a way to hand it to command-line workflows that is not the `bash -c
+    'export …'` line (visible in `ps`): e.g. a file readable only by the user,
+    named in `CM_DATA_PASSWORD_FILE`, or the task's environment if AsyncFlow
+    can pass one; `aucam_client` reading it;
+  - tests with fakeredis started with a password, and a run on Delta.
