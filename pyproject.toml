@@ -66,6 +66,8 @@ dev = [
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
     "anyio>=4.0.0",
+    # Redis tests (tests/test_aucam_client.py) run against an in-process fake
+    "fakeredis>=2.20",
     "ruff>=0.1.0",
 ]
 

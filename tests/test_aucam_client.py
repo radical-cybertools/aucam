@@ -77,12 +77,103 @@ def test_done_report_keeps_the_last_metrics(cm_env) -> None:
     assert report.done is True and report.returncode == 0
 
 
-def test_backend_still_reads_pickled_reports(cm_env) -> None:
-    host, port = cm_env.rsplit(":", 1)
-    payload = {"wf_id": "w", "score": 1.0, "metrics": {}, "emitted_at": 1.0, "iteration": 0}
-    redis.Redis(host=host, port=int(port)).set("w", pickle.dumps(payload))
-    report = asyncio.run(RhapsodyRedisBackend(cm_env).get_report("w"))
-    assert report.score == 1.0
+_UNPICKLED: list[str] = []
+
+
+def _record_unpickle(tag: str) -> str:
+    """Runs only if someone unpickles a _PickleBomb."""
+    _UNPICKLED.append(tag)
+    return tag
+
+
+class _PickleBomb:
+    """Unpickling it calls _record_unpickle: stands in for arbitrary code."""
+
+    def __reduce__(self):
+        return (_record_unpickle, ("ran",))
+
+
+def _redis(endpoint: str):
+    host, port = endpoint.rsplit(":", 1)
+    return redis.Redis(host=host, port=int(port))
+
+
+def test_backend_never_unpickles_reports(cm_env, caplog) -> None:
+    _UNPICKLED.clear()
+    payload = {"wf_id": "w", "score": _PickleBomb(), "metrics": {}, "emitted_at": 1.0}
+    _redis(cm_env).set("w", pickle.dumps(payload))
+    with caplog.at_level("WARNING", logger="src.aucam.data_backend"):
+        report = asyncio.run(RhapsodyRedisBackend(cm_env).get_report("w"))
+    assert report is None
+    assert _UNPICKLED == []  # the payload's code did not run
+    assert "pickled" in caplog.text
+
+
+@pytest.mark.parametrize("raw", [b"\xff\xfe not utf-8", b"{not json", b"[1, 2]", b'"text"'])
+def test_backend_ignores_reports_that_are_not_a_json_object(cm_env, raw) -> None:
+    _redis(cm_env).set("w", raw)
+    assert asyncio.run(RhapsodyRedisBackend(cm_env).get_report("w")) is None
+
+
+def test_python_reporter_writes_json(cm_env) -> None:
+    backend = RhapsodyRedisBackend(cm_env)
+    reporter = backend.make_reporter("camp.py.1")
+    asyncio.run(reporter.emit(score={"loss": 0.25}, metrics={"cpu_hours": 0.5}, iteration=4))
+    raw = _redis(cm_env).get("camp.py.1")
+    assert json.loads(raw.decode("utf-8"))["score"] == {"loss": 0.25}  # JSON, not pickle
+    report = asyncio.run(backend.get_report("camp.py.1"))
+    assert report.score == {"loss": 0.25}
+    assert report.metrics == {"cpu_hours": 0.5} and report.iteration == 4
+
+
+def test_redis_backend_signals_and_cleanup(cm_env) -> None:
+    async def go() -> None:
+        backend = RhapsodyRedisBackend(cm_env)
+        reporter = backend.make_reporter("camp.py.4")
+        assert await backend.poll_signal("camp.py.4") is None
+        await backend.write_signal("camp.py.4", CampaignDecision.PAUSE)
+        assert await backend.poll_signal("camp.py.4") == CampaignDecision.PAUSE  # peek
+        assert await reporter.poll() == CampaignDecision.PAUSE  # consumed
+        assert await reporter.poll() is None
+        await backend.write_signal("camp.py.4", CampaignDecision.CANCEL)
+        await backend.clear_signal("camp.py.4")
+        assert await backend.poll_signal("camp.py.4") is None
+        await reporter.emit(score=1.0)
+        await backend.write_signal("camp.py.4", CampaignDecision.RESUME)
+        await backend.delete_report("camp.py.4")  # report and signal both gone
+        assert await backend.get_report("camp.py.4") is None
+        assert await backend.poll_signal("camp.py.4") is None
+
+    asyncio.run(go())
+
+
+class _Scalar:
+    """Duck-types a NumPy scalar (``.item()``)."""
+
+    def item(self) -> float:
+        return 0.5
+
+
+class _Array:
+    """Duck-types a NumPy array (``.tolist()``)."""
+
+    def tolist(self) -> list:
+        return [1.0, 2.0]
+
+
+def test_python_reporter_converts_numpy_like_values(cm_env) -> None:
+    backend = RhapsodyRedisBackend(cm_env)
+    reporter = backend.make_reporter("camp.py.2")
+    asyncio.run(reporter.emit(score=_Scalar(), metrics={"curve": _Array()}))
+    report = asyncio.run(backend.get_report("camp.py.2"))
+    assert report.score == 0.5 and report.metrics == {"curve": [1.0, 2.0]}
+
+
+def test_python_reporter_rejects_non_json_values(cm_env) -> None:
+    reporter = RhapsodyRedisBackend(cm_env).make_reporter("camp.py.3")
+    with pytest.raises(TypeError, match="JSON-serializable"):
+        asyncio.run(reporter.emit(score=object()))
+    assert _redis(cm_env).get("camp.py.3") is None  # nothing written
 
 
 def test_signals(cm_env) -> None:
@@ -199,6 +290,46 @@ def test_shell_workflow_reports_through_cli(redis_endpoint) -> None:
     assert r.returncode == 0
     assert r.final_score == 0.9
     assert r.final_metrics == {"cpu_hours": 0.01}
+
+
+def test_python_workflow_reports_through_redis(redis_endpoint) -> None:
+    async def py_wf(reporter) -> None:
+        await reporter.emit(score=0.4, metrics={"cpu_hours": 0.01}, iteration=1)
+        await reporter.emit(score=0.8, metrics={"cpu_hours": 0.02}, iteration=2)
+
+    class CollectPy(Collect):
+        def decide(self, obs) -> PolicyResult:
+            reqs = []
+            if not self._sent:
+                self._sent = True
+                reqs = [LaunchRequest.make("py", LaunchPriority.NORMAL)]
+            return PolicyResult(launch_requests=reqs, terminate=bool(self.results))
+
+    ctl = CollectPy()
+    spec = CampaignSpec(
+        name="pycamp",
+        budget=CampaignBudget(
+            capacity=CAPACITY, max_concurrent_workflows=1, max_concurrency_per_workflow=1
+        ),
+        controller=ctl,
+        workflows=[
+            WorkflowConfig(
+                spending_limit={"cpu_hours": 1000.0},
+                resources={"cpus": 1},
+                name="py",
+                launch_on_start=False,
+                block=py_wf,
+            )
+        ],
+        data_backend=RhapsodyRedisBackend(redis_endpoint),
+        policy_interval_s=0.05,
+        shutdown_timeout_s=5.0,
+    )
+    asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+    r = ctl.results[0]
+    assert r.returncode == 0
+    assert r.final_score == 0.8  # the last report, read back as JSON
+    assert r.final_metrics == {"cpu_hours": 0.02}
 
 
 def test_python_module_entry_point(cm_env) -> None:

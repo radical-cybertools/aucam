@@ -2,27 +2,64 @@
 
 from __future__ import annotations
 
+import json
+import logging
 from typing import Any, Protocol, runtime_checkable
 
 from .reporter import LocalDictReporter, WorkflowReport, WorkflowReporter
 from .types import CampaignDecision
 
+logger = logging.getLogger(__name__)
 
-def _decode_report(raw: bytes | None) -> dict | None:
-    """Decode a report stored in Redis.
 
-    Command-line workflows write UTF-8 JSON (the language-neutral protocol of
-    ``src.aucam_client``); Python reporters write a pickled dict.
+def _json_default(value: Any) -> Any:
+    """JSON for NumPy-style scalars and arrays (``.item()`` / ``.tolist()``)."""
+    for method in ("tolist", "item"):
+        fn = getattr(value, method, None)
+        if callable(fn):
+            return fn()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
+def _encode_report(payload: dict) -> bytes:
+    """A report as UTF-8 JSON, the one format reports are stored in.
+
+    Raise TypeError if the score or metrics cannot be written as JSON.
+    """
+    try:
+        return json.dumps(payload, default=_json_default).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise TypeError(
+            f"report is not JSON-serializable ({exc}); with a Redis DataBackend, "
+            "score and metrics must be numbers, strings, booleans, None, lists or "
+            "dicts of these (NumPy scalars and arrays are converted)"
+        ) from exc
+
+
+def _decode_report(raw: bytes | None, key: str = "?") -> dict | None:
+    """Decode a report stored in Redis: a UTF-8 JSON object, else None.
+
+    Every writer (``src.aucam_client`` and the Python reporter) writes JSON.
+    Anything else is ignored with a warning, never unpickled: unpickling runs
+    code chosen by whoever wrote the value.
     """
     if not raw:
         return None
     if raw[:1] == b"\x80":  # pickle protocol header
-        import pickle  # noqa: PLC0415
-
-        return pickle.loads(raw)
-    import json  # noqa: PLC0415
-
-    return json.loads(raw.decode("utf-8"))
+        logger.warning(
+            "[DATA] report %r is pickled; pickled reports are not read (only JSON) — ignored",
+            key,
+        )
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+    except (UnicodeDecodeError, ValueError):
+        logger.warning("[DATA] report %r is not valid UTF-8 JSON — ignored", key)
+        return None
+    if not isinstance(data, dict):
+        logger.warning("[DATA] report %r is not a JSON object — ignored", key)
+        return None
+    return data
 
 
 @runtime_checkable
@@ -348,7 +385,7 @@ class RhapsodyRedisBackend:
             import redis  # noqa: PLC0415
 
             client = redis.Redis(host=host, port=port, protocol=2)
-            return _decode_report(client.get(wf_id))
+            return _decode_report(client.get(wf_id), wf_id)
 
         data = await asyncio.to_thread(_read)
         if data is None:
@@ -386,7 +423,6 @@ class RhapsodyRedisReporter(WorkflowReporter):
         iteration: int = 0,
     ) -> None:
         import asyncio  # noqa: PLC0415
-        import pickle  # noqa: PLC0415
         import time as _time  # noqa: PLC0415
 
         payload = {
@@ -396,12 +432,15 @@ class RhapsodyRedisReporter(WorkflowReporter):
             "emitted_at": _time.time(),
             "iteration": iteration,
         }
+        # The same JSON as src.aucam_client writes; encoded here so a value
+        # that is not JSON fails in the workflow's own emit() call.
+        data = _encode_report(payload)
         host, port, wf_id = self._host, self._port, self._wf_id
 
         def _write():
             import redis  # noqa: PLC0415
 
-            redis.Redis(host=host, port=port, protocol=2).set(wf_id, pickle.dumps(payload))
+            redis.Redis(host=host, port=port, protocol=2).set(wf_id, data)
 
         await asyncio.to_thread(_write)
 

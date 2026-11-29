@@ -261,6 +261,13 @@ Set with `CampaignSpec.data_backend`:
 | `RhapsodyRedisBackend` | Redis server; `pip install -e ".[redis]"` |
 | `RadexDragonBackend` | Dragon distributed dictionary, multi-node HPC |
 
+With `RhapsodyRedisBackend`, every report is stored as a JSON object, from
+Python workflows too: `score` and `metrics` must be numbers, strings,
+booleans, `None`, lists or dicts of these (NumPy scalars and arrays are
+converted); anything else makes `reporter.emit()` raise `TypeError`. AuCaM
+ignores, with a warning, a value under a workflow's key that is not a JSON
+object.
+
 ---
 
 ## 5. The controller
