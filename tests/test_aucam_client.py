@@ -115,6 +115,22 @@ def test_backend_ignores_reports_that_are_not_a_json_object(cm_env, raw) -> None
     assert asyncio.run(RhapsodyRedisBackend(cm_env).get_report("w")) is None
 
 
+def test_backend_cleans_malformed_json_reports(cm_env) -> None:
+    raw = {
+        "wf_id": "w",
+        "score": 1.0,
+        "metrics": {"cpu_seconds": "n/a", "node_id": 7, "x": "kept"},
+        "emitted_at": "soon",
+        "iteration": "2",
+        "added_by_a_newer_client": True,
+    }
+    _redis(cm_env).set("w", json.dumps(raw))
+    report = asyncio.run(RhapsodyRedisBackend(cm_env).get_report("w"))
+    assert report.score == 1.0 and report.iteration == 2
+    assert report.metrics == {"node_id": "7", "x": "kept"}
+    assert isinstance(report.emitted_at, float)
+
+
 def test_python_reporter_writes_json(cm_env) -> None:
     backend = RhapsodyRedisBackend(cm_env)
     reporter = backend.make_reporter("camp.py.1")

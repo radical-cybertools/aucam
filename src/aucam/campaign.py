@@ -29,6 +29,7 @@ from .checkpoint import (
 )
 from .controller import CampaignController, Goal, PolicyResult
 from .queue import WorkflowQueue
+from .reporter import clean_report
 from .scheduler import (
     BanditSchedulingPolicy,
     SchedulingContext,
@@ -359,6 +360,24 @@ def _as_finite_float(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _reported_amount(value: Any) -> float | None:
+    """A spending amount a workflow reported, or None if it is not one.
+
+    Numbers and numeric strings count; NaN, infinities, negatives, booleans
+    and anything else do not (a report comes from workflow code, and a bad
+    value must neither crash AuCaM nor lower what it charges).
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return None
+    number = _as_finite_float(value)
+    return number if number is not None and number >= 0 else None
+
+
 def _fold_report(_inst: _WorkflowInstance, report: Any) -> None:
     """Widen `_inst`'s own [min, max] per metric by one of its reports.
 
@@ -453,6 +472,7 @@ class _CampaignInstance:
         self._unfit_dropped = 0  # requests dropped: their allocation did not fit
         self._unfit_logged: set[int] = set()  # id() of queued requests logged as not fitting
         self._controller_errors = 0  # cycles where decide()/observe() failed or timed out
+        self._cycle_errors = 0  # policy cycles that raised and were skipped
         self._slow_decide: asyncio.Future | None = None  # decide() still running past its timeout
         # Checkpoints: sequence of the latest one built and written (see _write_ckpt).
         self._ckpt_seq = 0
@@ -608,9 +628,9 @@ class _CampaignInstance:
         # workflow's limit or the campaign's (e.g. llm_tokens).
         reported_keys = ({"cpu_hours", "gpu_hours"} | set(extra_keys)) - {"wall_hours"}
         for key in reported_keys:
-            val = final_metrics.get(key)
+            val = _reported_amount(final_metrics.get(key))
             if val is not None:
-                spending[key] = float(val)
+                spending[key] = val
 
         # 2. The resources it was given × its run time.
         for key, rate in charge_rate.items():
@@ -979,7 +999,7 @@ class _CampaignInstance:
             return
         inst = self._active.get(wf_id)
         if report is not None and inst is not None:
-            inst.last_report = report
+            inst.last_report = clean_report(report)
 
     def _run_as_block(
         self,
@@ -1419,6 +1439,8 @@ class _CampaignInstance:
         last_report = _inst.last_report
         if hasattr(backend, "sync_get_report"):
             last_report = backend.sync_get_report(_inst.wf_id) or last_report
+        if last_report is not None:
+            last_report = clean_report(last_report)
         final_metrics: dict = dict(last_report.metrics or {}) if last_report is not None else {}
         final_score = last_report.score if last_report is not None else None
         if last_report is not None:
@@ -2055,7 +2077,19 @@ class _CampaignInstance:
                 pass
             if self._done:
                 break
-            await self._run_policy_cycle()
+            try:
+                await self._run_policy_cycle()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # One bad cycle (a malformed report, a bug) must not end the
+                # campaign: skip the rest of it and try again next interval.
+                self._cycle_errors += 1
+                logger.error(
+                    "[CM] policy cycle failed (%d so far) — skipped",
+                    self._cycle_errors,
+                    exc_info=self._cycle_errors <= 3,  # traceback for the first few
+                )
 
     async def _collect_live_reports(self) -> dict:
         reports = {}
@@ -2069,6 +2103,7 @@ class _CampaignInstance:
             # (a remote backend reads in a thread): it is no longer active.
             inst = self._active.get(wf_id)
             if report is not None and inst is not None:
+                report = clean_report(report)
                 inst.last_report = report
                 _fold_report(inst, report)
                 reports[wf_id] = report
@@ -2123,14 +2158,15 @@ class _CampaignInstance:
             wall_s = running_wall_s[wf_id]
             report = inst.last_report
             if report is not None and report.metrics:
-                cpu_s = float(report.metrics.get("cpu_seconds", wall_s))
+                cpu_s = _reported_amount(report.metrics.get("cpu_seconds"))
+                cpu_s = wall_s if cpu_s is None else cpu_s
                 gpu_s = report.metrics.get("gpu_seconds")
                 # Prefer workflow-reported node_id over asyncflow TaskStarted event.
                 # Normalize: workflow may report FQDN ("cn106.hpc.example.edu")
                 # while node_resources keys use "{backend}/{short}" ("dragon/cn106").
                 # Match by short hostname so the formats align.
                 reported_node = report.metrics.get("node_id")
-                if reported_node and wf_id in self._active:
+                if isinstance(reported_node, str) and reported_node and wf_id in self._active:
                     short = reported_node.split(".")[0]
                     matched = next(
                         (k for k in node_resources if k.rsplit("/", 1)[-1] == short), None
@@ -2140,8 +2176,9 @@ class _CampaignInstance:
                 cpu_s = wall_s
                 gpu_s = None
             consumption: dict[str, float] = {"cpu_wall_seconds": cpu_s}
+            gpu_s = _reported_amount(gpu_s)
             if gpu_s is not None:
-                consumption["gpu_wall_seconds"] = float(gpu_s)
+                consumption["gpu_wall_seconds"] = gpu_s
             # Spending so far from the resources it holds × elapsed time.
             elapsed_h = wall_s / 3600.0
             for key, rate in inst.charge_rate.items():
@@ -2159,9 +2196,9 @@ class _CampaignInstance:
                 expected = {k: v for k, v in est.items() if k != "wall_hours"}
                 metrics = report.metrics if report is not None and report.metrics else {}
                 for key, base in list(expected.items()):
-                    reported_val = metrics.get(key)
+                    reported_val = _reported_amount(metrics.get(key))
                     if reported_val is not None:
-                        expected[key] = max(base, float(reported_val))
+                        expected[key] = max(base, reported_val)
                     elif key in inst.charge_rate:
                         expected[key] = max(base, inst.charge_rate[key] * elapsed_h)
                 if expected:
@@ -2206,11 +2243,8 @@ class _CampaignInstance:
         for key in inst.spending_limit if keys is None else keys:
             if task_level and key in ("cpu_hours", "gpu_hours"):
                 out[key] = charged.get(key, 0.0) + live.get(key, 0.0)
-            elif metrics.get(key) is not None:
-                try:
-                    out[key] = float(metrics[key])
-                except (TypeError, ValueError):
-                    pass
+            elif _reported_amount(metrics.get(key)) is not None:
+                out[key] = _reported_amount(metrics[key])
             elif key in inst.charge_rate:
                 out[key] = inst.charge_rate[key] * elapsed_h
         return out
@@ -2250,12 +2284,9 @@ class _CampaignInstance:
             return out
         metrics = inst.last_report.metrics if inst.last_report is not None else None
         for key in RESOURCE_KEYS:
-            val = (metrics or {}).get(f"{key}_in_use")
+            val = _reported_amount((metrics or {}).get(f"{key}_in_use"))
             if val is not None:
-                try:
-                    out[key] = float(val)
-                except (TypeError, ValueError):
-                    pass
+                out[key] = val
         return out
 
     # ── R1: adopting workflows that outlived a restart ───────────────────────
@@ -3102,6 +3133,7 @@ class _CampaignInstance:
             f"failed={self._failed} "
             f"cycles={self._policy_cycles} "
             f"controller_errors={self._controller_errors} "
+            f"cycle_errors={self._cycle_errors} "
             f"spent={self._allocator.spent(self.name)}"
         )
 

@@ -268,6 +268,14 @@ converted); anything else makes `reporter.emit()` raise `TypeError`. AuCaM
 ignores, with a warning, a value under a workflow's key that is not a JSON
 object.
 
+With any backend, AuCaM checks each report where it reads it, and a wrong
+value is dropped with a warning (once per workflow and field) instead of
+failing the campaign: `metrics` that is not a dict, a `cpu_seconds`,
+`gpu_seconds`, `cpu_hours` or `gpu_hours` that is not a number (numeric
+strings are accepted), a spending amount that is negative or not finite, an
+`emitted_at` that is not a time (the read time is used), unknown report keys.
+Other metrics are passed on as reported.
+
 ---
 
 ## 5. The controller

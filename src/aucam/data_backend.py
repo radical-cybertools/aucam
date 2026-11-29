@@ -248,9 +248,9 @@ class RadexDragonBackend:
                 return client.get_picklable(wf_id)
 
         raw = await asyncio.to_thread(_read)
-        if raw is None:
+        if not isinstance(raw, dict):
             return None
-        return WorkflowReport(**raw)
+        return WorkflowReport.from_dict(raw, wf_id)
 
     async def delete_report(self, wf_id: str) -> None:
         import asyncio  # noqa: PLC0415
@@ -390,7 +390,7 @@ class RhapsodyRedisBackend:
         data = await asyncio.to_thread(_read)
         if data is None:
             return None
-        return WorkflowReport(**data)
+        return WorkflowReport.from_dict(data, wf_id)
 
     async def delete_report(self, wf_id: str) -> None:
         import asyncio  # noqa: PLC0415
