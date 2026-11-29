@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -473,6 +473,8 @@ class _CampaignInstance:
         self._unfit_logged: set[int] = set()  # id() of queued requests logged as not fitting
         self._controller_errors = 0  # cycles where decide()/observe() failed or timed out
         self._cycle_errors = 0  # policy cycles that raised and were skipped
+        self._hook_errors: dict[str, int] = {}  # user hooks that raised, by hook
+        self._finish_errors = 0  # workflows whose finish raised and were settled
         self._slow_decide: asyncio.Future | None = None  # decide() still running past its timeout
         # Checkpoints: sequence of the latest one built and written (see _write_ckpt).
         self._ckpt_seq = 0
@@ -1369,7 +1371,69 @@ class _CampaignInstance:
         future.add_done_callback(lambda f, i=inst: self._on_done(f, i))
 
     def _on_done(self, fut: asyncio.Future, _inst: _WorkflowInstance) -> None:
-        """Account for a finished workflow: status, spending, result, hooks."""
+        """Account for a finished workflow: status, spending, result, hooks.
+
+        A done-callback: an exception would only be logged by asyncio and skip
+        every step after it (C3).  User hooks are guarded one by one in
+        _finish_workflow; anything else that raises is caught here and the
+        workflow is settled so it never stays active or holds its limit.
+        """
+        progress: dict[str, Any] = {}
+        try:
+            self._finish_workflow(fut, _inst, progress)
+        except Exception:
+            self._finish_errors += 1
+            logger.exception(
+                "[WORKFLOW-%s] error while finishing — settling it (counts may be off)",
+                _inst.wf_id,
+            )
+            self._settle_unfinished(_inst, progress)
+
+    def _call_hook(self, name: str, fn: Callable[..., Any], *args: Any) -> None:
+        """Run a user hook; log and count an exception instead of raising."""
+        try:
+            fn(*args)
+        except Exception:
+            self._hook_errors[name] = self._hook_errors.get(name, 0) + 1
+            logger.error(
+                "[CM] %s raised (%d so far) — ignored",
+                name,
+                self._hook_errors[name],
+                exc_info=self._hook_errors[name] <= 3,  # traceback for the first few
+            )
+
+    def _settle_unfinished(self, inst: _WorkflowInstance, progress: dict[str, Any]) -> None:
+        """Best effort after _finish_workflow raised part-way (see _on_done)."""
+        wf_id = inst.wf_id
+        steps: list[tuple[str, Callable[[], Any]]] = [
+            ("active", lambda: self._active.pop(wf_id, None)),
+            ("exit_codes", lambda: self._exit_codes.pop(wf_id, None)),
+        ]
+        if not progress.get("charged"):
+            # Release the run's hold and charge what it was given × run time.
+            wall_h = max(0.0, time.time() - inst.started_at) / 3600.0
+            charge = {k: rate * wall_h for k, rate in inst.charge_rate.items()}
+            steps.append(("in_flight", lambda: self._allocator.clear_in_flight(self.name, wf_id)))
+            if charge and wf_id not in self._task_level:
+                steps.append(("charge", lambda: self._allocator.record(self.name, charge)))
+            steps.append(("estimate", lambda: self._estimates.pop(wf_id, None)))
+        result = progress.get("result")
+        if result is not None and not progress.get("dag_checked"):
+            steps.append(("dependencies", lambda: self._check_dag(result)))
+        steps += [
+            ("completion_event", self._completion_event.set),
+            ("slot_event", self._slot_event.set),
+        ]
+        for what, step in steps:
+            try:
+                step()
+            except Exception:
+                logger.exception("[WORKFLOW-%s] settling %s failed", wf_id, what)
+
+    def _finish_workflow(
+        self, fut: asyncio.Future, _inst: _WorkflowInstance, progress: dict[str, Any]
+    ) -> None:
+        """The body of _on_done; records in ``progress`` how far it got."""
         wfc = self._wf_config(_inst.workflow_type)
         wall = time.time() - _inst.started_at
         if _inst.cancel_handle is not None:
@@ -1467,6 +1531,7 @@ class _CampaignInstance:
             extra_keys,
         )
         self._allocator.clear_in_flight(self.name, _inst.wf_id)
+        progress["charged"] = True  # from here the hold is released
         # Workflows charged task by task from AsyncFlow events
         # (_on_task_event) are not charged again here for CPU/GPU hours
         # (their events still in flight are recorded when they arrive);
@@ -1539,6 +1604,7 @@ class _CampaignInstance:
             over_resources=_inst.over_resources,
             cancel=_inst.cancel_mode if rc == -1 else None,
         )
+        progress["result"] = result
         if rc == 0:
             if last_report is not None:
                 _fold_report(_inst, last_report)
@@ -1553,8 +1619,8 @@ class _CampaignInstance:
         # DAG-triggered and init requests were not selected by the policy,
         # so they must not feed back into the policy's arm statistics.
         if _inst.request.requester == "policy_agent":
-            self._policy.on_outcome(_inst.request, result)
-        self.spec.controller.on_complete(result)
+            self._call_hook("policy.on_outcome", self._policy.on_outcome, _inst.request, result)
+        self._call_hook("controller.on_complete", self.spec.controller.on_complete, result)
         self._record_type_totals(result, actual_spent)
         self._raise_after_limit_cancel(_inst)
         self._record_allocation(_inst, result, actual_spent)
@@ -1563,11 +1629,9 @@ class _CampaignInstance:
             self._history.pop(0)
 
         if wfc.on_completion is not None:
-            try:
-                wfc.on_completion(result)
-            except Exception:
-                logger.exception(f"[WORKFLOW-{_inst.wf_id}] on_completion hook raised")
+            self._call_hook(f"{wfc.name}.on_completion", wfc.on_completion, result)
 
+        progress["dag_checked"] = True
         self._check_dag(result)
 
     def _check_dag(self, result: WorkflowResult) -> None:
@@ -3134,6 +3198,8 @@ class _CampaignInstance:
             f"cycles={self._policy_cycles} "
             f"controller_errors={self._controller_errors} "
             f"cycle_errors={self._cycle_errors} "
+            f"hook_errors={sum(self._hook_errors.values())} "
+            f"finish_errors={self._finish_errors} "
             f"spent={self._allocator.spent(self.name)}"
         )
 

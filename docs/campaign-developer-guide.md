@@ -178,6 +178,12 @@ A plain function called once per finished workflow, after
 call `controller.on_complete()` from it, and don't `await` in it. To start
 follow-on work, use a dependency (§7) or the controller.
 
+If `on_completion`, `controller.on_complete()`, `controller.progress()` or
+the scheduling policy's `on_outcome()` raises, AuCaM logs it (with a
+traceback the first few times) and finishes the workflow as usual: its
+spending is recorded and its dependencies are checked. The SUMMARY line
+counts these as `hook_errors=`.
+
 ---
 
 ## 4. Reporting from a workflow
