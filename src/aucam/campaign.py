@@ -137,8 +137,13 @@ def _correlate_events(
     node_id must be passed explicitly (from final_metrics["node_id"]) — TaskStarted
     events carry node_id=null so it cannot be derived from the event stream.
 
-    GPU hours are computed by dividing the node's gpu_percent equally among all
-    workflows that overlapped with this workflow on the same node.
+    CPU and GPU hours are the node's cpu_percent / gpu_percent (the samples
+    of the workflow's node when it is known; for CPU, all samples in the
+    window otherwise, for GPU none), divided equally among the tasks that
+    overlapped this workflow's window.
+    TaskStarted events carry no node, so overlap is counted over all nodes:
+    with tasks on other nodes this charges less than the workflow used, never
+    more (B8: CPU used to be charged in full to every overlapping workflow).
     """
     start_t = end_t = None
     resource_updates: list[dict] = []
@@ -186,22 +191,33 @@ def _correlate_events(
         if nid:
             wf_nodes.add(nid)
 
-    # GPU hours: node gpu_percent split equally among co-located workflows.
-    gpu_hours = 0.0
-    for node in wf_nodes:
-        node_gpu_vals = [ru.get("gpu_percent") or 0.0 for ru in window if ru.get("node_id") == node]
-        if not node_gpu_vals:
-            continue
-        # Count workflows that overlapped [start_t, end_t] on this node.
-        concurrent = sum(
+    # Tasks that overlapped [start_t, end_t] (this one included).
+    concurrent = max(
+        1,
+        sum(
             1
             for info in task_timings.values()
             if info.get("start", float("inf")) <= end_t
             and info.get("end", start_t) >= start_t  # no end = still running
-        )
-        concurrent = max(concurrent, 1)
-        avg_gpu = sum(node_gpu_vals) / len(node_gpu_vals)
-        gpu_hours += (avg_gpu / 100.0) / concurrent * dur / 3600.0
+        ),
+    )
+
+    def _share(key: str, any_node: bool) -> float:
+        """Hours of the node's ``key`` use (percent) that fall to this workflow.
+
+        The workflow's node known: its samples only.  Unknown: the mean of
+        all samples if ``any_node``, else nothing.
+        """
+        if node_id:
+            samples = [ru for ru in window if ru.get("node_id") == node_id]
+        else:
+            samples = window if any_node else []
+        if not samples:
+            return 0.0
+        avg = sum(ru.get(key) or 0.0 for ru in samples) / len(samples)
+        return (avg / 100.0) / concurrent * dur / 3600.0
+
+    gpu_hours = _share("gpu_percent", any_node=False)
 
     prof = {
         "start_time": start_t,
@@ -215,8 +231,7 @@ def _correlate_events(
         "nodes": list(wf_nodes),
         "source": "telemetry_jsonl",
     }
-    cpu_frac = prof["cpu_percent_avg"] / 100.0
-    spending: dict[str, float] = {"cpu_hours": cpu_frac * dur / 3600.0}
+    spending: dict[str, float] = {"cpu_hours": _share("cpu_percent", any_node=True)}
     if gpu_hours > 0:
         spending["gpu_hours"] = gpu_hours
     return prof, spending
@@ -309,6 +324,10 @@ class _WorkflowInstance:
         "cancel_mode",
         "cancel_handle",
         "adopted_at",
+        "launched_mono",
+        "block_start_mono",
+        "run_start_mono",
+        "waits_for_task",
     )
 
     def __init__(
@@ -349,6 +368,57 @@ class _WorkflowInstance:
         # R1: set when a restarted AuCaM adopted this still-running command-line
         # workflow (it has no task handle; it ends on its "done" report).
         self.adopted_at: float | None = None
+        # Durations use the monotonic clock (M4); started_at stays wall-clock
+        # time for checkpoints and for comparing with reports' emitted_at.
+        self.launched_mono = time.monotonic() - max(0.0, time.time() - started_at)
+        # B7: when the block began, and when the work itself began running.
+        # A command-line workflow waits for its task (it may sit in the
+        # backend's queue); with task telemetry, it counts as running from its
+        # TaskStarted event or its first report, not from launch.
+        self.block_start_mono: float | None = None
+        self.run_start_mono: float | None = None
+        self.waits_for_task = False
+
+    def launch_seconds(self) -> float:
+        """Seconds since AuCaM launched it (WorkflowResult.wall_time_s)."""
+        return max(0.0, time.monotonic() - self.launched_mono)
+
+    def mark_block_started(self) -> None:
+        if self.block_start_mono is None:
+            self.block_start_mono = time.monotonic()
+        if not self.waits_for_task:
+            self.mark_running()
+
+    def mark_running(self, at_wall: float | None = None) -> None:
+        """It runs now (or since wall-clock time ``at_wall``); first call wins."""
+        if self.run_start_mono is not None:
+            return
+        ago = 0.0
+        if isinstance(at_wall, (int, float)) and not isinstance(at_wall, bool):
+            ago = min(max(0.0, time.time() - at_wall), self.launch_seconds())
+        self.run_start_mono = time.monotonic() - ago
+
+    def run_seconds(self, final: bool = False) -> float:
+        """Seconds it has been running: what resources × time is charged for.
+
+        Not yet known to run: 0 while it may still be waiting; at the end
+        (``final``), since its block began (or its launch), so nothing that ran
+        goes uncharged.
+        """
+        now = time.monotonic()
+        start = self.run_start_mono
+        if start is None:
+            if not final:
+                if self.waits_for_task or self.block_start_mono is None:
+                    return 0.0
+                start = self.block_start_mono
+            else:
+                start = (
+                    self.block_start_mono
+                    if self.block_start_mono is not None
+                    else self.launched_mono
+                )
+        return max(0.0, now - start)
 
 
 def _as_finite_float(value: Any) -> float | None:
@@ -848,6 +918,9 @@ class _CampaignInstance:
 
         if etype == "TaskStarted":
             self._task_level.add(wf_id)
+            started = self._active.get(wf_id)
+            if started is not None:
+                started.mark_running(getattr(event, "event_time", None))
             if task_uid:
                 self._active_tasks[task_uid] = {
                     "wf_id": wf_id,
@@ -1044,6 +1117,9 @@ class _CampaignInstance:
         _fut_box: list = [None]
 
         async def _block(*a, **kw):
+            inst = self._active.get(wf_id)
+            if inst is not None:
+                inst.mark_block_started()
             f = _fut_box[0]
             if f is not None:
                 block_uid = getattr(f, "block", {}).get("uid")
@@ -1378,6 +1454,7 @@ class _CampaignInstance:
             spending_limit=limit,
             resources=resources,
         )
+        inst.waits_for_task = wfc.launch_cmd is not None and self._tracking_tasks
         self._active[wf_id] = inst
         # A workflow holds its spending limit against the campaign's (like a
         # reservation): it can never spend more.
@@ -1436,7 +1513,7 @@ class _CampaignInstance:
         ]
         if not progress.get("charged"):
             # Release the run's hold and charge what it was given × run time.
-            wall_h = max(0.0, time.time() - inst.started_at) / 3600.0
+            wall_h = inst.run_seconds(final=True) / 3600.0
             charge = {k: rate * wall_h for k, rate in inst.charge_rate.items()}
             steps.append(("in_flight", lambda: self._allocator.clear_in_flight(self.name, wf_id)))
             if charge and wf_id not in self._task_level:
@@ -1460,7 +1537,8 @@ class _CampaignInstance:
     ) -> None:
         """The body of _on_done; records in ``progress`` how far it got."""
         wfc = self._wf_config(_inst.workflow_type)
-        wall = time.time() - _inst.started_at
+        wall = _inst.launch_seconds()
+        run_s = _inst.run_seconds(final=True)  # charged: time it ran (B7)
         if _inst.cancel_handle is not None:
             _inst.cancel_handle.cancel()
         if fut.cancelled() and _inst.cancel_mode is None:
@@ -1495,6 +1573,17 @@ class _CampaignInstance:
         else:
             rc, status = 0, WorkflowStatus.COMPLETED
             self._completed += 1
+
+        if rc != -1 and (_inst.over_budget or _inst.over_resources):
+            # It ended on its own before the cancel for going over took
+            # effect: not cancelled at its limit, so not "over" (and no reason
+            # to raise the next run's limit).  T2.
+            if _inst.over_budget:
+                self._budget_cancels -= 1
+            if _inst.over_resources:
+                self._resource_cancels -= 1
+            _inst.over_budget = _inst.over_resources = False
+            logger.info(f"[WORKFLOW-{_inst.wf_id}] ended before its cancel took effect")
 
         logger.info(
             f"[WORKFLOW-{_inst.wf_id}] {status.value} wall={wall:.1f}s rc={rc}"
@@ -1551,7 +1640,7 @@ class _CampaignInstance:
         contribution, resource_profile = self._compute_workflow_spent(
             _inst.wf_id,
             _inst.charge_rate,
-            wall,
+            run_s,
             final_metrics,
             extra_keys,
         )
@@ -1960,8 +2049,8 @@ class _CampaignInstance:
                 and self._policy_cycles > 0
             ):
                 if _idle_since is None:
-                    _idle_since = time.time()
-                elif not self._done and time.time() - _idle_since >= idle_after:
+                    _idle_since = time.monotonic()
+                elif not self._done and time.monotonic() - _idle_since >= idle_after:
                     await self._shutdown(reason="campaign_idle")
                     return
             else:
@@ -2213,14 +2302,14 @@ class _CampaignInstance:
             inst = self._active.get(wf_id)
             if report is not None and inst is not None:
                 report = clean_report(report)
+                inst.mark_running()  # it reports, so it runs
                 inst.last_report = report
                 _fold_report(inst, report)
                 reports[wf_id] = report
         return reports
 
     def _collect_telemetry(self) -> TelemetrySnapshot:
-        now = time.time()
-        running_wall_s = {wf_id: now - inst.started_at for wf_id, inst in self._active.items()}
+        running_wall_s = {wf_id: inst.run_seconds() for wf_id, inst in self._active.items()}
         node_resources: dict[str, NodeResources] = {}
         # wf_id → "{backend}/{node_id}" — built from Rhapsody TaskStarted events.
         wf_node: dict[str, str] = {}
@@ -2348,7 +2437,7 @@ class _CampaignInstance:
                     live[key] = live.get(key, 0.0) + float(res.get(field_, 0.0)) * hours
         metrics = inst.last_report.metrics if inst.last_report is not None else None
         metrics = metrics or {}
-        elapsed_h = (now - inst.started_at) / 3600.0
+        elapsed_h = inst.run_seconds() / 3600.0
         for key in inst.spending_limit if keys is None else keys:
             if task_level and key in ("cpu_hours", "gpu_hours"):
                 out[key] = charged.get(key, 0.0) + live.get(key, 0.0)
@@ -2436,6 +2525,7 @@ class _CampaignInstance:
             resources=rec.resources,
         )
         inst.adopted_at = time.time()
+        inst.mark_running(rec.started_at)  # it was already running
         self._active[rec.wf_id] = inst
         self._wf_tags[rec.wf_id] = rec.wf_id
         est = self._held_estimate(req, inst.spending_limit)
@@ -2627,7 +2717,7 @@ class _CampaignInstance:
 
             # Wall-time limit — applies to all workflows.
             if wfc.max_wall_time_s is not None:
-                wall = now - inst.started_at
+                wall = inst.run_seconds()
                 if wall > wfc.max_wall_time_s:
                     logger.warning(
                         f"[WORKFLOW-{wf_id}] max_wall_time_s exceeded "
