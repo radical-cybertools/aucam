@@ -1,0 +1,429 @@
+"""Finishing workflows: results, hooks, allocation history, dependencies.
+
+A mixin of _CampaignInstance (campaign.py), split out of it (M1); its
+methods use the instance state that _CampaignInstance.__init__ sets up.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Callable
+from typing import Any
+
+from . import _asyncflow
+from ._campaign_support import (
+    _fold_report,
+    _WorkflowInstance,
+    logger,
+)
+from .reporter import clean_report
+from .types import (
+    AllocationRecord,
+    LaunchPriority,
+    LaunchRequest,
+    WorkflowResult,
+    WorkflowStatus,
+)
+
+
+class FinishMixin:
+    """Finishing workflows: results, hooks, allocation history, dependencies."""
+
+    def _record_allocation(
+        self, inst: _WorkflowInstance, result: WorkflowResult, spent: dict[str, float]
+    ) -> None:
+        """Add a finished workflow to the allocation history; pass its progress back."""
+        try:
+            progress = float(
+                getattr(self.spec.controller, "progress", lambda r: 0.0)(result) or 0.0
+            )
+        except Exception:
+            logger.warning("[CM] controller.progress() raised", exc_info=True)
+            progress = 0.0
+        rc = result.returncode
+        if rc == 0:
+            outcome = "completed"
+        elif rc == -1:
+            outcome = (
+                "cancelled_at_limit" if inst.over_budget or inst.over_resources else "cancelled"
+            )
+        else:
+            outcome = "failed"
+        rec = AllocationRecord(
+            workflow_id=inst.wf_id,
+            workflow_type=inst.workflow_type,
+            outcome=outcome,
+            wall_time_s=result.wall_time_s,
+            spending_limit=dict(inst.spending_limit),
+            resources=dict(inst.resources),
+            spent={k: v for k, v in (spent or {}).items() if k != "wall_hours"},
+            source=(inst.request.context or {}).get("source"),
+            progress=progress,
+            finished_at=time.time(),
+        )
+        self._allocations.append(rec)
+        self._alloc_by_id[rec.workflow_id] = rec
+        # Credit that arrived before this workflow finished; then pass it, and
+        # this workflow's own progress, to the workflows that led to it.
+        early = self._pending_credit.pop(rec.workflow_id, 0.0)
+        rec.credit += early
+        if early + progress > 0:
+            self._credit(rec.source, early + progress)
+
+    def _credit(self, wf_id: str | None, amount: float) -> None:
+        """Give ``amount`` to ``wf_id`` and every workflow before it in the chain."""
+        seen: set[str] = set()
+        while wf_id and wf_id not in seen:
+            seen.add(wf_id)
+            rec = self._alloc_by_id.get(wf_id)
+            if rec is None:
+                # Not finished yet (e.g. a controller launch it named as source):
+                # it gets the credit, and passes it on, when it finishes.
+                self._pending_credit[wf_id] = self._pending_credit.get(wf_id, 0.0) + amount
+                return
+            rec.credit += amount
+            wf_id = rec.source
+
+    def _allocation_history(self) -> list[AllocationRecord]:
+        """The history, with ``pending`` set for records whose chain is still open."""
+        open_ids: set[str] = set()
+
+        def _walk(source: str | None) -> None:
+            while source and source not in open_ids:
+                open_ids.add(source)
+                rec = self._alloc_by_id.get(source)
+                source = rec.source if rec is not None else None
+
+        for inst in self._active.values():
+            _walk((inst.request.context or {}).get("source"))
+        for req in self._queue.candidates():
+            _walk((req.context or {}).get("source"))
+        for reqs in self._dep_pending.values():
+            for req in reqs:
+                _walk((req.context or {}).get("source"))
+        for rec in self._allocations:
+            rec.pending = rec.workflow_id in open_ids and not self._done
+        return list(self._allocations)
+
+    def _on_done(self, fut: asyncio.Future, _inst: _WorkflowInstance) -> None:
+        """Account for a finished workflow: status, spending, result, hooks.
+
+        A done-callback: an exception would only be logged by asyncio and skip
+        every step after it (C3).  User hooks are guarded one by one in
+        _finish_workflow; anything else that raises is caught here and the
+        workflow is settled so it never stays active or holds its limit.
+        """
+        progress: dict[str, Any] = {}
+        try:
+            self._finish_workflow(fut, _inst, progress)
+        except Exception:
+            self._finish_errors += 1
+            logger.exception(
+                "[WORKFLOW-%s] error while finishing — settling it (counts may be off)",
+                _inst.wf_id,
+            )
+            self._settle_unfinished(_inst, progress)
+
+    def _call_hook(self, name: str, fn: Callable[..., Any], *args: Any) -> None:
+        """Run a user hook; log and count an exception instead of raising."""
+        try:
+            fn(*args)
+        except Exception:
+            self._hook_errors[name] = self._hook_errors.get(name, 0) + 1
+            logger.error(
+                "[CM] %s raised (%d so far) — ignored",
+                name,
+                self._hook_errors[name],
+                exc_info=self._hook_errors[name] <= 3,  # traceback for the first few
+            )
+
+    def _settle_unfinished(self, inst: _WorkflowInstance, progress: dict[str, Any]) -> None:
+        """Best effort after _finish_workflow raised part-way (see _on_done)."""
+        wf_id = inst.wf_id
+        steps: list[tuple[str, Callable[[], Any]]] = [
+            ("active", lambda: self._active.pop(wf_id, None)),
+            ("exit_codes", lambda: self._exit_codes.pop(wf_id, None)),
+        ]
+        if not progress.get("charged"):
+            # Release the run's hold and charge what it was given × run time.
+            wall_h = inst.run_seconds(final=True) / 3600.0
+            charge = {k: rate * wall_h for k, rate in inst.charge_rate.items()}
+            steps.append(("in_flight", lambda: self._allocator.clear_in_flight(self.name, wf_id)))
+            if charge and wf_id not in self._task_level:
+                steps.append(("charge", lambda: self._allocator.record(self.name, charge)))
+            steps.append(("estimate", lambda: self._estimates.pop(wf_id, None)))
+        result = progress.get("result")
+        if result is not None and not progress.get("dag_checked"):
+            steps.append(("dependencies", lambda: self._check_dag(result)))
+        steps += [
+            ("completion_event", self._completion_event.set),
+            ("slot_event", self._slot_event.set),
+        ]
+        for what, step in steps:
+            try:
+                step()
+            except Exception:
+                logger.exception("[WORKFLOW-%s] settling %s failed", wf_id, what)
+
+    def _finish_workflow(
+        self, fut: asyncio.Future, _inst: _WorkflowInstance, progress: dict[str, Any]
+    ) -> None:
+        """The body of _on_done; records in ``progress`` how far it got."""
+        wfc = self._wf_config(_inst.workflow_type)
+        wall = _inst.launch_seconds()
+        run_s = _inst.run_seconds(final=True)  # charged: time it ran (B7)
+        if _inst.cancel_handle is not None:
+            _inst.cancel_handle.cancel()
+        if fut.cancelled() and _inst.cancel_mode is None:
+            _inst.cancel_mode = "forced"  # cancelled outside _cancel (e.g. the engine)
+        if fut.cancelled() or _inst.cancel_mode == "graceful":
+            # A workflow that exits on its own after CANCEL still counts as
+            # cancelled (P1); WorkflowResult.cancel says how it ended.
+            rc, status = -1, WorkflowStatus.CANCELLED
+            self._cancelled += 1
+            if not fut.cancelled() and fut.exception() is not None:
+                logger.warning(
+                    "[WORKFLOW-%s] raised while exiting after CANCEL: %r",
+                    _inst.wf_id,
+                    fut.exception(),
+                )
+        elif fut.exception() is not None:
+            # A command-line workflow reports its program's exit code; a
+            # signal (negative code) maps to the shell convention 128 + N so
+            # that -1 keeps meaning "cancelled".
+            code = self._exit_codes.get(_inst.wf_id)
+            if code is None or code == 0:
+                rc = 1
+            else:
+                rc = 128 - code if code < 0 else code
+            status = WorkflowStatus.FAILED
+            self._failed += 1
+            logger.error(
+                "[WORKFLOW-%s] worker raised",
+                _inst.wf_id,
+                exc_info=fut.exception(),
+            )
+        else:
+            rc, status = 0, WorkflowStatus.COMPLETED
+            self._completed += 1
+
+        if rc != -1 and (_inst.over_budget or _inst.over_resources):
+            # It ended on its own before the cancel for going over took
+            # effect: not cancelled at its limit, so not "over" (and no reason
+            # to raise the next run's limit).  T2.
+            if _inst.over_budget:
+                self._budget_cancels -= 1
+            if _inst.over_resources:
+                self._resource_cancels -= 1
+            _inst.over_budget = _inst.over_resources = False
+            logger.info(f"[WORKFLOW-{_inst.wf_id}] ended before its cancel took effect")
+
+        logger.info(
+            f"[WORKFLOW-{_inst.wf_id}] {status.value} wall={wall:.1f}s rc={rc}"
+            + (f" cancel={_inst.cancel_mode}" if rc == -1 else "")
+        )
+
+        _status_to_event = {
+            WorkflowStatus.COMPLETED: "TaskCompleted",
+            WorkflowStatus.CANCELLED: "TaskCanceled",
+            WorkflowStatus.FAILED: "TaskFailed",
+        }
+        _tel_kw: dict = {
+            "task_id": _inst.wf_id,
+            "workflow_id": _inst.wf_id,
+            "duration_seconds": wall,
+            "attributes": {
+                "aucam.campaign": self.name,
+                "aucam.wf_type": _inst.workflow_type,
+                "aucam.rc": rc,
+            },
+        }
+        if status == WorkflowStatus.FAILED:
+            _tel_kw["error_type"] = "unknown"
+        _asyncflow.emit(self._flow, _status_to_event[status], **_tel_kw)
+
+        # Grab the last emitted report synchronously before async delete fires.
+        # For in-process (LocalDictBackend) this is always available.
+        # For remote backends (Dragon, Redis) use _inst.last_report, which
+        # _read_final_report refreshed when the workflow's block ended.
+        backend = self.spec.data_backend
+        last_report = _inst.last_report
+        if hasattr(backend, "sync_get_report"):
+            last_report = backend.sync_get_report(_inst.wf_id) or last_report
+        if last_report is not None:
+            last_report = clean_report(last_report)
+        final_metrics: dict = dict(last_report.metrics or {}) if last_report is not None else {}
+        final_score = last_report.score if last_report is not None else None
+        if last_report is not None:
+            _inst.last_report = last_report  # so the final report counts for peak use
+
+        self._completion_event.set()
+
+        self._active.pop(_inst.wf_id, None)
+        self._exit_codes.pop(_inst.wf_id, None)
+        # Forget this workflow's tasks; end events may never arrive after a cancel.
+        for uid in [u for u, (w, _s) in self._task_states.items() if w == _inst.wf_id]:
+            del self._task_states[uid]
+        self._slot_event.set()
+
+        # Replace the in-flight estimate with the workflow's actual spending.
+        # Dimensions a workflow may report besides CPU/GPU hours (B0): its own
+        # limit's and the campaign's.
+        extra_keys = set(_inst.spending_limit) | set(self._allocator.limits(self.name))
+        contribution, resource_profile = self._compute_workflow_spent(
+            _inst.wf_id,
+            _inst.charge_rate,
+            run_s,
+            final_metrics,
+            extra_keys,
+        )
+        self._allocator.clear_in_flight(self.name, _inst.wf_id)
+        progress["charged"] = True  # from here the hold is released
+        # Workflows charged task by task from AsyncFlow events
+        # (_on_task_event) are not charged again here for CPU/GPU hours
+        # (their events still in flight are recorded when they arrive);
+        # their other dimensions (e.g. llm_tokens) come from their reports (B0).
+        task_level = _inst.wf_id in self._task_level
+        other = {k: v for k, v in contribution.items() if k not in ("cpu_hours", "gpu_hours")}
+        if not task_level:
+            self._allocator.record(self.name, contribution)
+        elif other:
+            self._allocator.record(self.name, other)
+        self._estimates.pop(_inst.wf_id, None)
+
+        if task_level:
+            # .get(): a workflow can be marked task-level (TaskCreated) and
+            # end before any task was charged (cancelled mid-task, zero
+            # duration, or end events still in flight).
+            actual_spent = {**dict(self._task_usage.get(_inst.wf_id, {})), **other}
+            spend_method = "exact"
+            spend_source = "task_telemetry"
+        else:
+            actual_spent = contribution
+            if any(final_metrics.get(k) is not None for k in ("cpu_hours", "gpu_hours")):
+                spend_method = "exact"
+                spend_source = "wf_reported"
+            elif contribution:
+                spend_method = "estimated"
+                spend_source = "resources_x_time"
+            else:
+                spend_method = "none"
+                spend_source = "not_measured"
+        # Update the per-type cost model (B3) from successful runs only:
+        # cancelled and failed runs are partial and would bias the mean.
+        if rc == 0 and actual_spent:
+            self._update_type_cost(_inst.workflow_type, actual_spent)
+        self._note_peak_use(_inst)
+        if rc == 0 and _inst.peak_use:
+            rstats = self._type_resource_stats.setdefault(_inst.workflow_type, {})
+            for key, val in _inst.peak_use.items():
+                s_ = rstats.setdefault(key, {"n": 0, "mean": 0.0})
+                s_["mean"] = (s_["mean"] * s_["n"] + val) / (s_["n"] + 1)
+                s_["n"] += 1
+        others = "".join(
+            f"  {k}={v:.4g}"
+            for k, v in sorted(actual_spent.items())
+            if k not in ("cpu_hours", "gpu_hours", "wall_hours")
+        )
+        logger.info(
+            "[SPEND] wf_done  wf=%s  method=%s  source=%s  cpu_h=%.4f  gpu_h=%.4f%s  wall_s=%.1f  rc=%s",
+            _inst.wf_id,
+            spend_method,
+            spend_source,
+            actual_spent.get("cpu_hours", 0.0),
+            actual_spent.get("gpu_hours", 0.0),
+            others,
+            wall,
+            rc,
+        )
+        result = WorkflowResult(
+            workflow_id=_inst.wf_id,
+            workflow_type=_inst.workflow_type,
+            returncode=rc,
+            wall_time_s=wall,
+            final_metrics=final_metrics,
+            resource_profile=resource_profile,
+            final_score=final_score,
+            spent=actual_spent,
+            spending_limit=dict(_inst.spending_limit),
+            over_budget=_inst.over_budget,
+            resources=dict(_inst.resources),
+            over_resources=_inst.over_resources,
+            cancel=_inst.cancel_mode if rc == -1 else None,
+        )
+        progress["result"] = result
+        if rc == 0:
+            if last_report is not None:
+                _fold_report(_inst, last_report)
+            self._record_metrics(_inst)
+
+        if self.spec.data_backend is not None:
+            asyncio.ensure_future(self.spec.data_backend.delete_report(_inst.wf_id))
+            if _inst.cancel_mode == "graceful":
+                asyncio.ensure_future(self.spec.data_backend.clear_signal(_inst.wf_id))
+
+        # Update scheduler policy, controller counters, and history.
+        # DAG-triggered and init requests were not selected by the policy,
+        # so they must not feed back into the policy's arm statistics.
+        if _inst.request.requester == "policy_agent":
+            self._call_hook("policy.on_outcome", self._policy.on_outcome, _inst.request, result)
+        self._call_hook("controller.on_complete", self.spec.controller.on_complete, result)
+        self._record_type_totals(result, actual_spent)
+        self._raise_after_limit_cancel(_inst)
+        self._record_allocation(_inst, result, actual_spent)
+        self._history.append(result)
+        if len(self._history) > self._history_max:
+            self._history.pop(0)
+
+        if wfc.on_completion is not None:
+            self._call_hook(f"{wfc.name}.on_completion", wfc.on_completion, result)
+
+        progress["dag_checked"] = True
+        self._check_dag(result)
+
+    def _check_dag(self, result: WorkflowResult) -> None:
+        for dep in self.spec.dependencies:
+            if dep.source != result.workflow_type:
+                continue
+            # Dedup: each source instance triggers each target at most once.
+            trigger_key = (result.workflow_id, dep.target)
+            if trigger_key in self._dep_triggered:
+                continue
+            try:
+                ok = dep.condition(result)
+            except Exception:
+                logger.exception(f"[CM] DAG condition for {dep.target} raised")
+                ok = False
+
+            if ok:
+                self._dep_triggered.add(trigger_key)
+                first_unlock = dep.target not in self._dep_satisfied
+                if first_unlock:
+                    # Unlock the target type so future enqueue() calls go through.
+                    self._dep_satisfied.add(dep.target)
+                    held = self._dep_pending.pop(dep.target, [])
+                    for req in held:
+                        # The completion that released it led to it (credit chain).
+                        req.context.setdefault("source", result.workflow_id)
+                        self._queue.push(req)
+                    if held:
+                        # Held requests represent pending work; no extra request.
+                        self._slot_event.set()
+                        logger.info(
+                            f"[CM] DAG {dep.source}→{dep.target} unlocked "
+                            f"— released {len(held)} held request(s)"
+                        )
+                        continue
+
+                # Create one new request for this source completion.
+                new_req = LaunchRequest(
+                    workflow_type=dep.target,
+                    priority=LaunchPriority.NORMAL,
+                    enqueued_at=time.time(),
+                    context={"reason": "dag", "source": result.workflow_id},
+                    requester="dag",
+                )
+                self._queue.push(new_req)
+                self._slot_event.set()
+                logger.info(f"[CM] DAG {dep.source}→{dep.target} satisfied — created 1 request(s)")

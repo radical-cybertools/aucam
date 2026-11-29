@@ -445,7 +445,8 @@ to the campaign; every public method takes one lock.
 | `campaign_view()` | Policy cycle | `obs["budget"]` (§5) |
 | `close()` | `CampaignManager.run()` | Return `spent` for `CampaignOutcome.spent` |
 
-Per-workflow state in `_CampaignInstance` (`src/aucam/campaign.py`):
+Per-workflow state in `_CampaignInstance` (`src/aucam/campaign.py`; the accounting
+methods are in `src/aucam/_accounting.py`):
 `_estimates` (launch estimate), `_task_level` (workflows on method A),
 `_task_usage` (their charges), `_type_cost_stats` (learned averages, §6).
 

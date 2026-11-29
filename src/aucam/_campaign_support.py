@@ -1,0 +1,459 @@
+"""Helpers of campaign.py: module-level functions and the per-workflow state (M1)."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import logging
+import math
+import threading
+import time
+from contextlib import suppress
+from typing import Any
+
+from .checkpoint import (
+    QueuedRequestRecord,
+)
+from .controller import Goal
+from .types import (
+    LaunchPriority,
+    LaunchRequest,
+)
+
+# The campaign modules all log as "<package>.campaign".
+logger = logging.getLogger(f"{__package__}.campaign")
+
+
+class _DecideTimeoutError(Exception):
+    """decide() did not return within spec.decide_timeout_s."""
+
+
+def _charge_rate(resources: dict[str, float]) -> dict[str, float]:
+    """What holding these resources costs per hour: cpus → cpu_hours, gpus → gpu_hours."""
+    rate = {}
+    for res, dim in (("cpus", "cpu_hours"), ("gpus", "gpu_hours")):
+        if float(resources.get(res, 0) or 0) > 0:
+            rate[dim] = float(resources[res])
+    return rate
+
+
+def _node_utilization(nodes: dict, gpus: bool) -> float | None:
+    """Mean CPU use over the nodes, 0–1; with ``gpus``, the busier of CPU and GPU.
+
+    None without node readings (telemetry off, or local runs).
+    """
+    if not nodes:
+        return None
+    vals = list(nodes.values())
+    util = sum(float(getattr(n, "cpu_percent", 0.0) or 0.0) for n in vals) / len(vals)
+    if gpus:
+        gpu = sum(float(getattr(n, "gpu_percent", 0.0) or 0.0) for n in vals) / len(vals)
+        util = max(util, gpu)
+    return min(1.0, max(0.0, util / 100.0))
+
+
+def _retrieve(task: asyncio.Future) -> None:
+    """Done-callback: mark a background task's exception as seen (no warning at exit)."""
+    if not task.cancelled():
+        task.exception()
+
+
+def _call_in_thread(fn, *args) -> asyncio.Future:
+    """Run fn(*args) in a daemon thread; return an asyncio future for its result.
+
+    A daemon thread, not the loop's executor, so a decide() that never returns
+    cannot keep the campaign (or the interpreter) from exiting.
+    """
+    loop = asyncio.get_running_loop()
+    fut: asyncio.Future = loop.create_future()
+
+    def _set(value, exc) -> None:
+        if fut.done():
+            return
+        if exc is not None:
+            fut.set_exception(exc)
+        else:
+            fut.set_result(value)
+
+    def _run() -> None:
+        try:
+            value, exc = fn(*args), None
+        except BaseException as e:  # noqa: BLE001 — handed to the awaiting coroutine
+            value, exc = None, e
+        with suppress(RuntimeError):  # the loop may already be closed
+            loop.call_soon_threadsafe(_set, value, exc)
+
+    # A result nobody awaits (the call timed out) must not log "never retrieved".
+    fut.add_done_callback(lambda f: f.cancelled() or f.exception())
+    threading.Thread(target=_run, daemon=True, name="aucam-decide").start()
+    return fut
+
+
+def _correlate_events(
+    wf_id: str,
+    wall_s: float,
+    events: Any,
+    node_id: str | None = None,
+) -> tuple[dict, dict[str, float]]:
+    """Scan an event stream for wf_id's TaskStarted/Completed window and average ResourceUpdates.
+
+    Works with both dict events (JSONL) and attribute-based asyncflow event objects
+    (converted to dicts by the caller).  Returns ({}, {}) when no data is found.
+
+    node_id must be passed explicitly (from final_metrics["node_id"]) — TaskStarted
+    events carry node_id=null so it cannot be derived from the event stream.
+
+    CPU and GPU hours are the node's cpu_percent / gpu_percent (the samples
+    of the workflow's node when it is known; for CPU, all samples in the
+    window otherwise, for GPU none), divided equally among the tasks that
+    overlapped this workflow's window.
+    TaskStarted events carry no node, so overlap is counted over all nodes:
+    with tasks on other nodes this charges less than the workflow used, never
+    more (B8: CPU used to be charged in full to every overlapping workflow).
+    """
+    start_t = end_t = None
+    resource_updates: list[dict] = []
+    # task_id → {start, end} for all tasks — used to count co-located workflows.
+    task_timings: dict[str, dict] = {}
+
+    for ev in events:
+        etype = ev.get("event_type")
+        et = ev.get("event_time")
+        if et is None:
+            continue
+        if etype == "TaskStarted":
+            tid = ev.get("task_id")
+            if tid:
+                task_timings.setdefault(tid, {}).update({"start": et})
+            if tid == wf_id:
+                start_t = et
+        elif etype in ("TaskCompleted", "TaskFailed", "TaskCanceled", "TaskCancelled"):
+            tid = ev.get("task_id")
+            if tid and tid in task_timings:
+                task_timings[tid]["end"] = et
+            if tid == wf_id:
+                end_t = et
+        elif etype == "ResourceUpdate":
+            resource_updates.append(ev)
+
+    if start_t is None:
+        return {}, {}
+
+    end_t = end_t or (start_t + wall_s)
+    window = [ru for ru in resource_updates if start_t <= ru["event_time"] <= end_t]
+
+    if not window:
+        return {}, {}
+
+    cpu_vals = [ru.get("cpu_percent") or 0.0 for ru in window]
+    mem_vals = [ru.get("memory_percent") or 0.0 for ru in window]
+    dur = end_t - start_t
+
+    # Which node(s) did this workflow run on?  Prefer explicit node_id; also
+    # collect any node_id fields present on ResourceUpdate events in the window.
+    wf_nodes: set[str] = {node_id} if node_id else set()
+    for ru in window:
+        nid = ru.get("node_id")
+        if nid:
+            wf_nodes.add(nid)
+
+    # Tasks that overlapped [start_t, end_t] (this one included).
+    concurrent = max(
+        1,
+        sum(
+            1
+            for info in task_timings.values()
+            if info.get("start", float("inf")) <= end_t
+            and info.get("end", start_t) >= start_t  # no end = still running
+        ),
+    )
+
+    def _share(key: str, any_node: bool) -> float:
+        """Hours of the node's ``key`` use (percent) that fall to this workflow.
+
+        The workflow's node known: its samples only.  Unknown: the mean of
+        all samples if ``any_node``, else nothing.
+        """
+        if node_id:
+            samples = [ru for ru in window if ru.get("node_id") == node_id]
+        else:
+            samples = window if any_node else []
+        if not samples:
+            return 0.0
+        avg = sum(ru.get(key) or 0.0 for ru in samples) / len(samples)
+        return (avg / 100.0) / concurrent * dur / 3600.0
+
+    gpu_hours = _share("gpu_percent", any_node=False)
+
+    prof = {
+        "start_time": start_t,
+        "end_time": end_t,
+        "duration_s": dur,
+        "cpu_percent_avg": sum(cpu_vals) / len(cpu_vals),
+        "cpu_percent_peak": max(cpu_vals),
+        "memory_percent_avg": sum(mem_vals) / len(mem_vals),
+        "memory_percent_peak": max(mem_vals),
+        "n_samples": len(window),
+        "nodes": list(wf_nodes),
+        "source": "telemetry_jsonl",
+    }
+    spending: dict[str, float] = {"cpu_hours": _share("cpu_percent", any_node=True)}
+    if gpu_hours > 0:
+        spending["gpu_hours"] = gpu_hours
+    return prof, spending
+
+
+def _accepts_keyword(fn: Any, name: str) -> bool:
+    """True if ``fn`` can be called with ``name=...`` (M10).
+
+    A positional-only parameter of that name cannot be passed by keyword, and
+    AuCaM passes reporter, flow and context by keyword; ``**kwargs`` alone does
+    not count (the workflow did not ask for it).
+    """
+    try:
+        param = inspect.signature(fn).parameters.get(name)
+    except (ValueError, TypeError):
+        return False
+    return param is not None and param.kind not in (
+        inspect.Parameter.POSITIONAL_ONLY,
+        inspect.Parameter.VAR_POSITIONAL,
+        inspect.Parameter.VAR_KEYWORD,
+    )
+
+
+def _wants_reporter(fn: Any) -> bool:
+    """Return True if fn accepts a 'reporter' keyword argument (any position)."""
+    return _accepts_keyword(fn, "reporter")
+
+
+def _wants_flow(fn: Any) -> bool:
+    """Return True if fn accepts a 'flow' keyword argument."""
+    return _accepts_keyword(fn, "flow")
+
+
+def _wants_context(fn: Any) -> bool:
+    """Return True if fn accepts a 'context' keyword argument."""
+    return _accepts_keyword(fn, "context")
+
+
+def _jsonable(value: Any, what: str) -> Any:
+    """``value`` if it can go into the JSON checkpoint, else None (with a warning)."""
+    if value is None:
+        return None
+    try:
+        json.dumps(value)
+    except (TypeError, ValueError) as exc:
+        logger.warning("[CKPT] the %s state is not JSON-serializable (%s); not saved", what, exc)
+        return None
+    return value
+
+
+def _request_record(
+    req: LaunchRequest, priority: LaunchPriority | None = None
+) -> QueuedRequestRecord:
+    """A LaunchRequest as a checkpoint record (R2); ``priority``: as aged in the queue."""
+    return QueuedRequestRecord(
+        workflow_type=req.workflow_type,
+        priority=(priority or req.priority).value,
+        enqueued_at=req.enqueued_at,
+        context=req.context,
+        requester=req.requester,
+        spending_limit=dict(req.spending_limit) if req.spending_limit is not None else None,
+        resources=dict(req.resources) if req.resources is not None else None,
+    )
+
+
+def _request_from_record(rec: QueuedRequestRecord) -> LaunchRequest:
+    """Rebuild a LaunchRequest from its checkpoint record."""
+    try:
+        priority = LaunchPriority(rec.priority)
+    except ValueError:
+        priority = LaunchPriority.NORMAL
+    return LaunchRequest(
+        workflow_type=rec.workflow_type,
+        priority=priority,
+        enqueued_at=rec.enqueued_at,
+        context=rec.context,
+        requester=rec.requester,
+        spending_limit=rec.spending_limit,
+        resources=rec.resources,
+    )
+
+
+class _WorkflowInstance:
+    __slots__ = (
+        "wf_id",
+        "workflow_type",
+        "future",
+        "started_at",
+        "charge_rate",
+        "last_report",
+        "metric_best",
+        "request",
+        "spending_limit",
+        "over_budget",
+        "resources",
+        "over_resources",
+        "peak_use",
+        "cancel_mode",
+        "cancel_handle",
+        "adopted_at",
+        "launched_mono",
+        "block_start_mono",
+        "run_start_mono",
+        "waits_for_task",
+    )
+
+    def __init__(
+        self,
+        wf_id: str,
+        workflow_type: str,
+        future: asyncio.Future,
+        started_at: float,
+        request: LaunchRequest,
+        spending_limit: dict[str, float] | None = None,
+        resources: dict[str, float] | None = None,
+    ) -> None:
+        self.wf_id = wf_id
+        self.workflow_type = workflow_type
+        self.future = future
+        self.started_at = started_at
+        self.request = request
+        self.last_report: Any = None
+        # This workflow's own [min, max] per metric over all of its reports.
+        self.metric_best: dict[str, list[float]] = {}
+        # Per-run spending limit; over_budget is set when AuCaM cancels the run
+        # for spending past it.
+        self.spending_limit: dict[str, float] = dict(spending_limit or {})
+        self.over_budget = False
+        # Resources the run may use at once; over_resources is set when AuCaM
+        # cancels it for using more.
+        self.resources: dict[str, float] = dict(resources or {})
+        # What holding them costs per hour (cpus → cpu_hours, gpus → gpu_hours):
+        # charged × run time when nothing better is measured (method C).
+        self.charge_rate = _charge_rate(self.resources)
+        self.over_resources = False
+        # Most CPUs / GPUs seen in use at once (task telemetry or reports), U2.
+        self.peak_use: dict[str, float] = {}
+        # P1: None until a cancel starts; "graceful" once CANCEL was sent and
+        # the grace period runs, "forced" once AuCaM cancelled the block.
+        self.cancel_mode: str | None = None
+        self.cancel_handle: asyncio.TimerHandle | None = None
+        # R1: set when a restarted AuCaM adopted this still-running command-line
+        # workflow (it has no task handle; it ends on its "done" report).
+        self.adopted_at: float | None = None
+        # Durations use the monotonic clock (M4); started_at stays wall-clock
+        # time for checkpoints and for comparing with reports' emitted_at.
+        self.launched_mono = time.monotonic() - max(0.0, time.time() - started_at)
+        # B7: when the block began, and when the work itself began running.
+        # A command-line workflow waits for its task (it may sit in the
+        # backend's queue); with task telemetry, it counts as running from its
+        # TaskStarted event or its first report, not from launch.
+        self.block_start_mono: float | None = None
+        self.run_start_mono: float | None = None
+        self.waits_for_task = False
+
+    def launch_seconds(self) -> float:
+        """Seconds since AuCaM launched it (WorkflowResult.wall_time_s)."""
+        return max(0.0, time.monotonic() - self.launched_mono)
+
+    def mark_block_started(self) -> None:
+        if self.block_start_mono is None:
+            self.block_start_mono = time.monotonic()
+        if not self.waits_for_task:
+            self.mark_running()
+
+    def mark_running(self, at_wall: float | None = None) -> None:
+        """It runs now (or since wall-clock time ``at_wall``); first call wins."""
+        if self.run_start_mono is not None:
+            return
+        ago = 0.0
+        if isinstance(at_wall, (int, float)) and not isinstance(at_wall, bool):
+            ago = min(max(0.0, time.time() - at_wall), self.launch_seconds())
+        self.run_start_mono = time.monotonic() - ago
+
+    def run_seconds(self, final: bool = False) -> float:
+        """Seconds it has been running: what resources × time is charged for.
+
+        Not yet known to run: 0 while it may still be waiting; at the end
+        (``final``), since its block began (or its launch), so nothing that ran
+        goes uncharged.
+        """
+        now = time.monotonic()
+        start = self.run_start_mono
+        if start is None:
+            if not final:
+                if self.waits_for_task or self.block_start_mono is None:
+                    return 0.0
+                start = self.block_start_mono
+            else:
+                start = (
+                    self.block_start_mono
+                    if self.block_start_mono is not None
+                    else self.launched_mono
+                )
+        return max(0.0, now - start)
+
+
+def _as_finite_float(value: Any) -> float | None:
+    """`value` as a finite float, or None if it cannot be one.
+
+    An int can be too large to convert to a float, and `math.isfinite` raises
+    OverflowError on such an int rather than returning False, so the
+    conversion is guarded instead of tested.
+    """
+    if not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _reported_amount(value: Any) -> float | None:
+    """A spending amount a workflow reported, or None if it is not one.
+
+    Numbers and numeric strings count; NaN, infinities, negatives, booleans
+    and anything else do not (a report comes from workflow code, and a bad
+    value must neither crash AuCaM nor lower what it charges).
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return None
+    number = _as_finite_float(value)
+    return number if number is not None and number >= 0 else None
+
+
+def _fold_report(_inst: _WorkflowInstance, report: Any) -> None:
+    """Widen `_inst`'s own [min, max] per metric by one of its reports.
+
+    The report score is recorded as "score"; a workflow metric of that name
+    does not displace it.
+    """
+    values = dict(getattr(report, "metrics", None) or {})
+    score = getattr(report, "score", None)
+    if _as_finite_float(score) is None:
+        values.setdefault("score", score)
+    else:
+        values["score"] = score
+    for key, value in values.items():
+        number = _as_finite_float(value)
+        if number is None:
+            continue
+        rng = _inst.metric_best.get(key)
+        if rng is None:
+            _inst.metric_best[str(key)] = [number, number]
+        else:
+            rng[0], rng[1] = min(rng[0], number), max(rng[1], number)
+
+
+def _goal_key(goal: Goal) -> str:
+    """A goal's identity for counting: a goal that changes counts afresh."""
+    types = ",".join(goal.workflows) if goal.workflows else ""
+    return f"{goal.name}|{goal.metric}|{goal.threshold}|{goal.direction}|{types}"
