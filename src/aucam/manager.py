@@ -9,6 +9,7 @@ import time
 from contextlib import suppress
 from typing import Any
 
+from . import _asyncflow
 from .budget import BudgetAllocator
 from .campaign import _CampaignInstance
 from .spec import CampaignSpec
@@ -125,11 +126,16 @@ class CampaignManager:
             logger.info("[CM] %s: complete (exit=%s)", spec.name, outcome.exit_reason)
             return outcome
         finally:
-            telemetry = getattr(flow, "_telemetry", None)
-            if telemetry is not None:
-                await telemetry.stop()
-                logger.info("[CM] asyncflow telemetry stopped")
-            await flow.shutdown(skip_execution_backend=self._backend is not None)
+            telemetry = _asyncflow.telemetry(flow)
+            try:
+                if telemetry is not None:
+                    await telemetry.stop()
+                    logger.info("[CM] asyncflow telemetry stopped")
+            except Exception:
+                logger.warning("[CM] stopping asyncflow telemetry failed", exc_info=True)
+            finally:
+                # Always shut the engine down, or its threads keep the process alive.
+                await flow.shutdown(skip_execution_backend=self._backend is not None)
             logger.info("[CM] WorkflowEngine shut down")
             self._instance = None
             self._task = None

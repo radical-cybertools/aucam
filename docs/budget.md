@@ -134,13 +134,25 @@ While the workflow runs: in-flight = the larger of its limit and the latest
 reported value. It never drops below the limit, because nothing is in
 *spent* yet.
 
+A reported value is trusted: it replaces what AuCaM would charge by C, so a
+workflow that reports less than it used is charged less and stays under its
+limit. Report spending only from code you trust, or leave the dimension
+unreported to be charged by C. A reported amount that is not a finite number
+>= 0 is ignored (numeric strings such as `"1.5"` are accepted), and the
+dimension falls back to C.
+
 ### C. Resources × time
 
 For `cpu_hours` and `gpu_hours`, when the workflow did not report them:
 
 ```
-charge = resources["cpus"] × actual_wall_hours     (gpu_hours: resources["gpus"] × …)
+charge = resources["cpus"] × run_hours     (gpu_hours: resources["gpus"] × …)
 ```
+
+`run_hours` is the time the workflow ran: a Python workflow from the start of
+its block; a command-line workflow, when AuCaM has task telemetry, from its
+task's start (or its first report), so time its task waits in the backend's
+queue is not charged.
 
 A workflow is charged for what it holds, as an HPC allocation charges a job,
 whether or not it uses all of it. Methods B and C combine per dimension: a

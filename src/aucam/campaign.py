@@ -18,6 +18,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from . import _asyncflow
 from .budget import BudgetAllocator
 from .checkpoint import (
     CHECKPOINT_VERSION,
@@ -237,29 +238,37 @@ def _correlate_events(
     return prof, spending
 
 
-def _wants_reporter(fn: Any) -> bool:
-    """Return True if fn accepts a 'reporter' keyword argument (any position)."""
+def _accepts_keyword(fn: Any, name: str) -> bool:
+    """True if ``fn`` can be called with ``name=...`` (M10).
+
+    A positional-only parameter of that name cannot be passed by keyword, and
+    AuCaM passes reporter, flow and context by keyword; ``**kwargs`` alone does
+    not count (the workflow did not ask for it).
+    """
     try:
-        param = inspect.signature(fn).parameters.get("reporter")
+        param = inspect.signature(fn).parameters.get(name)
     except (ValueError, TypeError):
         return False
-    return param is not None and param.kind is not inspect.Parameter.POSITIONAL_ONLY
+    return param is not None and param.kind not in (
+        inspect.Parameter.POSITIONAL_ONLY,
+        inspect.Parameter.VAR_POSITIONAL,
+        inspect.Parameter.VAR_KEYWORD,
+    )
+
+
+def _wants_reporter(fn: Any) -> bool:
+    """Return True if fn accepts a 'reporter' keyword argument (any position)."""
+    return _accepts_keyword(fn, "reporter")
 
 
 def _wants_flow(fn: Any) -> bool:
     """Return True if fn accepts a 'flow' keyword argument."""
-    try:
-        return "flow" in inspect.signature(fn).parameters
-    except (ValueError, TypeError):
-        return False
+    return _accepts_keyword(fn, "flow")
 
 
 def _wants_context(fn: Any) -> bool:
     """Return True if fn accepts a 'context' keyword argument."""
-    try:
-        return "context" in inspect.signature(fn).parameters
-    except (ValueError, TypeError):
-        return False
+    return _accepts_keyword(fn, "context")
 
 
 def _jsonable(value: Any, what: str) -> Any:
@@ -737,7 +746,7 @@ class _CampaignInstance:
         # Observability profile: actual utilisation data for WorkflowResult.resource_profile.
         # Priority: asyncflow JSONL telemetry (CM-side) → workflow-reported resource_usage.
         prof: dict = {}
-        telemetry = getattr(self._flow, "_telemetry", None)
+        telemetry = _asyncflow.telemetry(self._flow)
         node_id = final_metrics.get("node_id") or final_metrics.get("node") or None
         if telemetry is not None:
             try:
@@ -776,8 +785,8 @@ class _CampaignInstance:
         reads from the settled JSONL file on disk.
         """
         # ── Live path: in-memory event log (always current, no flush race) ──────
-        event_log = getattr(telemetry, "_event_log", None)
-        if event_log is not None:
+        event_log = _asyncflow.event_log(telemetry)
+        if event_log:
 
             def _iter_log():
                 for ev in event_log:
@@ -796,8 +805,7 @@ class _CampaignInstance:
                 return prof, spending
 
         # ── Post-hoc path: read from the settled JSONL file ──────────────────────
-        ckpt_path = getattr(telemetry, "_checkpoint_path", None)
-        session_id = getattr(telemetry, "_session_id", None)
+        ckpt_path, session_id = _asyncflow.jsonl_location(telemetry)
         if not ckpt_path or not session_id:
             return {}, {}
 
@@ -1463,7 +1471,8 @@ class _CampaignInstance:
         self._allocator.set_in_flight(self.name, wf_id, in_flight_est)
         self._instances_run += 1
 
-        self._flow._emit(
+        _asyncflow.emit(
+            self._flow,
             "TaskStarted",
             task_id=wf_id,
             workflow_id=wf_id,
@@ -1607,7 +1616,7 @@ class _CampaignInstance:
         }
         if status == WorkflowStatus.FAILED:
             _tel_kw["error_type"] = "unknown"
-        self._flow._emit(_status_to_event[status], **_tel_kw)
+        _asyncflow.emit(self._flow, _status_to_event[status], **_tel_kw)
 
         # Grab the last emitted report synchronously before async delete fires.
         # For in-process (LocalDictBackend) this is always available.
@@ -2314,10 +2323,10 @@ class _CampaignInstance:
         # wf_id → "{backend}/{node_id}" — built from Rhapsody TaskStarted events.
         wf_node: dict[str, str] = {}
 
-        telemetry = getattr(self._flow, "_telemetry", None)
+        telemetry = _asyncflow.telemetry(self._flow)
         if telemetry is not None:
             try:
-                event_log = telemetry._event_log
+                event_log = _asyncflow.event_log(telemetry)
                 # Latest ResourceUpdate per node.
                 seen: set[str] = set()
                 for ev in reversed(event_log):
@@ -3348,7 +3357,7 @@ class _CampaignInstance:
         logger.info(f"[CM] Campaign {self.name}: starting")
 
         # Task-level accounting needs AsyncFlow telemetry (enable_telemetry=True).
-        telemetry = getattr(self._flow, "_telemetry", None)
+        telemetry = _asyncflow.telemetry(self._flow)
         if telemetry is not None and hasattr(telemetry, "subscribe"):
             telemetry.subscribe(self._on_task_event)
             self._tracking_tasks = True
