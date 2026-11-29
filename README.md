@@ -113,10 +113,17 @@ asyncio.run(main())
 pytest                   # full suite
 pytest -m "not slow"     # skip slow integration tests
 pytest --cov=src         # with coverage
+AUCAM_REDIS_TESTS=1 pytest -m slow -k redis   # example campaigns over Redis (needs redis-server)
 
 ruff check --no-fix .    # lint (pyproject sets fix = true; plain `ruff check .` edits files)
 ruff format --check .    # formatting
 ```
+
+`tests/test_api_snapshot.py` fails when the public API (`src.aucam.__all__`,
+`src.aucam_client`, the `aucam-report` options) changes. If the change is
+intended, update the snapshot with `python -m tests.api_snapshot --update`
+and say in the commit message what changed for users. `tests/test_compat.py`
+checks that checkpoints and reports written by earlier versions still load.
 
 ---
 
