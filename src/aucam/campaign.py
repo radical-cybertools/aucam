@@ -475,6 +475,8 @@ class _CampaignInstance:
         self._cycle_errors = 0  # policy cycles that raised and were skipped
         self._hook_errors: dict[str, int] = {}  # user hooks that raised, by hook
         self._finish_errors = 0  # workflows whose finish raised and were settled
+        self._unknown_dropped = 0  # launch requests for unknown workflow types
+        self._unknown_types: set[str] = set()
         self._slow_decide: asyncio.Future | None = None  # decide() still running past its timeout
         # Checkpoints: sequence of the latest one built and written (see _write_ckpt).
         self._ckpt_seq = 0
@@ -561,11 +563,27 @@ class _CampaignInstance:
         # Stamp the owning campaign on the request (used in logs and checkpoints).
         if not request.campaign_name:
             request.campaign_name = self.name
-        if request.workflow_type in self._dep_satisfied:
+        wf_type = request.workflow_type
+        if not any(w.name == wf_type for w in self.spec.workflows):
+            # Not a type of this campaign (a typo, an AI policy's guess): it
+            # could never run, and held it would keep the campaign from
+            # going idle (C4).
+            self._unknown_dropped += 1
+            if wf_type not in self._unknown_types:
+                self._unknown_types.add(wf_type)
+                logger.warning(
+                    "[CM] launch request for unknown workflow type %r dropped "
+                    "(from %s); known types: %s",
+                    wf_type,
+                    request.requester,
+                    sorted(w.name for w in self.spec.workflows),
+                )
+            return
+        if wf_type in self._dep_satisfied:
             self._queue.push(request)
             self._slot_event.set()
         else:
-            self._dep_pending.setdefault(request.workflow_type, []).append(request)
+            self._dep_pending.setdefault(wf_type, []).append(request)
 
     # ── Internals ────────────────────────────────────────────────────────────
 
@@ -3200,6 +3218,7 @@ class _CampaignInstance:
             f"cycle_errors={self._cycle_errors} "
             f"hook_errors={sum(self._hook_errors.values())} "
             f"finish_errors={self._finish_errors} "
+            f"unknown_dropped={self._unknown_dropped} "
             f"spent={self._allocator.spent(self.name)}"
         )
 

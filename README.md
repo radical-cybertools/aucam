@@ -114,7 +114,7 @@ pytest                   # full suite
 pytest -m "not slow"     # skip slow integration tests
 pytest --cov=src         # with coverage
 
-ruff check --no-fix .    # lint (pyproject sets fix = true; plain `ruff check .` edits files)
+ruff check .             # lint (fix: ruff check --fix .)
 ruff format --check .    # formatting
 ```
 
