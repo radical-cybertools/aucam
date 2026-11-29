@@ -27,3 +27,13 @@ def test_snapshot_reports_removed_and_changed_names() -> None:
         "REMOVED  b",
         "ADDED    c",
     ]
+
+
+def test_appended_fields_are_compatible_reordered_fields_are_not() -> None:
+    old = {"C": {"field_order": ["a", "b"]}}
+    assert differences(old, {"C": {"field_order": ["a", "b", "c"]}}) == [
+        "ADDED    C.field_order: appended ['c'] (compatible)"
+    ]
+    assert differences(old, {"C": {"field_order": ["a", "c", "b"]}}) == [
+        "CHANGED  C.field_order: ['a', 'b'] -> ['a', 'c', 'b']"
+    ]

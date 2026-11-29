@@ -233,6 +233,10 @@
   "bases": [
    "object"
   ],
+  "field_order": [
+   "spending_limit",
+   "resources"
+  ],
   "fields": {
    "resources": "<factory>",
    "spending_limit": "<factory>"
@@ -243,6 +247,20 @@
  "aucam.AllocationRecord": {
   "bases": [
    "object"
+  ],
+  "field_order": [
+   "workflow_id",
+   "workflow_type",
+   "outcome",
+   "wall_time_s",
+   "spending_limit",
+   "resources",
+   "spent",
+   "source",
+   "progress",
+   "credit",
+   "pending",
+   "finished_at"
   ],
   "fields": {
    "credit": "0.0",
@@ -678,6 +696,16 @@
   "bases": [
    "object"
   ],
+  "field_order": [
+   "max_concurrent_workflows",
+   "max_concurrency_per_workflow",
+   "capacity",
+   "spending",
+   "on_limit",
+   "target_utilization",
+   "max_waiting_tasks",
+   "overcommit"
+  ],
   "fields": {
    "capacity": "<required>",
    "max_concurrency_per_workflow": "<required>",
@@ -694,6 +722,42 @@
  "aucam.CampaignCheckpoint": {
   "bases": [
    "object"
+  ],
+  "field_order": [
+   "campaign_name",
+   "written_at",
+   "version",
+   "queue",
+   "active",
+   "paused_wf_ids",
+   "dep_satisfied",
+   "dep_triggered",
+   "dep_pending",
+   "spent",
+   "instances_run",
+   "completed",
+   "cancelled",
+   "failed",
+   "stale_cancels",
+   "walltime_cancels",
+   "budget_cancels",
+   "resource_cancels",
+   "unfit_dropped",
+   "controller_errors",
+   "policy_cancels",
+   "policy_cycles",
+   "type_cost_stats",
+   "type_resource_stats",
+   "type_totals",
+   "type_raised",
+   "allocations",
+   "pending_credit",
+   "goals",
+   "metric_range",
+   "metric_range_by_type",
+   "goal_hits",
+   "policy_state",
+   "controller_state"
   ],
   "fields": {
    "active": "<factory>",
@@ -1035,6 +1099,23 @@
   "bases": [
    "object"
   ],
+  "field_order": [
+   "campaign_name",
+   "completed",
+   "cancelled",
+   "failed",
+   "elapsed_s",
+   "goal_reached",
+   "exit_reason",
+   "spent",
+   "summary",
+   "budget_cancels",
+   "resource_cancels",
+   "unfit_dropped",
+   "controller_errors",
+   "model_usage",
+   "goals"
+  ],
   "fields": {
    "budget_cancels": "0",
    "campaign_name": "<required>",
@@ -1058,6 +1139,24 @@
  "aucam.CampaignSpec": {
   "bases": [
    "BaseModel"
+  ],
+  "field_order": [
+   "name",
+   "budget",
+   "controller",
+   "workflows",
+   "dependencies",
+   "policy_interval_s",
+   "max_queue_depth",
+   "age_threshold_s",
+   "shutdown_timeout_s",
+   "min_cost_samples",
+   "cancel_grace_s",
+   "decide_timeout_s",
+   "data_backend",
+   "checkpoint_dir",
+   "scheduling_policy",
+   "idle_exit_s"
   ],
   "fields": {
    "age_threshold_s": "300.0",
@@ -1114,6 +1213,10 @@
   "bases": [
    "object"
   ],
+  "field_order": [
+   "workflow_type",
+   "when"
+  ],
   "fields": {
    "when": "<required>",
    "workflow_type": "<required>"
@@ -1124,6 +1227,12 @@
  "aucam.CostCancelRule": {
   "bases": [
    "object"
+  ],
+  "field_order": [
+   "workflow_type",
+   "max_without_improvement",
+   "direction",
+   "min_delta"
   ],
   "fields": {
    "_best": "<factory>",
@@ -1340,6 +1449,15 @@
   "bases": [
    "object"
   ],
+  "field_order": [
+   "name",
+   "metric",
+   "threshold",
+   "direction",
+   "source",
+   "count",
+   "workflows"
+  ],
   "fields": {
    "count": "1",
    "direction": "<required>",
@@ -1537,6 +1655,16 @@
   "bases": [
    "object"
   ],
+  "field_order": [
+   "workflow_type",
+   "priority",
+   "enqueued_at",
+   "campaign_name",
+   "context",
+   "requester",
+   "spending_limit",
+   "resources"
+  ],
   "fields": {
    "campaign_name": "''",
    "context": "<factory>",
@@ -1601,6 +1729,9 @@
  "aucam.LaunchRule": {
   "bases": [
    "object"
+  ],
+  "field_order": [
+   "workflow_type"
   ],
   "fields": {
    "workflow_type": "<required>"
@@ -1764,6 +1895,17 @@
   "bases": [
    "object"
   ],
+  "field_order": [
+   "backend",
+   "node_id",
+   "cpu_percent",
+   "memory_percent",
+   "gpu_percent",
+   "disk_read_bytes",
+   "disk_write_bytes",
+   "net_sent_bytes",
+   "net_recv_bytes"
+  ],
   "fields": {
    "backend": "<required>",
    "cpu_percent": "0.0",
@@ -1782,6 +1924,14 @@
   "bases": [
    "object"
   ],
+  "field_order": [
+   "decisions",
+   "launch_requests",
+   "terminate",
+   "cancel_queued",
+   "goals",
+   "remove_goals"
+  ],
   "fields": {
    "cancel_queued": "None",
    "decisions": "<factory>",
@@ -1796,6 +1946,12 @@
  "aucam.QueueSnapshot": {
   "bases": [
    "object"
+  ],
+  "field_order": [
+   "total_queued",
+   "by_priority",
+   "by_type",
+   "oldest_wait_s"
   ],
   "fields": {
    "by_priority": "<required>",
@@ -2357,6 +2513,18 @@
   "bases": [
    "object"
   ],
+  "field_order": [
+   "running_by_type",
+   "max_concurrency",
+   "max_concurrency_per_type",
+   "telemetry",
+   "history",
+   "policy_cycles",
+   "campaign_name",
+   "budget_remaining_fraction",
+   "max_running_by_type",
+   "budget_left"
+  ],
   "fields": {
    "budget_left": "<factory>",
    "budget_remaining_fraction": "1.0",
@@ -2562,6 +2730,22 @@
   "bases": [
    "object"
   ],
+  "field_order": [
+   "proposal",
+   "learned_cost",
+   "remaining",
+   "queued",
+   "learned_resources",
+   "by_type",
+   "requested",
+   "start",
+   "raised",
+   "raised_resources",
+   "allocations",
+   "free",
+   "capacity",
+   "learn"
+  ],
   "fields": {
    "allocations": "<factory>",
    "by_type": "<factory>",
@@ -2592,6 +2776,13 @@
   "bases": [
    "object"
   ],
+  "field_order": [
+   "running_wall_s",
+   "node_resources",
+   "spent",
+   "running_consumption",
+   "wf_node"
+  ],
   "fields": {
    "node_resources": "<factory>",
    "running_consumption": "<factory>",
@@ -2605,6 +2796,25 @@
  "aucam.WorkflowConfig": {
   "bases": [
    "BaseModel"
+  ],
+  "field_order": [
+   "name",
+   "block",
+   "launch_cmd",
+   "spending_limit",
+   "budget_floor",
+   "resources",
+   "learn",
+   "cancel_grace_s",
+   "pause_timeout_s",
+   "supports_pause",
+   "launch_on_start",
+   "max_running",
+   "max_wall_time_s",
+   "stale_timeout_s",
+   "env",
+   "task_description",
+   "on_completion"
   ],
   "fields": {
    "block": "None",
@@ -2649,6 +2859,11 @@
  "aucam.WorkflowDependency": {
   "bases": [
    "object"
+  ],
+  "field_order": [
+   "source",
+   "target",
+   "condition"
   ],
   "fields": {
    "condition": "<factory>",
@@ -2807,6 +3022,15 @@
   "bases": [
    "object"
   ],
+  "field_order": [
+   "wf_id",
+   "score",
+   "metrics",
+   "emitted_at",
+   "iteration",
+   "done",
+   "returncode"
+  ],
   "fields": {
    "done": "False",
    "emitted_at": "<factory>",
@@ -2906,6 +3130,21 @@
  "aucam.WorkflowResult": {
   "bases": [
    "object"
+  ],
+  "field_order": [
+   "workflow_id",
+   "workflow_type",
+   "returncode",
+   "wall_time_s",
+   "final_metrics",
+   "resource_profile",
+   "final_score",
+   "spent",
+   "spending_limit",
+   "over_budget",
+   "resources",
+   "over_resources",
+   "cancel"
   ],
   "fields": {
    "cancel": "None",
