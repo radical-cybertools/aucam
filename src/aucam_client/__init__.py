@@ -118,6 +118,7 @@ class Reporter:
             import redis  # noqa: PLC0415
 
             host, port = self.endpoint.rsplit(":", 1)
+            host = host.strip("[]")  # [ipv6]:port
             self._client = redis.Redis(host=host, port=int(port), protocol=2)
         return self._client
 

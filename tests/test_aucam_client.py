@@ -353,3 +353,50 @@ def test_python_module_entry_point(cm_env) -> None:
         [sys.executable, "-m", "src.aucam_client", "signal"], capture_output=True, text=True
     )
     assert out.returncode == 0 and out.stdout == ""
+
+
+def test_backend_reuses_one_redis_client(cm_env, monkeypatch) -> None:
+    made = []
+    real = redis.Redis
+
+    def counting(*a, **kw):
+        made.append(1)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(redis, "Redis", counting)
+    backend = RhapsodyRedisBackend(cm_env)
+    reporter = backend.make_reporter("camp.py.9")
+
+    async def go() -> None:
+        for i in range(5):
+            await reporter.emit(score=float(i))
+            await backend.get_report("camp.py.9")
+            await backend.write_signal("camp.py.9", CampaignDecision.PAUSE)
+            await reporter.poll()
+        await backend.delete_report("camp.py.9")
+
+    asyncio.run(go())
+    assert len(made) == 1  # one client for the backend and its reporters (D1)
+    backend.close()
+    asyncio.run(backend.poll_signal("camp.py.9"))  # reconnects after close
+    assert len(made) == 2
+
+
+@pytest.mark.parametrize(
+    ("descriptor", "host", "port", "endpoint"),
+    [
+        ("localhost:6379", "localhost", 6379, "localhost:6379"),
+        ("10.0.0.5:7000", "10.0.0.5", 7000, "10.0.0.5:7000"),
+        ("[::1]:6379", "::1", 6379, "[::1]:6379"),
+        ("fe80::1:6380", "fe80::1", 6380, "[fe80::1]:6380"),
+    ],
+)
+def test_backend_endpoint_parsing(descriptor, host, port, endpoint) -> None:
+    backend = RhapsodyRedisBackend(descriptor)
+    assert (backend._host, backend._port, backend.endpoint()) == (host, port, endpoint)
+
+
+@pytest.mark.parametrize("descriptor", ["localhost", "host:port", ":6379", ""])
+def test_backend_rejects_bad_endpoints(descriptor) -> None:
+    with pytest.raises(ValueError, match="host:port"):
+        RhapsodyRedisBackend(descriptor)

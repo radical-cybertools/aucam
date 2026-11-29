@@ -26,6 +26,7 @@ that must land first.
 | External | X1 | More accurate task data in AsyncFlow telemetry | Open | |
 | External | X2 | RHAPSODY concurrent backend does not kill cancelled programs | Open | |
 | External | X3 | Reattach to running tasks after a restart | Open | |
+| External | X4 | RHAPSODY `RedisDataBackend` cannot start a Redis server that requires a password | Open | |
 
 ---
 
@@ -94,3 +95,11 @@ the type's starting values and what AuCaM learned, passed to the workflow and en
   RHAPSODY to look up a running task by id (e.g. on a Dragon runtime that
   outlives AuCaM). Related: AuCaM saves no "paused" state — a workflow that was
   paused is adopted or re-run as running.
+- **X4 — Redis with a password.** rhapsody-py 0.7.0's `RedisDataBackend`
+  checks that a server is ready with a `PING` sent without `AUTH`, so a server
+  started with `--requirepass` (through `extra_args`) never answers `+PONG` and
+  startup times out. AuCaM's Redis backend and `aucam_client` take no password
+  either. Until both support one, bind the server to loopback and the
+  allocation's internal network only (`extra_args: ["--bind", "127.0.0.1",
+  "<internal address>"]`; Rhapsody's readiness `PING` goes to its `hosts`,
+  `localhost` by default).
