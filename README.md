@@ -115,7 +115,7 @@ pytest -m "not slow"     # skip slow integration tests
 pytest --cov=src         # with coverage
 AUCAM_REDIS_TESTS=1 pytest -m slow -k redis   # example campaigns over Redis (needs redis-server)
 
-ruff check --no-fix .    # lint (pyproject sets fix = true; plain `ruff check .` edits files)
+ruff check .             # lint (fix: ruff check --fix .)
 ruff format --check .    # formatting
 ```
 

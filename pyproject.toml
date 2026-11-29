@@ -49,9 +49,9 @@ telemetry = [
 ]
 
 # ADR bridge (ADRController, ADRSchedulingPolicy) for radical.adr policies.
-# radical.adr is not yet on PyPI; install editable:  pip install -e ../radical.adr
+# radical.adr is not on PyPI: installed from its GitHub repository.
 adr = [
-    "radical.adr",
+    "radical.adr @ git+https://github.com/radical-cybertools/radical.adr.git",
     "pydantic>=2",
 ]
 
@@ -66,7 +66,9 @@ dev = [
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
     "anyio>=4.0.0",
-    "ruff>=0.1.0",
+    # Redis tests (tests/test_aucam_client.py) run against an in-process fake
+    "fakeredis>=2.20",
+    "ruff>=0.17",
 ]
 
 [tool.setuptools.packages.find]
@@ -81,7 +83,7 @@ extraPaths = ["."]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-fix = true
+# No fix = true: plain `ruff check .` (as CI runs it) must report, not fix.
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "I", "N", "UP"]
@@ -95,6 +97,7 @@ indent-style = "space"
 minversion = "7.0"
 testpaths = ["tests"]
 asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "integration: marks tests as integration tests",

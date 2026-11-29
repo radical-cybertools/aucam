@@ -1,0 +1,97 @@
+# Changelog
+
+## Unreleased
+
+No public names, parameters or fields were removed or renamed; everything new
+has a default. The behaviour changes below can still affect existing code.
+
+### Added
+
+- `CampaignSpec.learn_from_last_run` (default `False`): after a run with the
+  same name and `checkpoint_dir` finished on its own, whether the next run
+  starts with what it learned (see "Checkpoints" below).
+- `RhapsodyRedisBackend.close()`, `WorkflowQueue.entries()`,
+  `WorkflowReport.from_dict()`; `write_checkpoint()` also accepts the text
+  from `serialize_checkpoint()`.
+- `CampaignCheckpoint.finished` and `exit_reason` (last fields).
+- The SUMMARY log line also shows `cycle_errors=`, `hook_errors=`,
+  `finish_errors=` and `unknown_dropped=` (before `spent=`).
+- The `[adr]` extra installs radical.adr from
+  https://github.com/radical-cybertools/radical.adr.
+
+### Changed — specs that are now rejected
+
+`CampaignSpec`, `CampaignBudget` and `WorkflowConfig` raise `ValueError` for
+values that used to be accepted and then misbehaved:
+
+- duplicate workflow names; a `WorkflowDependency` whose `source` or `target`
+  is not a workflow of the spec;
+- `policy_interval_s <= 0`; negative `shutdown_timeout_s`, `age_threshold_s`
+  or `cancel_grace_s`; `max_queue_depth < 1`; `decide_timeout_s <= 0`;
+- `max_concurrent_workflows` or `max_concurrency_per_workflow` that is not
+  an integer >= 1; a `spending` limit that is not a finite number >= 0;
+- a `WorkflowConfig.env` name that is not a shell variable name (letters,
+  digits and `_`, not starting with a digit).
+
+### Changed — behaviour
+
+- **Unknown workflow types.** A `LaunchRequest` for a type the campaign does
+  not have is dropped with a warning. It used to be held forever, and the
+  campaign never went idle.
+- **Reports.** AuCaM checks each report where it reads it: a wrong value is
+  dropped or fixed with a warning instead of ending the campaign (e.g.
+  `metrics` that is not a dict, a non-numeric `cpu_seconds`, `node_id: 42`
+  becomes `"42"`, unknown keys in a stored report are ignored).
+  `WorkflowResult.final_metrics` shows the cleaned values. A policy cycle
+  that still fails is logged and skipped; `CampaignManager.run()` returns an
+  outcome instead of raising.
+- **Remote data backends.** A workflow that finishes while AuCaM reads its
+  report from Redis or Dragon no longer ends the campaign (`KeyError`).
+- **Redis data backend.** Reports are stored and read as JSON only. A Python
+  workflow's `reporter.emit()` with a `score` or `metrics` that is not JSON
+  (NumPy values are converted) raises `TypeError`; a stored value that is not
+  a JSON object is ignored with a warning. The backend keeps one connection
+  instead of one per call, and accepts IPv6 endpoints (`[::1]:6379`).
+- **Command-line workflows.** Names of exported variables built from
+  `LaunchRequest` keys use only `A-Z`, `0-9` and `_`: context key `my-key`
+  is `CM_CTX_MY_KEY` (such a variable used to be missing).
+- **Hooks.** If `controller.on_complete()`, `on_completion`,
+  `controller.progress()` or a scheduling policy's `on_outcome()` raises,
+  the error is logged and the workflow is still finished: its spending is
+  recorded and its dependencies are checked.
+- **Spending.** Resources × time is charged for the time a workflow ran: a
+  Python block from its start; a command-line workflow with task telemetry
+  from its task's start or first report, so time waiting in the backend's
+  queue is no longer charged, nor counted against its spending limit or
+  `max_wall_time_s`. `WorkflowResult.wall_time_s` is still time since
+  launch. Durations use a monotonic clock.
+- **Telemetry fallback.** CPU use from AsyncFlow telemetry is split among
+  overlapping workflows (as GPU use was) and counts only the workflow's node
+  when known, so GPU-only workflows are charged less CPU.
+- **Cancels at a limit.** A run that ends on its own before a cancel for
+  going over its limit takes effect is no longer `over_budget` /
+  `over_resources`, does not raise the next run's limit, and is not counted
+  in `budget_cancels` / `resource_cancels`.
+
+### Changed — checkpoints
+
+- A campaign that ends on its own (goals, terminate, idle, spending limit)
+  marks its final checkpoint finished. The next run with the same name and
+  `checkpoint_dir` moves it aside (`<name>.finished-<time>.json`) and starts
+  a new run — from scratch by default, or with what the last run learned
+  when `learn_from_last_run=True`. It used to restore the finished state.
+  A run that was interrupted (signal, crash) still resumes.
+- Checkpoints written by earlier versions load as before, and are resumed
+  (they do not record whether the run finished; delete one to start fresh).
+- Records with fields this version does not know load with a warning; a
+  checkpoint from a newer version is moved aside and the run starts fresh.
+- A request that was raised to HIGH priority by aging stays HIGH after a
+  restore.
+
+### Internal
+
+- `campaign.py` is split into mixins (`_launching.py`, `_finishing.py`,
+  `_accounting.py`, `_cancelling.py`, `_checkpointing.py`) and
+  `_campaign_support.py`; `from src.aucam.campaign import ...` still works.
+  The AsyncFlow attributes used without a public API are in `_asyncflow.py`.
+- `pyproject.toml` no longer sets ruff `fix = true`: `ruff check .` reports.

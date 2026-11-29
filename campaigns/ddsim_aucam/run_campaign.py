@@ -44,7 +44,7 @@ from config import (
     load_global,
 )
 from controller import MiniAppsController
-from reporting import _ResultsWriter, _log_comparison, _print_policy_summary
+from reporting import _log_comparison, _print_policy_summary, _ResultsWriter
 
 from src.aucam import (
     CampaignBudget,
@@ -54,7 +54,6 @@ from src.aucam import (
     WorkflowConfig,
     WorkflowResult,
 )
-
 
 # ── Campaign spec ──────────────────────────────────────────────────────────────
 

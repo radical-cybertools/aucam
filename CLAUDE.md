@@ -62,7 +62,7 @@ Guidance for Claude Code in this repository.
 pip install -e ".[dev]"      # Python ≥ 3.11; [redis] for Redis + aucam-report
 pytest                       # tests needing unreleased radical.asyncflow features skip (known-gaps X1)
 pytest -m "not slow"
-ruff check --no-fix . && ruff format --check .   # lint (plain `ruff check .` edits files)
+ruff check . && ruff format --check .   # lint (fix: ruff check --fix .)
 python docs/figures/src/architecture.py              # redraw the architecture figure
 python campaigns/hpc_campaign/figures/doc_figures.py # redraw the budget/bandit figures (~1 min)
 ```

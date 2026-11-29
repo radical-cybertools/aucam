@@ -707,7 +707,9 @@
    "dep_pending": "<factory>",
    "dep_satisfied": "<factory>",
    "dep_triggered": "<factory>",
+   "exit_reason": "None",
    "failed": "0",
+   "finished": "False",
    "goal_hits": "None",
    "goals": "None",
    "instances_run": "0",
@@ -1067,6 +1069,7 @@
    "decide_timeout_s": "None",
    "dependencies": "[]",
    "idle_exit_s": "'auto'",
+   "learn_from_last_run": "False",
    "max_queue_depth": "50",
    "min_cost_samples": "3",
    "name": "<required>",
@@ -2235,6 +2238,17 @@
      }
     ]
    },
+   "close": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
    "delete_report": {
     "kind": "method",
     "params": [
@@ -2686,6 +2700,17 @@
      }
     ]
    },
+   "entries": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
    "peek": {
     "kind": "method",
     "params": [
@@ -2792,7 +2817,31 @@
    "wf_id": "<required>"
   },
   "kind": "class",
-  "methods": {}
+  "methods": {
+   "from_dict": {
+    "kind": "classmethod",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cls"
+     },
+     {
+      "annotation": "Mapping[str, Any]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "data"
+     },
+     {
+      "annotation": "str",
+      "default": "'?'",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   }
+  }
  },
  "aucam.WorkflowReporter": {
   "bases": [
@@ -2945,7 +2994,7 @@
     "name": "path"
    },
    {
-    "annotation": "CampaignCheckpoint",
+    "annotation": "CampaignCheckpoint | str",
     "default": null,
     "kind": "POSITIONAL_OR_KEYWORD",
     "name": "ckpt"
