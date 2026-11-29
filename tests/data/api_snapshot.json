@@ -757,7 +757,9 @@
    "metric_range_by_type",
    "goal_hits",
    "policy_state",
-   "controller_state"
+   "controller_state",
+   "finished",
+   "exit_reason"
   ],
   "fields": {
    "active": "<factory>",
@@ -1156,7 +1158,8 @@
    "data_backend",
    "checkpoint_dir",
    "scheduling_policy",
-   "idle_exit_s"
+   "idle_exit_s",
+   "learn_from_last_run"
   ],
   "fields": {
    "age_threshold_s": "300.0",
