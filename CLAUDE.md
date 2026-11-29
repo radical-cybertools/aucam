@@ -32,6 +32,12 @@ Guidance for Claude Code in this repository.
   caller (a script or an agent) plans the next campaign from the outcome.
 - Every workflow runs as one AsyncFlow block (`launch_cmd` = a block with one
   executable task).
+- Other people's code uses AuCaM: keep the public API (`src.aucam.__all__`,
+  `src.aucam_client`, `aucam-report`) compatible. Add, don't remove or rename;
+  new fields and parameters go last and have defaults. `tests/test_api_snapshot.py`
+  catches changes; update it (`python -m tests.api_snapshot --update`) only for
+  an intended change. Checkpoints and reports written by earlier versions must
+  keep loading (`tests/test_compat.py`).
 - Terms: CampaignManager (CM), `run(spec)` → `CampaignOutcome`,
   CampaignBudget, `declared_spending`,
   CampaignController, PolicyResult, WorkflowQueue, SchedulingPolicy,

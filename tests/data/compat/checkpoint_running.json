@@ -1,0 +1,261 @@
+{
+  "campaign_name": "compat",
+  "written_at": 1795986997.1839497,
+  "version": 1,
+  "queue": [
+    {
+      "workflow_type": "sim",
+      "priority": "NORMAL",
+      "enqueued_at": 1795986996.8292332,
+      "context": {
+        "seed": 2
+      },
+      "requester": "policy_agent",
+      "spending_limit": {
+        "cpu_hours": 0.002777777777777778
+      },
+      "resources": null
+    },
+    {
+      "workflow_type": "sim",
+      "priority": "NORMAL",
+      "enqueued_at": 1795986996.8292344,
+      "context": {
+        "seed": 3
+      },
+      "requester": "policy_agent",
+      "spending_limit": {
+        "cpu_hours": 0.002777777777777778
+      },
+      "resources": null
+    },
+    {
+      "workflow_type": "sim",
+      "priority": "NORMAL",
+      "enqueued_at": 1795986996.8292356,
+      "context": {
+        "seed": 4
+      },
+      "requester": "policy_agent",
+      "spending_limit": {
+        "cpu_hours": 0.002777777777777778
+      },
+      "resources": null
+    },
+    {
+      "workflow_type": "sim",
+      "priority": "NORMAL",
+      "enqueued_at": 1795986996.8292367,
+      "context": {
+        "seed": 5
+      },
+      "requester": "policy_agent",
+      "spending_limit": {
+        "cpu_hours": 0.002777777777777778
+      },
+      "resources": null
+    }
+  ],
+  "active": [
+    {
+      "wf_id": "compat.sim.c3f31d21",
+      "workflow_type": "sim",
+      "started_at": 1795986997.0354123,
+      "request": {
+        "workflow_type": "sim",
+        "priority": "NORMAL",
+        "enqueued_at": 1795986996.8292313,
+        "context": {
+          "seed": 1
+        },
+        "requester": "policy_agent",
+        "spending_limit": {
+          "cpu_hours": 0.002777777777777778
+        },
+        "resources": null
+      },
+      "spending_limit": {
+        "cpu_hours": 0.002777777777777778
+      },
+      "resources": {
+        "cpus": 2.0
+      },
+      "spent_so_far": {
+        "cpu_hours": 0.0005555555555555556
+      }
+    }
+  ],
+  "paused_wf_ids": [],
+  "dep_satisfied": [
+    "post",
+    "sim"
+  ],
+  "dep_triggered": [
+    [
+      "compat.sim.9a6c8908",
+      "post"
+    ]
+  ],
+  "dep_pending": [],
+  "spent": {
+    "cpu_hours": 0.0008475783798429702
+  },
+  "instances_run": 3,
+  "completed": 2,
+  "cancelled": 0,
+  "failed": 0,
+  "stale_cancels": 0,
+  "walltime_cancels": 0,
+  "budget_cancels": 0,
+  "resource_cancels": 0,
+  "unfit_dropped": 0,
+  "controller_errors": 0,
+  "policy_cancels": 0,
+  "policy_cycles": 19,
+  "type_cost_stats": {
+    "sim": {
+      "cpu_hours": {
+        "n": 1,
+        "mean": 0.0008333333333333334
+      }
+    },
+    "post": {
+      "cpu_hours": {
+        "n": 1,
+        "mean": 1.4245046509636772e-05
+      }
+    }
+  },
+  "type_resource_stats": {},
+  "type_totals": {
+    "sim": {
+      "completed": 1,
+      "cancelled": 0,
+      "failed": 0,
+      "spent": {
+        "cpu_hours": 0.0008333333333333334
+      },
+      "score_sum": 0.6000000000000001,
+      "score_n": 1
+    },
+    "post": {
+      "completed": 1,
+      "cancelled": 0,
+      "failed": 0,
+      "spent": {
+        "cpu_hours": 1.4245046509636772e-05
+      },
+      "score_sum": 1.0,
+      "score_n": 1
+    }
+  },
+  "type_raised": {
+    "spending": {},
+    "resources": {}
+  },
+  "allocations": [
+    {
+      "workflow_id": "compat.sim.9a6c8908",
+      "workflow_type": "sim",
+      "outcome": "completed",
+      "wall_time_s": 0.15254974365234375,
+      "spending_limit": {
+        "cpu_hours": 0.002777777777777778
+      },
+      "resources": {
+        "cpus": 2.0
+      },
+      "spent": {
+        "cpu_hours": 0.0008333333333333334
+      },
+      "source": null,
+      "progress": 0.0,
+      "credit": 0.0,
+      "pending": false,
+      "finished_at": 1795986996.983065
+    },
+    {
+      "workflow_id": "compat.post.2ea90293",
+      "workflow_type": "post",
+      "outcome": "completed",
+      "wall_time_s": 0.05128216743469238,
+      "spending_limit": {
+        "cpu_hours": 0.0002777777777777778
+      },
+      "resources": {
+        "cpus": 1.0
+      },
+      "spent": {
+        "cpu_hours": 1.4245046509636772e-05
+      },
+      "source": "compat.sim.9a6c8908",
+      "progress": 0.0,
+      "credit": 0.0,
+      "pending": false,
+      "finished_at": 1795986997.0349534
+    }
+  ],
+  "pending_credit": {},
+  "goals": [
+    {
+      "name": "high",
+      "metric": "score",
+      "threshold": 5.0,
+      "direction": "maximize",
+      "source": "auto",
+      "count": 1,
+      "workflows": null
+    }
+  ],
+  "metric_range": {
+    "cpu_hours": [
+      0.0002777777777777778,
+      0.0008333333333333334
+    ],
+    "score": [
+      0.2,
+      1.0
+    ]
+  },
+  "metric_range_by_type": {
+    "sim": {
+      "cpu_hours": [
+        0.0002777777777777778,
+        0.0008333333333333334
+      ],
+      "score": [
+        0.2,
+        0.6000000000000001
+      ]
+    },
+    "post": {
+      "score": [
+        1.0,
+        1.0
+      ]
+    }
+  },
+  "goal_hits": {},
+  "policy_state": {
+    "arms": {
+      "sim": {
+        "n": 1,
+        "mean": 1.0
+      }
+    },
+    "total_pulls": 1,
+    "cost_mean": {},
+    "share_mean": {
+      "n": 0,
+      "mean": 0.0
+    }
+  },
+  "controller_state": {
+    "completed": {
+      "sim": 1,
+      "post": 1
+    },
+    "cancelled": {},
+    "failed": {}
+  }
+}

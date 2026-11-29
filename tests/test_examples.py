@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -79,9 +81,15 @@ def test_demo_learns_how_much_each_sim_gets(monkeypatch, caplog):
     assert {"0.5", "1"} <= tried  # it tried smaller and default amounts
 
 
-def _hpc(config: str) -> dict[str, int]:
+def _hpc(config: str, *extra: str) -> dict[str, int]:
     proc = subprocess.run(
-        [sys.executable, "run_campaign.py", "--campaign-config", f"campaign_configs/{config}"],
+        [
+            sys.executable,
+            "run_campaign.py",
+            "--campaign-config",
+            f"campaign_configs/{config}",
+            *extra,
+        ],
         cwd=HPC,
         capture_output=True,
         text=True,
@@ -131,3 +139,32 @@ def test_demo_with_its_own_goal_ends_cleanly():
     spec = mod.build_spec("demo", goal_analyses=4)
     outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=120))
     assert outcome.exit_reason in {"goals_satisfied", "campaign_idle", "spending_limit"}
+
+
+# ── Over Redis (RhapsodyRedisBackend, a command-line worker) ─────────────────
+# Needs a redis-server on PATH and AUCAM_REDIS_TESTS=1 (opt-in: turn it on in
+# CI once the fix for a report race over Redis has been merged).
+
+
+def _redis_global_config(tmp_path: Path) -> str:
+    server = shutil.which("redis-server")
+    if server is None or os.environ.get("AUCAM_REDIS_TESTS") != "1":
+        pytest.skip("needs redis-server on PATH and AUCAM_REDIS_TESTS=1")
+    text = (HPC / "campaign_configs" / "global_redis.yaml").read_text()
+    text = re.sub(r"(?m)^redis_server_path:.*$", f"redis_server_path: {server}", text)
+    path = tmp_path / "global_redis.yaml"
+    path.write_text(text)
+    return str(path)
+
+
+@pytest.mark.parametrize(
+    "config, check",
+    [
+        ("campaign.yaml", lambda r: r["exit"] == "goals_satisfied" and r["resources"] == 0),
+        ("campaign_overuse.yaml", lambda r: r["budget"] >= 1),
+        ("campaign_overuse_cpus.yaml", lambda r: r["resources"] >= 1),
+    ],
+)
+def test_hpc_campaign_over_redis(tmp_path, config, check):
+    r = _hpc(config, "--global-config", _redis_global_config(tmp_path))
+    assert check(r), r
