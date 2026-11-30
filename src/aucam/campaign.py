@@ -123,6 +123,10 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._completed = 0
         self._cancelled = 0
         self._failed = 0
+        self._consecutive_failures = 0  # failed in a row (max_consecutive_failures)
+        # Set when a stop is decided outside the loop (a done callback), so
+        # nothing more launches before _shutdown() runs.
+        self._stopping = False
         self._stale_cancels = 0
         self._walltime_cancels = 0
         self._budget_cancels = 0  # runs cancelled for exceeding their own spending limit
@@ -409,7 +413,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         the SchedulingPolicy.select() call, which returns the subset to launch.
         Concurrency is limited by workflow counts; spending by the ledger.
         """
-        if self._done:
+        if self._done or self._stopping:
             return
         if self._spending_limit_reached():
             if not self._active:
@@ -1294,6 +1298,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
     async def run(self) -> None:
         logger.info(f"[CM] Campaign {self.name}: starting")
+        self._warn_limits_over_budget()
 
         # Task-level accounting needs AsyncFlow telemetry (enable_telemetry=True).
         telemetry = _asyncflow.telemetry(self._flow)
@@ -1372,6 +1377,34 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 await asyncio.gather(sched_task, policy_task, return_exceptions=True)
             if not self._done:
                 await self._shutdown(reason=reason)
+
+    def _warn_limits_over_budget(self) -> None:
+        """Warn about a workflow type whose starting spending limit is more than
+        the whole campaign may spend.
+
+        A running workflow's limit is held against what is left of the
+        campaign's, so such a run does not fit even in a fresh campaign: unless
+        the scheduling policy sizes it down, it is never launched and the
+        campaign soon ends with exit_reason "spending_limit".
+        """
+        budget = self.spec.budget.spending or {}
+        for wfc in self.spec.workflows:
+            for key, limit in sorted((wfc.spending_limit or {}).items()):
+                total = budget.get(key)
+                if limit is None or not total or total <= 0 or float(limit) <= float(total):
+                    continue
+                logger.warning(
+                    "[CM] %s: workflow type %r has spending_limit[%s]=%.4g, more than the "
+                    "campaign's whole budget.spending[%s]=%.4g — a run holds its limit "
+                    "against the campaign's, so it may never start; raise the budget or "
+                    "lower the limit",
+                    self.name,
+                    wfc.name,
+                    key,
+                    float(limit),
+                    key,
+                    float(total),
+                )
 
     @property
     def exit_reason(self) -> str:

@@ -422,6 +422,7 @@ class BestScore(CampaignController):
 | `controller_terminate` | `decide()` returned `terminate=True` with the goal not reached |
 | `spending_limit` | The campaign's spending limit is reached and nothing is running, or actual spending went past it and the running workflows were cancelled (`on_limit="cancel"`, §9) |
 | `campaign_idle` | Idle for `idle_exit_s`: queue empty, nothing running or paused, no requests held by dependencies |
+| `consecutive_failures` | `max_consecutive_failures` workflows in a row failed (raised or exited non-zero); off by default. A completed workflow resets the count, a cancelled one does not change it |
 | `signal` | AuCaM received SIGTERM or SIGINT, or `cm.stop()` was called |
 
 Then AuCaM clears the queue, cancels running workflows (gracefully where
@@ -797,6 +798,8 @@ command-line overrides. Their keys are specific to each example; see the
 | A command-line workflow's reports never arrive | It needs `RhapsodyRedisBackend` or `RadexDragonBackend` |
 | A dependency target starts immediately | Set `launch_on_start=False` on it |
 | The campaign ends with `campaign_idle` too early | Raise `idle_exit_s` or set it to `None` |
+| The campaign ends with `spending_limit` right after it starts | A workflow type's `spending_limit` is more than `budget.spending`, so no run fits; AuCaM logs a warning naming the type at startup |
+| Every run fails and the campaign keeps relaunching until its budget is gone | Set `max_consecutive_failures` (e.g. 3) to end it with `consecutive_failures`; the error is in the log after `worker raised` |
 | PAUSE has no effect | `supports_pause=True` is needed, and the workflow must `poll()` |
 | A cancel takes `cancel_grace_s` seconds | The workflow does not check for CANCEL; set its `cancel_grace_s` to 0 |
 | `llm_tokens` (or another dimension) stays 0 | Only `cpu_hours` / `gpu_hours` are charged without reports; the workflow must report it; see [budget.md](budget.md) §3 |
@@ -824,6 +827,7 @@ Planned features and known problems: [known gaps](known-gaps.md).
 | `data_backend` | `None` → `LocalDictBackend` | §4 |
 | `checkpoint_dir` | `None` | Save state after every policy cycle; restore on restart (§6, "Restarting a campaign") |
 | `learn_from_last_run` | `False` | After a finished run with the same name: start with what it learned (§6) |
+| `max_consecutive_failures` | `None` | End the campaign after this many failed workflows in a row (§6) |
 | `scheduling_policy` | `None` → new `BanditSchedulingPolicy` | §8 |
 
 ### `WorkflowResult`

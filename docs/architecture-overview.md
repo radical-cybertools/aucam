@@ -179,6 +179,7 @@ limited.
 | `controller_terminate` | The controller ended the campaign before its goal was reached, e.g. because the goal looks unreachable. |
 | `spending_limit` | The spending limit is reached and no workflows are running, or actual spending went past it and AuCaM cancelled the running workflows |
 | `campaign_idle` | Nothing queued or running for a while (`idle_exit_s`). On by default — *why:* a campaign without goals would otherwise wait forever and hold the allocation; set `idle_exit_s=None` for a controller that waits on purpose. |
+| `consecutive_failures` | `max_consecutive_failures` workflows failed in a row (off by default) — *why:* a campaign whose every run fails at once would otherwise relaunch until its budget is used up. |
 | `signal` | AuCaM receives SIGTERM or SIGINT, e.g. before a SLURM job's time limit, or the caller calls `cm.stop()`. A host that owns its own shutdown passes `CampaignManager(install_signal_handlers=False)` and calls `stop()`; on an event loop off the main thread AuCaM installs no handlers either way. |
 
 In each case the queue is cleared, running workflows are cancelled (with
