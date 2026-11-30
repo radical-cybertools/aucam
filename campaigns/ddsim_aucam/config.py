@@ -154,6 +154,7 @@ class CampaignConfig:
     policy_interval_s: float = 2.0
     shutdown_timeout_s: float = 60.0
     checkpoint_dir: str | None = None
+    max_consecutive_failures: int | None = None
 
 
 # ── Loaders ───────────────────────────────────────────────────────────────────
@@ -227,6 +228,7 @@ def load_campaign(path: str | Path) -> CampaignConfig:
         policy_interval_s=float(d.get("policy_interval_s", 2.0)),
         shutdown_timeout_s=float(d.get("shutdown_timeout_s", 60.0)),
         checkpoint_dir=d.get("checkpoint_dir"),
+        max_consecutive_failures=d.get("max_consecutive_failures"),
     )
 
 

@@ -62,3 +62,4 @@ workflows:
 policy_interval_s: 1.0
 shutdown_timeout_s: 30.0
 checkpoint_dir: ~
+max_consecutive_failures: 3   # end the campaign after 3 failed runs in a row
