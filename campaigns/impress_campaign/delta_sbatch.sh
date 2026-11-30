@@ -2,24 +2,32 @@
 #
 # IMPRESS AuCaM Campaign — Delta HPC
 #
-# Usage:
-#   GPU smoke test (delta-small-molecule-smoke.yaml, ENGINE=dragon):
+# Usage — submit from this folder (the --output/--error paths below are relative
+# to the folder you submit from):
+#
+#   GPU smoke test (delta-small-molecule-smoke.yaml, ENGINE=dragon, the default):
 #     export WORK_DIR=<your_work_dir>
 #     export SBATCH_ACCOUNT=<project>-delta-gpu
 #     export IMPRESS_SPEC=<path>/campaigns/delta-small-molecule-smoke.yaml
-#     export ENGINE=dragon
-#     mkdir -p $WORK_DIR/campaign_manager/campaigns/impress_campaign/logs
-#     sbatch campaigns/impress_campaign/delta_sbatch.sh
+#     cd $WORK_DIR/campaign_manager/campaigns/impress_campaign
+#     mkdir -p logs
+#     sbatch delta_sbatch.sh
 #
 #   CPU mock test (mock-small-molecule-binding.yaml, ENGINE=concurrent):
+#     export WORK_DIR=<your_work_dir>
 #     export SBATCH_ACCOUNT=<project>-delta-cpu
 #     export IMPRESS_SPEC=<path>/campaigns/mock-small-molecule-binding.yaml
-#     # ENGINE defaults to concurrent — no Dragon needed
-#     sbatch campaigns/impress_campaign/delta_sbatch.sh
+#     export ENGINE=concurrent
+#     cd $WORK_DIR/campaign_manager/campaigns/impress_campaign
+#     sbatch --partition=cpu --gpus-per-node=0 delta_sbatch.sh
 #
-# ENGINE=dragon  → dragon -s run_campaign.py  (requires GPU partition + dragon backend spec)
-# ENGINE=concurrent → python run_campaign.py  (CPU partition, mock spec)
+#   E-mail when the job ends: sbatch --mail-user=<you> --mail-type=END,FAIL ...
+#
+# ENGINE=dragon     → dragon -s run_campaign.py (GPU partition, real tools)
+# ENGINE=concurrent → python run_campaign.py    (any partition, mock spec)
 # Run parameters live in campaign_configs/global.yaml + campaign_hpc.yaml.
+# The job exits with run_campaign.py's exit code, so a failed campaign shows as
+# FAILED in sacct and in the end-of-job e-mail.
 #
 #SBATCH --partition=gpuA100x4
 #SBATCH --nodes=1
@@ -28,8 +36,6 @@
 #SBATCH --gpus-per-node=4
 #SBATCH --time=02:00:00
 #SBATCH --job-name=aucam_impress
-#SBATCH --mail-user=your@email.com
-#SBATCH --mail-type=ALL
 #SBATCH --output=logs/impress_%j.out
 #SBATCH --error=logs/impress_%j.err
 
@@ -167,6 +173,12 @@ echo ""
 # ── Run ───────────────────────────────────────────────────────────────────────
 cd "${CAMPAIGN_DIR}"
 rm -f ddict_orc* asyncflow.session*.telemetry.jsonl 2>/dev/null || true
+# AsyncFlow writes each task's stdout and stderr into asyncflow.session.*/ here,
+# two files per task, and they pile up across runs (file quota). Remove those
+# older than 6 hours: more than any job's time limit, so a job still running
+# from this folder keeps its own, and the last run's stay for debugging.
+find . -maxdepth 1 -type d -name 'asyncflow.session.*' -mmin +360 \
+    -exec rm -rf {} + 2>/dev/null || true
 
 COMMON_ARGS=(
     --spec            "${IMPRESS_SPEC}"
@@ -176,15 +188,18 @@ COMMON_ARGS=(
     --verbose
 )
 
+rc=0
 if [ "${ENGINE}" = "dragon" ]; then
     echo "Running: dragon -s run_campaign.py ..."
-    dragon -s run_campaign.py "${COMMON_ARGS[@]}" || true
+    dragon -s run_campaign.py "${COMMON_ARGS[@]}" || rc=$?
 else
     echo "Running: python run_campaign.py --engine concurrent ..."
-    python run_campaign.py --engine concurrent "${COMMON_ARGS[@]}" || true
+    python run_campaign.py --engine concurrent "${COMMON_ARGS[@]}" || rc=$?
 fi
 
 echo ""
-echo "=== IMPRESS campaign done (ENGINE=${ENGINE}): $(date) ==="
+echo "=== IMPRESS campaign done (ENGINE=${ENGINE}, exit code ${rc}): $(date) ==="
 echo "Telemetry : ${TELEMETRY_DIR}"
 ls -lh "${TELEMETRY_DIR}"/asyncflow.session*.telemetry.jsonl 2>/dev/null || echo "(no telemetry file found)"
+echo "IMPRESS records: ${IMPRESS_A_RUN_ROOT}"
+exit "${rc}"
