@@ -327,9 +327,20 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
 
 def main() -> None:
     pre = argparse.ArgumentParser(add_help=False)
-    pre.add_argument("--global-config", default="campaign_configs/global.yaml")
-    pre.add_argument("--campaign-config", default="campaign_configs/campaign.yaml")
+    pre.add_argument("--global-config")
+    pre.add_argument("--campaign-config")
     pre_args, _ = pre.parse_known_args()
+    # A config named on the command line must exist.  Falling back to the
+    # built-in defaults (8 CPUs, 2 GPUs, no budget) once ran a Dragon job whose
+    # IMPRESS run never fit and ended in seconds, without saying why.
+    for opt, given in (
+        ("--global-config", pre_args.global_config),
+        ("--campaign-config", pre_args.campaign_config),
+    ):
+        if given is not None and not Path(given).exists():
+            sys.exit(f"run_campaign.py: {opt} {given}: no such file")
+    pre_args.global_config = pre_args.global_config or "campaign_configs/global.yaml"
+    pre_args.campaign_config = pre_args.campaign_config or "campaign_configs/campaign.yaml"
 
     gcfg = (
         load_global(pre_args.global_config)
