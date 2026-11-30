@@ -147,6 +147,7 @@ def build_spec(
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
         checkpoint_dir=ccfg.checkpoint_dir,
+        max_consecutive_failures=ccfg.max_consecutive_failures,
         data_backend=data_backend,
         scheduling_policy=scheduling_policy,
     )

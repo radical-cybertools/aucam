@@ -71,6 +71,7 @@ class CampaignConfig:
     policy_interval_s: float = 5.0
     shutdown_timeout_s: float = 60.0
     checkpoint_dir: str | None = None
+    max_consecutive_failures: int | None = None
 
 
 # ── Loaders ───────────────────────────────────────────────────────────────────
