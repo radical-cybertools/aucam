@@ -7,6 +7,14 @@ has a default. The behaviour changes below can still affect existing code.
 
 ### Added
 
+- `CampaignSpec.max_consecutive_failures` (default `None`, off): end the
+  campaign after this many failed workflows in a row, with the new exit
+  reason `consecutive_failures`. A completed workflow resets the count.
+  Such a campaign did not finish on its own, so its checkpoint resumes
+  like an interrupted one.
+- A warning at startup when a workflow type's `spending_limit` is more than
+  the campaign's `budget.spending` in the same dimension: such a run never
+  fits, and the campaign ends with `spending_limit` almost at once.
 - `CampaignSpec.learn_from_last_run` (default `False`): after a run with the
   same name and `checkpoint_dir` finished on its own, whether the next run
   starts with what it learned (see "Checkpoints" below).

@@ -1159,7 +1159,8 @@
    "checkpoint_dir",
    "scheduling_policy",
    "idle_exit_s",
-   "learn_from_last_run"
+   "learn_from_last_run",
+   "max_consecutive_failures"
   ],
   "fields": {
    "age_threshold_s": "300.0",
@@ -1172,6 +1173,7 @@
    "dependencies": "[]",
    "idle_exit_s": "'auto'",
    "learn_from_last_run": "False",
+   "max_consecutive_failures": "None",
    "max_queue_depth": "50",
    "min_cost_samples": "3",
    "name": "<required>",

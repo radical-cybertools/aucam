@@ -345,6 +345,12 @@ class CampaignSpec(BaseModel):
     # scheduling policy's state); queue, counters, spending and goals start
     # fresh either way.  An interrupted run (signal, crash) always resumes.
     learn_from_last_run: bool = False
+    # End the campaign after this many workflows in a row have failed (raised
+    # or exited non-zero), with exit_reason "consecutive_failures": a campaign
+    # whose every run fails at once otherwise relaunches until its spending
+    # limit is used up.  A completed workflow resets the count; a cancelled
+    # one leaves it as is.  None (default): never.
+    max_consecutive_failures: int | None = None
 
     model_config = {"arbitrary_types_allowed": True}
 
@@ -353,6 +359,13 @@ class CampaignSpec(BaseModel):
     def _check_min_cost_samples(cls, v):
         if v < 1:
             raise ValueError("min_cost_samples must be >= 1")
+        return v
+
+    @field_validator("max_consecutive_failures")
+    @classmethod
+    def _check_max_consecutive_failures(cls, v):
+        if v is not None and v < 1:
+            raise ValueError("max_consecutive_failures must be >= 1 or None")
         return v
 
     @field_validator("idle_exit_s")

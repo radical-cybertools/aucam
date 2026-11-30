@@ -225,7 +225,7 @@ class CampaignOutcome:
     elapsed_s: float
     goal_reached: bool
     # Why the campaign ended: goals_satisfied, controller_terminate,
-    # spending_limit, campaign_idle or signal.
+    # spending_limit, campaign_idle, consecutive_failures or signal.
     exit_reason: str = "unknown"
     spent: dict[str, float] = field(default_factory=dict)  # actual resource consumption
     summary: dict = field(default_factory=dict)  # controller-provided scientific aggregates

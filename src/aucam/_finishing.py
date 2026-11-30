@@ -381,6 +381,25 @@ class FinishMixin:
 
         progress["dag_checked"] = True
         self._check_dag(result)
+        self._count_failure(status)
+
+    def _count_failure(self, status: WorkflowStatus) -> None:
+        """Count failures in a row; end the campaign at max_consecutive_failures."""
+        if status == WorkflowStatus.FAILED:
+            self._consecutive_failures += 1
+        elif status == WorkflowStatus.COMPLETED:
+            self._consecutive_failures = 0
+        limit = self.spec.max_consecutive_failures
+        if limit is not None and self._consecutive_failures >= limit and not self._stopping:
+            self._stopping = True  # no launch before _shutdown() runs
+            logger.error(
+                "[CM] %s: %d workflows in a row failed (max_consecutive_failures=%d) "
+                "— ending the campaign; the first error is logged as 'worker raised'",
+                self.name,
+                self._consecutive_failures,
+                limit,
+            )
+            asyncio.ensure_future(self._shutdown(reason="consecutive_failures"))
 
     def _check_dag(self, result: WorkflowResult) -> None:
         for dep in self.spec.dependencies:
