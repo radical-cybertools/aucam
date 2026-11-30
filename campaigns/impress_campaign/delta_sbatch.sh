@@ -19,7 +19,7 @@
 #     export IMPRESS_SPEC=<path>/campaigns/mock-small-molecule-binding.yaml
 #     export ENGINE=concurrent
 #     cd $WORK_DIR/campaign_manager/campaigns/impress_campaign
-#     sbatch --partition=cpu --gpus-per-node=0 delta_sbatch.sh
+#     sbatch --partition=cpu --gpus-per-node=0 --mem=16G delta_sbatch.sh
 #
 #   E-mail when the job ends: sbatch --mail-user=<you> --mail-type=END,FAIL ...
 #
@@ -34,6 +34,9 @@
 #SBATCH --tasks-per-node=1
 #SBATCH --cpus-per-task=16
 #SBATCH --gpus-per-node=4
+# All of the node's memory. Without this Slurm gives 1 GB per CPU (16 GB),
+# and RFdiffusion3/Boltz go over that: the job ends OUT_OF_MEMORY.
+#SBATCH --mem=0
 #SBATCH --time=02:00:00
 #SBATCH --job-name=aucam_impress
 #SBATCH --output=logs/impress_%j.out
