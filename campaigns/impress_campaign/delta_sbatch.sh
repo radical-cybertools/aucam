@@ -37,9 +37,12 @@ set -euo pipefail
 
 ENGINE="${ENGINE:-dragon}"  # GPU default; set ENGINE=concurrent for CPU/mock runs
 
-if [ "${ENGINE}" = "dragon" ]; then
-    trap 'dragon-cleanup -s 2>/dev/null || true' EXIT
-fi
+_FOUNDRY_TMP=""
+_finish() {
+    if [ -n "${_FOUNDRY_TMP}" ]; then rm -rf "${_FOUNDRY_TMP}" || true; fi
+    if [ "${ENGINE}" = "dragon" ]; then dragon-cleanup -s 2>/dev/null || true; fi
+}
+trap _finish EXIT
 
 # ── Sanity checks ─────────────────────────────────────────────────────────────
 if [ -z "${SBATCH_ACCOUNT:-}${SLURM_JOB_ACCOUNT:-}" ]; then
@@ -101,6 +104,44 @@ source "${VE}/bin/activate"
 
 if [ "${ENGINE}" = "dragon" ]; then
     dragon-config add --ofi-runtime-lib="${FAB_LIB}"
+    # Dragon starts its per-node workers with a plain srun; they need to share the
+    # job's allocation and inherit this environment (venv, tool paths).
+    export SLURM_OVERLAP=1
+fi
+
+# ── IMPRESS-A tools (as IMPRESS's scripts/delta_gpu_run.sh sets them) ─────────
+# The real toolkit reads these from the environment; without them its first
+# stage fails at once (e.g. "FOUNDRY_SIF_PATH is not set").  Export any of them
+# before sbatch to override.
+export WORK_DIR
+export MPNN_DIR="${MPNN_DIR:-${WORK_DIR}/LigandMPNN}"
+export BOLTZ_CACHE="${BOLTZ_CACHE:-${WORK_DIR}/.cache/boltz}"
+mkdir -p "${BOLTZ_CACHE}"
+export IMPRESS_A_TRUST_DIR="${IMPRESS_A_TRUST_DIR:-${WORK_DIR}/_trust}"
+mkdir -p "${IMPRESS_A_TRUST_DIR}"
+# IMPRESS's provenance for this job (default would be ./campaigns/_runs, shared
+# by every job run from this folder).
+export IMPRESS_A_RUN_ROOT="${IMPRESS_A_RUN_ROOT:-${CAMPAIGN_DIR}/runs/${SLURM_JOB_ID:-local}}"
+mkdir -p "${IMPRESS_A_RUN_ROOT}"
+# RFD3's container: $FOUNDRY_SIF_PATH, else $WORK_DIR/foundry.sif, else the
+# sandbox tarball extracted to /tmp for this job (removed on exit).
+if [ -z "${FOUNDRY_SIF_PATH:-}" ] && [ -f "${WORK_DIR}/foundry.sif" ]; then
+    export FOUNDRY_SIF_PATH="${WORK_DIR}/foundry.sif"
+fi
+if [ -z "${FOUNDRY_SIF_PATH:-}" ]; then
+    FOUNDRY_TAR="${FOUNDRY_TAR:-${WORK_DIR}/foundry_sandbox.tar.gz}"
+    if [ -f "${FOUNDRY_TAR}" ]; then
+        _FOUNDRY_TMP="/tmp/foundry_${SLURM_JOB_ID:-$$}"
+        echo "Extracting foundry sandbox from ${FOUNDRY_TAR} to ${_FOUNDRY_TMP} ..."
+        mkdir -p "${_FOUNDRY_TMP}"
+        tar -xzf "${FOUNDRY_TAR}" -C "${_FOUNDRY_TMP}" --strip-components=1
+        export FOUNDRY_SIF_PATH="${_FOUNDRY_TMP}"
+    elif [ "${ENGINE}" = "dragon" ]; then
+        echo "ERROR: no RFD3 container: set FOUNDRY_SIF_PATH, or put foundry.sif or"
+        echo "       foundry_sandbox.tar.gz in ${WORK_DIR} (see IMPRESS's"
+        echo "       scripts/delta_env_setup.sh). A mock spec runs with ENGINE=concurrent."
+        exit 1
+    fi
 fi
 
 echo ""
@@ -117,6 +158,10 @@ echo "IMPRESS_SPEC    : ${IMPRESS_SPEC}"
 echo "TELEMETRY_DIR   : ${TELEMETRY_DIR}"
 echo "GLOBAL_CONFIG   : ${GLOBAL_CONFIG}"
 echo "CAMPAIGN_CONFIG : ${CAMPAIGN_CONFIG}"
+echo "FOUNDRY_SIF_PATH: ${FOUNDRY_SIF_PATH:-(not set)}"
+echo "MPNN_DIR        : ${MPNN_DIR}"
+echo "BOLTZ_CACHE     : ${BOLTZ_CACHE}"
+echo "IMPRESS RUN ROOT: ${IMPRESS_A_RUN_ROOT}"
 echo ""
 
 # ── Run ───────────────────────────────────────────────────────────────────────
