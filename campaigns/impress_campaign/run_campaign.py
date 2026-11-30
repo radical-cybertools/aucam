@@ -140,22 +140,47 @@ def build_spec(
 # ── Execution ──────────────────────────────────────────────────────────────────
 
 
+async def _make_backends(gcfg: GlobalConfig, spec_path: str):
+    """The execution backend(s) to build AuCaM's engine over.
+
+    IMPRESS-A runs its tasks on AuCaM's engine and routes them by name, so the
+    engine needs IMPRESS's `compute` and `local` routes (plus `ai` for a locally
+    hosted reasoner): `impress_backends()` builds them from the IMPRESS spec's
+    `backend` and `backend_config`, and returns a list that AsyncFlow (>= 0.7)
+    takes as named routes.  Without it (an IMPRESS-A older than CON-1), one
+    backend chosen by `engine`, as before.
+    """
+    try:
+        from impress_a.integrations.aucam import impress_backends
+    except ImportError:
+        impress_backends = None
+    if impress_backends is not None:
+        backends = await impress_backends(spec_path)
+        logging.info(
+            "Execution backends from the IMPRESS spec (its `backend` setting; "
+            "--engine=%s only picks the launcher): %s",
+            gcfg.engine,
+            ", ".join(getattr(b, "name", type(b).__name__) for b in backends),
+        )
+        return backends
+    if gcfg.engine == "dragon":
+        from rhapsody.backends.execution.dragon import DragonExecutionBackend
+
+        return await DragonExecutionBackend()
+    if gcfg.engine == "concurrent":
+        from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
+
+        return await ConcurrentExecutionBackend()
+    return None
+
+
 async def run(
     gcfg: GlobalConfig,
     ccfg: CampaignConfig,
     spec_path: str,
     args: argparse.Namespace,
 ) -> None:
-    if gcfg.engine == "dragon":
-        from rhapsody.backends.execution.dragon import DragonExecutionBackend
-
-        backend = await DragonExecutionBackend()
-    elif gcfg.engine == "concurrent":
-        from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
-
-        backend = await ConcurrentExecutionBackend()
-    else:
-        backend = None
+    backend = await _make_backends(gcfg, spec_path)
 
     name = f"impress-{Path(spec_path).stem}"
     spec = build_spec(
@@ -177,8 +202,10 @@ async def run(
     try:
         outcome = await cm.run(spec)
     finally:
-        if backend is not None and hasattr(backend, "shutdown"):
-            await backend.shutdown()
+        # AuCaM does not shut down backends it was given.
+        for b in backend if isinstance(backend, list) else [backend]:
+            if b is not None and hasattr(b, "shutdown"):
+                await b.shutdown()
     elapsed = time.monotonic() - t0
 
     _log_outcome(name, outcome, elapsed)
