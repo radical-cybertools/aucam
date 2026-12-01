@@ -126,6 +126,15 @@ export WORK_DIR
 export MPNN_DIR="${MPNN_DIR:-${WORK_DIR}/LigandMPNN}"
 export BOLTZ_CACHE="${BOLTZ_CACHE:-${WORK_DIR}/.cache/boltz}"
 mkdir -p "${BOLTZ_CACHE}"
+# Boltz runs from its own venv: it pins numpy 1.26, which the campaign venv
+# (numpy 2.x, torch 2.15) cannot satisfy. Only its `boltz` executable is put on
+# PATH, so its python 3.12 does not shadow the campaign interpreter.
+export BOLTZ_BIN_DIR="${BOLTZ_BIN_DIR:-${WORK_DIR}/ve/boltz-bin}"
+if [ -x "${BOLTZ_BIN_DIR}/boltz" ]; then
+    export PATH="${BOLTZ_BIN_DIR}:${PATH}"
+else
+    echo "WARNING: no boltz at ${BOLTZ_BIN_DIR}/boltz - boltz_predict will fail."
+fi
 export IMPRESS_A_TRUST_DIR="${IMPRESS_A_TRUST_DIR:-${WORK_DIR}/_trust}"
 mkdir -p "${IMPRESS_A_TRUST_DIR}"
 # IMPRESS's provenance for this job (default would be ./campaigns/_runs, shared
@@ -170,6 +179,7 @@ echo "CAMPAIGN_CONFIG : ${CAMPAIGN_CONFIG}"
 echo "FOUNDRY_SIF_PATH: ${FOUNDRY_SIF_PATH:-(not set)}"
 echo "MPNN_DIR        : ${MPNN_DIR}"
 echo "BOLTZ_CACHE     : ${BOLTZ_CACHE}"
+echo "BOLTZ_BIN_DIR   : ${BOLTZ_BIN_DIR}"
 echo "IMPRESS RUN ROOT: ${IMPRESS_A_RUN_ROOT}"
 echo ""
 
