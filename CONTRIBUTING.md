@@ -1,0 +1,86 @@
+# Contributing
+
+## The public API, and the changelog
+
+`tests/test_api_snapshot.py` fails on any change to what AuCaM promises its
+users: `src.aucam.__all__`, `src.aucam_client`, the `aucam-report` options,
+and the fields of the public dataclasses. That is its job — it is not a test
+to work around.
+
+When a change is intended:
+
+1. Run `python -m tests.api_snapshot --update`.
+2. **Add the change to `CHANGELOG.md` in the same commit.**
+3. Say in the commit message what changed for users.
+
+The snapshot distinguishes `ADDED ... (compatible)` from `CHANGED` and
+`REMOVED`. A new field must go **last** in a dataclass, with a default, or
+the snapshot reports `CHANGED field_order` and every caller passing
+positional arguments breaks.
+
+**If `tests/data/api_snapshot.json` changes, `CHANGELOG.md` changes.** No
+exceptions: a silent change to the public API is the one thing the guard
+exists to prevent.
+
+## What earns a changelog entry
+
+Anything a user of AuCaM would need to know: public names, behaviour they
+would notice, config fields, defaults, exit reasons, new warnings they will
+see in a campaign's log or summary.
+
+Not: internal refactors, tests, CI, docs. Splitting a 3,000-line module is a
+line under `### Internal` at most.
+
+Write the entry under `## Unreleased`, in the subsection it belongs to, and
+describe the **final behaviour** — not the path taken to it. If a later
+commit changes something already listed under `Unreleased`, rewrite that
+bullet rather than appending to it: a user upgrading never saw the
+intermediate state.
+
+## Cutting a release
+
+1. Rename `## Unreleased` to `## <version> — <date>` and add a fresh, empty
+   `## Unreleased` above it.
+2. Collapse entries that describe something introduced *and then changed*
+   within that release into their final form.
+3. Merge the `Changed — ...` subsections into `Added` / `Changed` / `Fixed` /
+   `Removed`.
+4. Run the checks that CI cannot (below) before tagging.
+
+A changelog records what changed between releases. `git log` has the
+development history; the changelog does not need to repeat it.
+
+## Checks
+
+```bash
+ruff check .                 # must report, not fix (no `fix = true`)
+ruff format --check .
+pytest -m "not integration and not gpu and not slow" -q
+pytest -m "slow and not integration and not gpu" -q
+```
+
+CI runs all of the above.
+
+### Before a release: the checks CI does not run
+
+The Redis campaign tests need a `redis-server` binary, because RHAPSODY
+starts its own server; `fakeredis` cannot stand in. Installing a server in
+CI was judged out of scope for this project, so run them by hand:
+
+```bash
+# with redis-server on PATH
+AUCAM_REDIS_TESTS=1 pytest -m slow -q        # expect 12 passed
+```
+
+They cover the Redis report path — JSON-only decoding, the shared
+connection, and a workflow finishing while its report is read — which
+nothing else exercises: the Delta campaigns (DDSim, IMPRESS) run over
+Dragon, not Redis.
+
+## Notes
+
+- `docs/known-gaps.md` is committed: what is not implemented yet, and
+  problems to raise with the AsyncFlow / RHAPSODY teams.
+- `docs/internal-issues.md` is local to a working copy (excluded in
+  `.git/info/exclude`, not `.gitignore`) and holds problems in AuCaM's own
+  code that are not public yet.
