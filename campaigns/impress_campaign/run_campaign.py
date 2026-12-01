@@ -209,10 +209,10 @@ async def run(
                 await b.shutdown()
     elapsed = time.monotonic() - t0
 
-    _log_outcome(name, outcome, elapsed)
+    _log_outcome(name, outcome, elapsed, gcfg.telemetry.dir or None)
 
 
-def _log_outcome(name: str, outcome, elapsed: float) -> None:
+def _log_outcome(name: str, outcome, elapsed: float, out_dir=None) -> None:
     n_ok = outcome.completed.get("impress", 0)
     n_cancel = outcome.cancelled.get("impress", 0)
     n_fail = outcome.failed.get("impress", 0)
@@ -262,6 +262,18 @@ def _log_outcome(name: str, outcome, elapsed: float) -> None:
     lines.append("=" * 72)
     for line in lines:
         logging.info(line)
+
+    # Also write the summary to a file. Under Dragon the IMPRESS path
+    # reconfigures root logging, so these records never reach the job log and
+    # the exit reason is otherwise lost for the whole run.
+    if out_dir:
+        try:
+            path = Path(out_dir) / "campaign_summary.txt"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join(lines) + "\n")
+            print(f"Campaign summary written to {path}", flush=True)
+        except OSError as e:
+            logging.warning("could not write campaign summary: %s", e)
 
 
 # ── CLI ────────────────────────────────────────────────────────────────────────

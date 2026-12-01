@@ -88,6 +88,55 @@ pip install --upgrade pip --quiet
 pip install --quiet -c "${CONSTRAINTS}" -e "${CM_DIR}[dragon,telemetry]"
 pip install --quiet -c "${CONSTRAINTS}" -e "${IMPRESS_DIR}/agent[aucam,dragon,telemetry]"
 
+# ── Run-time dependencies of the real toolkits ────────────────────────────────
+# Each of these cost one GPU job to find (24810380-24816462): the chain failed
+# one stage at a time until all were present. IMPRESS BACKLOG item 11.
+
+# LigandMPNN: prody (data_utils), ml_collections, and dm-tree, which the
+# bundled openfold imports as `tree` when --pack_side_chains 1 is used.
+pip install --quiet prody ml_collections dm-tree
+
+# PyRosetta for packmin / fastrelax / filter_shape. Those agents run their
+# workers with sys.executable, so it has to live in THIS venv, not beside it.
+# Licensed by RosettaCommons (free for academic use); the installer fetches it.
+# It picks the first pip on PATH, which is this venv's because it is activated.
+if python -c "import pyrosetta" >/dev/null 2>&1; then
+    echo "PyRosetta already present."
+else
+    echo "Installing PyRosetta (RosettaCommons licence, academic use) ..."
+    pip install --quiet pyrosetta-installer
+    python -c "import pyrosetta_installer; pyrosetta_installer.install_pyrosetta()"
+fi
+
+# Boltz pins numpy==1.26, which this venv cannot satisfy (torch needs numpy 2),
+# so it gets a venv of its own on python 3.12. Only its `boltz` executable is
+# exposed, via a directory holding nothing else, so that venv's python cannot
+# shadow this one at run time. delta_sbatch.sh puts that directory on PATH.
+BOLTZ_VE="${BOLTZ_VE:-${WORK_DIR}/ve/boltz}"
+BOLTZ_BIN_DIR="${BOLTZ_BIN_DIR:-${WORK_DIR}/ve/boltz-bin}"
+if [ -x "${BOLTZ_VE}/bin/boltz" ]; then
+    echo "Boltz VE already present at ${BOLTZ_VE}."
+else
+    echo ""
+    echo "Creating Boltz VE at ${BOLTZ_VE} (python 3.12) ..."
+    (
+        deactivate 2>/dev/null || true
+        module load cray-python/3.12.12
+        _v="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+        if [ "${_v}" != "3.12" ]; then
+            echo "ERROR: python3 is ${_v}, expected 3.12 (cray-python module)."
+            exit 1
+        fi
+        python3 -m venv "${BOLTZ_VE}"
+        "${BOLTZ_VE}/bin/pip" install --upgrade pip --quiet
+        "${BOLTZ_VE}/bin/pip" install --quiet boltz
+    ) || echo "WARNING: Boltz VE setup failed - boltz_predict will not run."
+fi
+if [ -x "${BOLTZ_VE}/bin/boltz" ]; then
+    mkdir -p "${BOLTZ_BIN_DIR}"
+    ln -sf "${BOLTZ_VE}/bin/boltz" "${BOLTZ_BIN_DIR}/boltz"
+fi
+
 echo ""
 echo "=== VE ready ==="
 echo "Python      : $(python --version)"
@@ -97,11 +146,25 @@ echo "dragon      : $(python -c 'import dragon; print(dragon.__version__)')"
 echo "impress-a   : $(python -c 'import impress_a; print(getattr(impress_a, "__version__", "installed"))')"
 
 echo ""
-echo "=== Tools for real IMPRESS runs (not installed by this script) ==="
+echo "=== Python packages the real toolkits need (installed above) ==="
+_pymod() {
+    if python -c "import $2" >/dev/null 2>&1; then
+        echo "  ok       $1"
+    else
+        echo "  MISSING  $1  (import $2)"
+    fi
+}
+_pymod "PyRosetta      " "pyrosetta"
+_pymod "LigandMPNN deps" "prody, ml_collections, tree"
+
+echo ""
+echo "=== Tools that must be staged separately (not installed by this script) ==="
 _tool() {
     if [ -e "$2" ]; then echo "  ok       $1: $2"; else echo "  MISSING  $1: $2"; fi
 }
 _tool "RFD3 container " "${FOUNDRY_SIF_PATH:-${WORK_DIR}/foundry.sif}"
 _tool "LigandMPNN     " "${MPNN_DIR:-${WORK_DIR}/LigandMPNN}/run.py"
+_tool "Boltz exe      " "${BOLTZ_BIN_DIR:-${WORK_DIR}/ve/boltz-bin}/boltz"
 _tool "Boltz weights  " "${BOLTZ_CACHE:-${WORK_DIR}/.cache/boltz}/boltz2_conf.ckpt"
-echo "  (a mock spec with ENGINE=concurrent needs none of them)"
+echo "  (Boltz weights download on first use; a mock spec with"
+echo "   ENGINE=concurrent needs none of these)"
