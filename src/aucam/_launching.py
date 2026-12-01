@@ -333,7 +333,10 @@ class LaunchMixin:
             spending_limit=limit,
             resources=resources,
         )
-        inst.waits_for_task = wfc.launch_cmd is not None and self._tracking_tasks
+        # Its program may sit in the backend's queue after the block has
+        # submitted it, so the run clock starts at the launch and its first
+        # task event or report corrects it (B7).
+        inst.awaits_real_start = wfc.launch_cmd is not None
         self._active[wf_id] = inst
         # A workflow holds its spending limit against the campaign's (like a
         # reservation): it can never spend more.

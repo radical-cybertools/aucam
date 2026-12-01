@@ -160,13 +160,30 @@ class CancelMixin:
                     self._stale_cancels += 1
                     continue
 
-            # Wall-time limit — applies to all workflows.
+            # Never started — its task is still waiting in the backend.
+            # It is being charged from its launch (B7), so max_wall_time_s
+            # and its spending limit would end it eventually; this ends it
+            # as soon as the wait itself is too long, and names the reason.
+            if wfc.max_start_wait_s is not None and not inst.run_start_known:
+                waited = inst.launch_seconds()
+                if waited > wfc.max_start_wait_s:
+                    logger.warning(
+                        f"[WORKFLOW-{wf_id}] never started "
+                        f"waited={waited:.1f}s > max_start_wait_s="
+                        f"{wfc.max_start_wait_s}s — auto-cancel"
+                    )
+                    result.decisions[wf_id] = CampaignDecision.CANCEL
+                    self._auto_cancelled.add(wf_id)
+                    self._stale_cancels += 1
+                    continue
+
+            # Wall-time limit — the time it ran, not since it was launched (B7).
             if wfc.max_wall_time_s is not None:
-                wall = inst.run_seconds()
-                if wall > wfc.max_wall_time_s:
+                ran = inst.run_seconds()
+                if ran > wfc.max_wall_time_s:
                     logger.warning(
                         f"[WORKFLOW-{wf_id}] max_wall_time_s exceeded "
-                        f"wall={wall:.1f}s > {wfc.max_wall_time_s}s — auto-cancel"
+                        f"ran={ran:.1f}s > {wfc.max_wall_time_s}s — auto-cancel"
                     )
                     result.decisions[wf_id] = CampaignDecision.CANCEL
                     self._auto_cancelled.add(wf_id)

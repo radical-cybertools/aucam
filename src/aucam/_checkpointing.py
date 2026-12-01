@@ -290,7 +290,7 @@ class CheckpointMixin:
             resources=rec.resources,
         )
         inst.adopted_at = time.time()
-        inst.mark_running(rec.started_at)  # it was already running
+        inst.mark_running(rec.started_at, source="the checkpoint")  # it was already running
         self._active[rec.wf_id] = inst
         self._wf_tags[rec.wf_id] = rec.wf_id
         est = self._held_estimate(req, inst.spending_limit)
