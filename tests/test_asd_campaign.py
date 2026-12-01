@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import math
 import sys
 import uuid
 from pathlib import Path
@@ -286,25 +287,32 @@ def test_the_smoke_wiring_still_loads(tmp_path):
     )
 
 
-def test_the_shipped_campaign_config_is_refused_on_its_score_key():
-    """The bug, as a test over the real files. `campaign.yaml`'s `score_key` is left
-    wrong on purpose until the user chooses the quantity (112), so the loader refusing it
-    IS the fix - it was failing silently before, one warning per label."""
+def test_the_shipped_campaign_config_is_still_refused_and_only_on_its_budget():
+    """What is LEFT of 112, as a test over the real files.
 
+    This asserted the `score_key` refusal (`complex_plddt`, a design-chain objective) until
+    115 answered that question with the declared composite. The stage and score halves now
+    pass; the one refusal remaining is the `label` spending limit of 0.5 GPU-h against
+    `md_label`'s declared 8.1, and **that value is HPC-only** - a figure a Delta run spends
+    against, which determination 3 says a laptop may not decide. So the shipped config still
+    does not load, deliberately, and this test says which half is why.
+    """
     campaigns = _impress_campaigns()
     if campaigns is None:
         pytest.skip("IMPRESS/agent is not beside this checkout")
-    cfg = yaml.safe_load(
-        (ASD / "campaign_configs" / "campaign.yaml").read_text()
-    )
+    cfg = yaml.safe_load((ASD / "campaign_configs" / "campaign.yaml").read_text())
     assert cfg["label_input_param"] == "md_label.design_dir", "the stage half is fixed"
+    assert cfg["score_key"] == "induced_fit_risk", "the score half is fixed"
+
+    spec = str(campaigns / "asd-labels-md.yaml")
+    kw = dict(input_param=cfg["label_input_param"], score_key=cfg["score_key"],
+              composite=cfg["score_composite"])
+    assert asd_workflows.validate_label_wiring(spec, **kw) == "minimize"
+
+    limit = (cfg["workflows"]["label"] or {})["spending_limit"]
     with pytest.raises(asd_workflows.LabelWiringError) as exc:
-        asd_workflows.validate_label_wiring(
-            str(campaigns / "asd-labels-md.yaml"),
-            input_param=cfg["label_input_param"],
-            score_key=cfg["score_key"],
-        )
-    assert "complex_plddt" in str(exc.value)
+        asd_workflows.validate_label_wiring(spec, **kw, spending_limit=limit)
+    assert "md_label" in str(exc.value) and "8.1" in str(exc.value)
 
 
 # ── The promotion comparison, in the score's own direction ───────────────────
@@ -348,3 +356,151 @@ def test_a_minimize_margin_demands_rather_than_concedes():
 def test_an_absolute_target_is_compared_in_the_scores_direction():
     assert _judged("minimize", baseline=None, trial=[0.4], target_score=0.5).promotions == 1
     assert _judged("minimize", baseline=None, trial=[0.6], target_score=0.5).rejected == 1
+
+
+# ── The composite corpus score (backlog 115) ─────────────────────────────────
+
+
+#: `campaign.yaml`'s declared scale: K4's measured centres, and ranges that are NOT its
+#: measured sigmas. See `plans/2026-12-01-composite-score-episode.md`.
+SCALE = {
+    "preorg_rmsd": {"centre": 0.719, "range": 2.0},
+    "rotamer_entropy": {"centre": 0.017, "range": 1.0986},
+    "ligand_rmsf": {"centre": 0.491, "range": 1.0},
+}
+CENTRES = {t: sc["centre"] for t, sc in SCALE.items()}
+
+
+class _Node:
+    """A design node as `_best_composite` reads one: `metric(name) -> value | None`."""
+
+    def __init__(self, **metrics):
+        self._m = metrics
+
+    def metric(self, name):
+        return self._m.get(name)
+
+
+def _obs(*nodes):
+    return SimpleNamespace(pareto_front=list(nodes), feasible=list(nodes))
+
+
+def test_at_the_declared_centres_the_composite_is_exactly_one_half():
+    """`Bundle.risk`'s own tested property, and the reason the centres are declared: every z
+    is 0 at the centre, so the score is sigmoid(0)."""
+    assert asd_workflows.composite_score(CENTRES, SCALE) == pytest.approx(0.5)
+
+
+def test_the_composite_is_bounded_and_worse_is_higher():
+    """All three terms are minimised, so a design above every centre is higher risk."""
+    worse = {t: sc["centre"] + 2 * sc["range"] for t, sc in SCALE.items()}
+    better = {t: sc["centre"] - 2 * sc["range"] for t, sc in SCALE.items()}
+    assert asd_workflows.composite_score(worse, SCALE) == pytest.approx(1 / (1 + math.exp(-2)))
+    assert asd_workflows.composite_score(better, SCALE) == pytest.approx(1 / (1 + math.exp(2)))
+    assert 0.0 < asd_workflows.composite_score(better, SCALE) < 0.5
+    assert 0.5 < asd_workflows.composite_score(worse, SCALE) < 1.0
+
+
+def test_the_noisy_term_cannot_dominate_the_promotion_signal():
+    """The measured reason the divisor is a declared range and not the measured sigma.
+
+    K4 measured `rotamer_entropy` at 0.017 nat with sigma 0.018 -- larger than the value, one
+    replica of three at exactly 0.000. Under the declared range a whole sigma of that noise
+    moves the score by under 0.005; with sigma as the divisor it would move it by ~0.08, which
+    is a third of the signal spent on noise.
+    """
+    noise = {**CENTRES, "rotamer_entropy": CENTRES["rotamer_entropy"] + 0.018}
+    moved = abs(asd_workflows.composite_score(noise, SCALE) - 0.5)
+    assert moved < 0.005
+
+    as_sigma = {**SCALE, "rotamer_entropy": {"centre": 0.017, "range": 0.018}}
+    assert abs(asd_workflows.composite_score(noise, as_sigma) - 0.5) > 0.08
+
+
+def test_the_composite_is_refused_under_its_name_over_fewer_than_three_terms(tmp_path):
+    """Copied from `Bundle.risk`, which refuses the same thing for the same reason."""
+    two = {"terms": {k: SCALE[k] for k in ("preorg_rmsd", "ligand_rmsf")}}
+    with pytest.raises(asd_workflows.LabelWiringError) as exc:
+        asd_workflows.validate_label_wiring(
+            _label_spec(tmp_path), input_param="md_label.design_dir",
+            score_key="induced_fit_risk", composite=two)
+    assert "rotamer_entropy" in str(exc.value) and "meaning between versions" in str(exc.value)
+
+
+def test_a_composite_term_must_be_an_objective_of_the_label_spec(tmp_path):
+    bad = {"terms": {**SCALE, "dg_abfe": {"centre": 0.0, "range": 1.0}}}
+    del bad["terms"]["ligand_rmsf"]
+    with pytest.raises(asd_workflows.LabelWiringError) as exc:
+        asd_workflows.validate_label_wiring(
+            _label_spec(tmp_path), input_param="md_label.design_dir",
+            score_key="induced_fit_risk", composite=bad)
+    # The term-set refusal fires first, which is the stronger statement about the name.
+    assert "induced_fit_risk" in str(exc.value)
+
+
+def test_a_range_of_zero_is_refused_rather_than_divided_by(tmp_path):
+    zero = {"terms": {**SCALE, "ligand_rmsf": {"centre": 0.491, "range": 0}}}
+    with pytest.raises(asd_workflows.LabelWiringError) as exc:
+        asd_workflows.validate_label_wiring(
+            _label_spec(tmp_path), input_param="md_label.design_dir",
+            score_key="induced_fit_risk", composite=zero)
+    assert "not a divisor" in str(exc.value)
+
+
+def test_the_composite_needs_its_block(tmp_path):
+    """It is not an objective of any label spec, so it cannot be read from the digest."""
+    with pytest.raises(asd_workflows.LabelWiringError) as exc:
+        asd_workflows.validate_label_wiring(
+            _label_spec(tmp_path), input_param="md_label.design_dir",
+            score_key="induced_fit_risk", composite=None)
+    assert "score_composite.terms" in str(exc.value)
+
+
+def test_the_composite_is_a_risk_so_its_direction_is_minimize(tmp_path):
+    assert (
+        asd_workflows.validate_label_wiring(
+            _label_spec(tmp_path), input_param="md_label.design_dir",
+            score_key="induced_fit_risk", composite={"terms": SCALE})
+        == "minimize"
+    )
+
+
+def test_the_shipped_composite_block_validates_against_the_real_label_spec():
+    """112's score_key line, closed. The config's REMAINING refusal is the budget one,
+    whose value is HPC-only -- so this asserts the composite half alone."""
+    campaigns = _impress_campaigns()
+    if campaigns is None:
+        pytest.skip("IMPRESS/agent is not beside this checkout")
+    cfg = yaml.safe_load((ASD / "campaign_configs" / "campaign.yaml").read_text())
+    assert cfg["score_key"] == "induced_fit_risk"
+    assert (
+        asd_workflows.validate_label_wiring(
+            str(campaigns / "asd-labels-md.yaml"),
+            input_param=cfg["label_input_param"],
+            score_key=cfg["score_key"],
+            composite=cfg["score_composite"],
+        )
+        == "minimize"
+    )
+
+
+def test_each_node_is_scored_on_its_own_triple_and_never_a_mixture():
+    """`digest.best` is per objective INDEPENDENTLY, so on a two-node front its three values
+    can come from different designs and their composite would describe no design at all."""
+    held = _Node(preorg_rmsd=0.4, rotamer_entropy=0.5, ligand_rmsf=0.3)
+    loose = _Node(preorg_rmsd=2.0, rotamer_entropy=0.0, ligand_rmsf=1.6)
+    score, terms, zs = asd_workflows._best_composite(_obs(held, loose), {"terms": SCALE})
+
+    assert terms == pytest.approx({"preorg_rmsd": 0.4, "rotamer_entropy": 0.5,
+                                   "ligand_rmsf": 0.3})
+    assert score == pytest.approx(asd_workflows.composite_score(terms, SCALE))
+    # The mixture `digest.best` would have produced -- each term's best, across nodes.
+    mixed = {"preorg_rmsd": 0.4, "rotamer_entropy": 0.0, "ligand_rmsf": 0.3}
+    assert score != pytest.approx(asd_workflows.composite_score(mixed, SCALE))
+    assert set(zs) == set(SCALE)
+
+
+def test_a_node_missing_a_term_is_not_scored_at_all():
+    """A design whose score is unknown must not become a number in the corpus."""
+    partial = _Node(preorg_rmsd=0.4, ligand_rmsf=0.3)
+    assert asd_workflows._best_composite(_obs(partial), {"terms": SCALE}) == (None, {}, {})

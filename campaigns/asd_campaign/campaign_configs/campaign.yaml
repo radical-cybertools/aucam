@@ -44,15 +44,42 @@ label_input_param: "md_label.design_dir"
 # "progress" for the digest's own scalar.  A label whose chain measured neither
 # writes no record rather than a zero.
 #
-# *** THIS VALUE IS WRONG AND IS LEFT WRONG DELIBERATELY (backlog 112). ***
-# `complex_plddt` is a DESIGN-chain objective; asd-labels-md.yaml reports
-# preorg_rmsd, rotamer_entropy and ligand_rmsf, so every label wrote no corpus
-# record and the outer loop never launched a round.  Which of the three (or what
-# declared composite of them) is the design's score is the USER's decision and is
-# not taken in the code; until it is, `validate_label_wiring` refuses this config
-# at load, which is strictly better than a campaign that runs to the wall learning
-# nothing.  One line unblocks it.
-score_key: complex_plddt
+# DECIDED 2026-12-01 (backlog 112 -> 115): a declared COMPOSITE of the three
+# measured quantities, and it is the composite that already existed -- J12's
+# `induced_fit_risk`, which ROME's `Bundle.risk` derives from Model B's
+# PREDICTIONS and `acquisition.py` already gates ABFE on.  This is the same
+# definition over a label's MEASURED triple, so the promotion bar and the
+# acquisition gate are one quantity in one unit.  It read `complex_plddt` until
+# then: a design-chain objective, so every label wrote no corpus record and the
+# outer loop never launched a round.
+score_key: induced_fit_risk
+
+# sigmoid(mean(z)) over the three, z = (x - centre) / range, weights (1,1,1)/3
+# declared and not fitted -- there is no `induced_fit_risk` ground truth
+# anywhere (decision L2), so a fitted weight would be evidence that is not there.
+#
+# THE SCALE IS DECLARED HERE AND DOES NOT MOVE, which is the point: the
+# alternatives were the promoted version's own scale (which changes at every
+# promotion, so two records stop being comparable) and the corpus's running
+# mean/sd (self-referential, and no scale at all for the first eight records).
+# A promotion bar must not move under the campaign's feet.
+#
+# The centres are K4's measured values (2026-11-24, a 4 ps CPU smoke on ONE
+# design: plans/2026-11-23-md-labels.md).  THE DIVISOR IS A RANGE AND NOT THE
+# MEASURED SIGMA, and that is forced by a measurement: rotamer_entropy came out
+# at 0.017 nat with a sigma of 0.018 -- larger than the value, one replica of
+# three at exactly 0.000 -- so dividing by sigma would spend a third of the
+# promotion signal on noise.
+#
+# What would move each: the spread of the three over the first real batch of
+# 15 ns labels (HPC only).  rotamer_entropy's range is the measure's own maximum
+# and will not move: ln 3 per chi angle, reached when a sidechain visits all
+# three rotamer bins equally (impress_a/md/analysis.py).
+score_composite:
+  terms:
+    preorg_rmsd:     {centre: 0.719, range: 2.0}      # A; ~1 A small, 2-3 A substantial
+    rotamer_entropy: {centre: 0.017, range: 1.0986}   # nat; ln 3, the measure's maximum
+    ligand_rmsf:     {centre: 0.491, range: 1.0}      # A; tenths held, an A or more loose
 
 # The controller (controller.AsdPolicy).
 policy:

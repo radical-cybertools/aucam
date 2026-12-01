@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -70,12 +71,52 @@ class LabelWiringError(ValueError):
     """A label configuration the label spec cannot honour. Raised at LOAD."""
 
 
+#: The derived property J12 defined, and the name this composite may only be used under.
+COMPOSITE = "induced_fit_risk"
+
+#: Its three terms, in ROME's order (`preorg_train_wrapper.SERVED_PROPERTIES`). Declared here
+#: rather than imported because `campaign_manager` does not depend on ROME's example package,
+#: and repeated rather than inferred because the name means these three and no others.
+COMPOSITE_TERMS = ("preorg_rmsd", "rotamer_entropy", "ligand_rmsf")
+
+#: The weights of the combination. **Declared, not fitted**, and empty for equal weighting -
+#: the same shape as `Bundle.RISK_WEIGHTS`, so changing them is a diff somebody reads. There is
+#: no `induced_fit_risk` ground truth anywhere (decision L2), so a fitted weight would be
+#: evidence that is not there.
+COMPOSITE_WEIGHTS: dict[str, float] = {}
+
+
+def composite_score(metrics: dict[str, float], terms: dict[str, dict[str, float]]) -> float:
+    """`sigmoid(mean(z))` over the terms, `z = (x - centre) / range`. J12's definition.
+
+    The MEASURED mirror of `Bundle.risk` in ROME, which does this over Model B's predictions
+    and is where the definition lives. Same shape, same weights, same bound: all three terms
+    are minimised, so a value above its centre is a pocket that reorganises more than the
+    centre does, a positive mean z is higher risk, and the sigmoid bounds it into the [0, 1]
+    `acquisition.rank` compares against a ceiling. At the declared centres every z is 0 and the
+    score is exactly 0.5.
+
+    **The divisor is a declared RANGE and not the measured sigma**, which is a decision taken
+    from a measurement: K4 measured `rotamer_entropy` at 0.017 nat with a sigma of 0.018 - a
+    spread larger than the value, with one replica of three at exactly 0.000 - so dividing by
+    sigma would spend a third of the promotion signal on noise. The ranges are declared in the
+    campaign config, where a reader can see them, and each carries what would move it.
+    """
+    weights = COMPOSITE_WEIGHTS or {t: 1.0 / len(terms) for t in terms}
+    z = 0.0
+    for term, scale in terms.items():
+        span = float(scale["range"])
+        z += weights[term] * (float(metrics[term]) - float(scale["centre"])) / span
+    return 1.0 / (1.0 + math.exp(-z))
+
+
 def validate_label_wiring(
     spec_path: str,
     *,
     input_param: str,
     score_key: str,
     spending_limit: dict[str, float] | None = None,
+    composite: dict[str, Any] | None = None,
 ) -> str:
     """Refuse a label wiring the spec cannot honour, and return the score's DIRECTION.
 
@@ -118,7 +159,37 @@ def validate_label_wiring(
 
     objectives = {o.name: o for o in spec.objectives}
     direction = "maximize"
-    if score_key != "progress":
+    if score_key == COMPOSITE:
+        # A risk: higher is worse, by every one of its terms.
+        direction = "minimize"
+        terms = dict((composite or {}).get("terms") or {})
+        if not terms:
+            raise LabelWiringError(
+                f"score_key {COMPOSITE!r} needs a 'score_composite.terms' block declaring a "
+                "centre and a range per term; the composite is not an objective of any label "
+                "spec and cannot be read from the digest")
+        # Copied from `Bundle.risk`, not paraphrased: the refusal is the reason the name means
+        # something. A sigmoid over fewer quantities is a perfectly good number and a different
+        # one, and giving it this name is how a metric changes meaning between versions.
+        if tuple(sorted(terms)) != tuple(sorted(COMPOSITE_TERMS)):
+            raise LabelWiringError(
+                f"{COMPOSITE!r} is the judgement over {list(COMPOSITE_TERMS)} and this config "
+                f"declares {sorted(terms)}. A sigmoid over fewer quantities is a perfectly good "
+                "number and a different one; giving it this name is how a metric changes "
+                "meaning between versions")
+        for term, scale in terms.items():
+            if term not in objectives:
+                raise LabelWiringError(
+                    f"{COMPOSITE!r} term {term!r} is not an objective of {spec_path}; it "
+                    f"declares {sorted(objectives)}")
+            if "centre" not in scale or "range" not in scale:
+                raise LabelWiringError(
+                    f"{COMPOSITE!r} term {term!r} needs both a 'centre' and a 'range'")
+            if float(scale["range"]) <= 0:
+                raise LabelWiringError(
+                    f"{COMPOSITE!r} term {term!r} has range {scale['range']}, which is not a "
+                    "divisor; a range is the span a z-score is taken in")
+    elif score_key != "progress":
         if score_key not in objectives:
             raise LabelWiringError(
                 f"score_key {score_key!r} is not an objective of {spec_path}; it declares "
@@ -138,6 +209,35 @@ def validate_label_wiring(
                     f"{stage}'s declared cost {dim}={declared}, so every launch would be "
                     f"refused at the budget gate and retried to the wall")
     return direction
+
+
+def _best_composite(
+    obs: Any, composite: dict[str, Any]
+) -> tuple[float | None, dict[str, float], dict[str, float]]:
+    """The best composite over the front, scored PER NODE.
+
+    Never from `digest.best`, which is *"objective name -> the best value on the front, by that
+    objective's own direction"* computed per objective INDEPENDENTLY: on a multi-node front its
+    three values can come from three different designs, and their composite would describe no
+    design at all. One design's triple or nothing.
+
+    A node missing any term is not scored. No node scorable means no score, which is the
+    existing rule - a design whose score is unknown must not become a number in the corpus.
+    """
+    terms = dict(composite.get("terms") or {})
+    best: tuple[float, dict[str, float], dict[str, float]] | None = None
+    for node in list(obs.pareto_front) or list(obs.feasible):
+        values = {t: node.metric(t) for t in terms}
+        if any(v is None for v in values.values()):
+            continue
+        score = composite_score(values, terms)
+        if best is None or score < best[0]:   # a risk: lower is better
+            zs = {t: (float(values[t]) - float(sc["centre"])) / float(sc["range"])
+                  for t, sc in terms.items()}
+            best = (score, {t: float(v) for t, v in values.items()}, zs)
+    if best is None:
+        return None, {}, {}
+    return best
 
 
 def _tagged_sink(base_cls, reporter: Any, extra: dict[str, Any]):
@@ -236,6 +336,7 @@ def make_label_block(
     *,
     input_param: str,
     score_key: str,
+    composite: dict[str, Any] | None = None,
     model: str = "D",
     guard: bool = True,
     report_interval_s: float = 30.0,
@@ -288,8 +389,16 @@ def make_label_block(
         sink = _tagged_sink(imp.sink_cls, reporter, extra)
         await imp.run_with_sink(mgr, sink, period_s=report_interval_s)
 
-        digest = mgr.observe().digest()
-        score = digest.progress if score_key == "progress" else digest.best.get(score_key)
+        obs = mgr.observe()
+        digest = obs.digest()
+        terms: dict[str, float] = {}
+        zs: dict[str, float] = {}
+        if score_key == COMPOSITE:
+            score, terms, zs = _best_composite(obs, composite or {})
+        elif score_key == "progress":
+            score = digest.progress
+        else:
+            score = digest.best.get(score_key)
         if score is None:
             log.warning(
                 "label: the chain produced no %r (best=%s) — no record written",
@@ -304,6 +413,10 @@ def make_label_block(
             {
                 "id": str(ctx.get("design_wf") or spec.campaign_id),
                 "score": float(score),
+                # The composite's own inputs, because a score whose terms are not in the
+                # corpus cannot be re-derived by a later reader - and the centres and ranges
+                # it was taken against are config that may move.
+                **({"score_terms": terms, "score_z": zs} if terms else {}),
                 "design_dir": design_dir,
                 "label_dir": str(Path(run_root) / spec.campaign_id),
                 "model_version": ctx.get("model_version"),

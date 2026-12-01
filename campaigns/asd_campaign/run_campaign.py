@@ -160,11 +160,13 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
     # three used to surface as a per-label warning or a `transient` budget refusal retried
     # to the wall (112). The direction comes back with it, because the spec is where the
     # direction is true and `_judge` compared `got >= bar` for three minimize objectives.
+    score_composite = cfg.get("score_composite") or {}
     score_direction = validate_label_wiring(
         args.label_spec,
         input_param=input_param,
         score_key=score_key,
         spending_limit=(wf.get("label") or {}).get("spending_limit"),
+        composite=score_composite,
     )
     label = make_label_block(
         args.label_spec,
@@ -172,6 +174,7 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
         args.corpus,
         input_param=input_param,
         score_key=score_key,
+        composite=score_composite,
         model=args.model,
         guard=not args.no_guard,
         report_interval_s=interval,
