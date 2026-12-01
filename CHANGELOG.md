@@ -5,6 +5,23 @@
 No public names, parameters or fields were removed or renamed; everything new
 has a default. The behaviour changes below can still affect existing code.
 
+### Fixed
+
+- A reported spending amount that was not a number (dropped by
+  `clean_report`) left its dimension with no source. For `cpu_hours` /
+  `gpu_hours` AuCaM fell back to resources x run time silently; for a
+  dimension with no charge rate (`llm_tokens` and other reported-only ones)
+  nothing could be charged at all, so a workflow that had reported 900
+  tokens was charged none of them. Now the fallback warns, and a dimension
+  that cannot be estimated holds the last amount the workflow reported.
+- `clean_report` now also cleans `cpus_in_use` / `gpus_in_use`. AuCaM reads
+  them to cancel a workflow using more than it was given; a wrong value was
+  ignored silently, so that check simply stopped working.
+- A goal whose metric never gets a usable value is reported once a few
+  workflows have completed (`[GOALS]` warning and `goals_without_data`),
+  naming the workflow types that reported it and what they sent. Such a
+  campaign used to run to its budget without saying why.
+
 ### Added
 
 - `CampaignSpec.max_consecutive_failures` (default `None`, off): end the
@@ -22,6 +39,13 @@ has a default. The behaviour changes below can still affect existing code.
   `WorkflowReport.from_dict()`; `write_checkpoint()` also accepts the text
   from `serialize_checkpoint()`.
 - `CampaignCheckpoint.finished` and `exit_reason` (last fields).
+- `CampaignOutcome.report_issues`, `goals_without_data` and
+  `failure_examples` (last fields): reported values AuCaM had to drop or
+  replace (workflow type -> field -> count), goal metrics that never had a
+  usable value and why, and the first error per workflow type. They are also
+  in the `SUMMARY` log line. A workflow that misreports, a goal that cannot
+  be reached, or a run that failed are visible in a campaign's own summary
+  instead of only in the log, which a batch job's user may never read.
 - The SUMMARY log line also shows `cycle_errors=`, `hook_errors=`,
   `finish_errors=` and `unknown_dropped=` (before `spent=`).
 - The `[adr]` extra installs radical.adr from

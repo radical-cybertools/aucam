@@ -149,6 +149,8 @@ class FinishMixin:
             # Release the run's hold and charge what it was given × run time.
             wall_h = inst.run_seconds(final=True) / 3600.0
             charge = {k: rate * wall_h for k, rate in inst.charge_rate.items()}
+            for k, amount in inst.reported_spend.items():
+                charge.setdefault(k, amount)  # no rate to estimate this one
             steps.append(("in_flight", lambda: self._allocator.clear_in_flight(self.name, wf_id)))
             if charge and wf_id not in self._task_level:
                 steps.append(("charge", lambda: self._allocator.record(self.name, charge)))
@@ -199,10 +201,17 @@ class FinishMixin:
                 rc = 128 - code if code < 0 else code
             status = WorkflowStatus.FAILED
             self._failed += 1
+            exc = fut.exception()
+            if exc is not None and _inst.workflow_type not in self._failure_examples:
+                # The traceback only reaches the log, which a scheduler job's
+                # user may never see (and Dragon can swallow): keep one line
+                # for the campaign summary.
+                text = f"{type(exc).__name__}: {exc}".strip().splitlines()[0]
+                self._failure_examples[_inst.workflow_type] = text[:200]
             logger.error(
                 "[WORKFLOW-%s] worker raised",
                 _inst.wf_id,
-                exc_info=fut.exception(),
+                exc_info=exc,
             )
         else:
             rc, status = 0, WorkflowStatus.COMPLETED
@@ -252,7 +261,9 @@ class FinishMixin:
         if hasattr(backend, "sync_get_report"):
             last_report = backend.sync_get_report(_inst.wf_id) or last_report
         if last_report is not None:
-            last_report = clean_report(last_report)
+            problems: list[str] = []
+            last_report = clean_report(last_report, problems)
+            self._note_report_problems(_inst, problems)
         final_metrics: dict = dict(last_report.metrics or {}) if last_report is not None else {}
         final_score = last_report.score if last_report is not None else None
         if last_report is not None:
@@ -277,6 +288,7 @@ class FinishMixin:
             run_s,
             final_metrics,
             extra_keys,
+            _inst.reported_spend,
         )
         self._allocator.clear_in_flight(self.name, _inst.wf_id)
         progress["charged"] = True  # from here the hold is released

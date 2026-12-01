@@ -246,3 +246,12 @@ class CampaignOutcome:
     # The campaign's goals when it ended, including changes the controller
     # made while it ran (Goal objects).
     goals: list = field(default_factory=list)
+    # Reported values AuCaM had to drop or replace, by workflow type and
+    # field: {"fast_sim": {"cpu_hours": 2}}.  A workflow misreporting its
+    # spending or metrics shows up here rather than only in the log.
+    report_issues: dict[str, dict[str, int]] = field(default_factory=dict)
+    # Goal metric -> why it never had a usable value, naming the workflow
+    # types involved.  A goal listed here could not be reached.
+    goals_without_data: dict[str, str] = field(default_factory=dict)
+    # Workflow type -> the first failure's error, one line.
+    failure_examples: dict[str, str] = field(default_factory=dict)

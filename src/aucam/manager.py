@@ -187,6 +187,9 @@ class CampaignManager:
             resource_cancels=getattr(inst, "resource_cancels", 0),
             unfit_dropped=getattr(inst, "unfit_dropped", 0),
             controller_errors=getattr(inst, "controller_errors", 0),
+            report_issues=getattr(inst, "report_issues", {}),
+            goals_without_data=getattr(inst, "goals_without_data", {}),
+            failure_examples=getattr(inst, "failure_examples", {}),
             model_usage=getattr(inst, "model_usage", {}),
             goals=list(getattr(inst, "goals", [])),
         )

@@ -250,6 +250,28 @@ def _log_outcome(name: str, outcome, elapsed: float, out_dir=None) -> None:
         for k, v in sorted(outcome.model_usage.items()):
             lines.append(f"    {k:<20}: {v}")
 
+    # Problems a user would otherwise only find by reading the job log, which
+    # Dragon can swallow: a workflow misreporting, a goal that can never be
+    # reached, and why runs failed.
+    if outcome.failure_examples:
+        lines.append("")
+        lines.append("  failures:")
+        for wf_type, error in sorted(outcome.failure_examples.items()):
+            lines.append(f"    {wf_type:<20}: {error}")
+
+    if outcome.goals_without_data:
+        lines.append("")
+        lines.append("  goals without data:")
+        for metric, why in sorted(outcome.goals_without_data.items()):
+            lines.append(f"    {metric:<20}: {why}")
+
+    if outcome.report_issues:
+        lines.append("")
+        lines.append("  report issues (values dropped or replaced):")
+        for wf_type, fields_ in sorted(outcome.report_issues.items()):
+            counts = ", ".join(f"{k} x{v}" for k, v in sorted(fields_.items()))
+            lines.append(f"    {wf_type:<20}: {counts}")
+
     s = (outcome.summary or {}).get("impress", {})
     if s:
         lines.append("")

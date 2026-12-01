@@ -96,6 +96,14 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # [min, max] of each numeric metric (and the report score, as "score")
         # over successful workflows: the value of a goal whose metric the
         # observation does not hold.
+        # Reported values AuCaM had to drop or replace: workflow type ->
+        # field -> how many times.  Shown in the campaign summary so a
+        # misreporting workflow is visible without reading the log.
+        self._report_issues: dict[str, dict[str, int]] = {}
+        # Goal metric -> why it has no usable value (names the workflow types).
+        self._goals_without_data: dict[str, str] = {}
+        # Workflow type -> the first failure's error, one line.
+        self._failure_examples: dict[str, str] = {}
         self._metric_range: dict[str, list[float]] = {}
         # The same per workflow type, for a goal that names its types.
         self._metric_range_by_type: dict[str, dict[str, list[float]]] = {}
@@ -625,7 +633,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             # (a remote backend reads in a thread): it is no longer active.
             inst = self._active.get(wf_id)
             if report is not None and inst is not None:
-                report = clean_report(report)
+                problems: list[str] = []
+                report = clean_report(report, problems)
+                self._note_report_problems(inst, problems)
                 inst.mark_running()  # it reports, so it runs
                 inst.last_report = report
                 _fold_report(inst, report)
@@ -1173,6 +1183,62 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 key = _goal_key(goal)
                 self._goal_hits[key] = self._goal_hits.get(key, 0) + 1
 
+    # Completed workflows to wait for before reporting a goal as having no
+    # usable value (see _check_goals).
+    GOAL_DATA_PATIENCE = 3
+
+    def _note_report_problems(self, inst: _WorkflowInstance, problems: list[str]) -> None:
+        """Count fields AuCaM had to fix in a report, by workflow type."""
+        if not problems:
+            return
+        per_type = self._report_issues.setdefault(inst.workflow_type, {})
+        for field_name in problems:
+            per_type[field_name] = per_type.get(field_name, 0) + 1
+
+    def _goal_data_diagnosis(self, goal: Goal) -> str:
+        """Why `goal` has no usable value, in terms a user can act on.
+
+        Distinguishes a workflow that never reports the metric (the
+        controller and the workflow disagree about its name) from one that
+        reports it as something that is not a number.
+        """
+        metric = goal.metric
+        reported_by: set[str] = set()
+        unusable: dict[str, str] = {}
+        seen_types: set[str] = set()
+
+        def _look(wf_type: str, metrics: dict, score: Any = None) -> None:
+            seen_types.add(wf_type)
+            value = metrics.get(metric) if metrics else None
+            if value is None and metric == "score":
+                value = score
+            if value is None:
+                return
+            reported_by.add(wf_type)
+            if _as_finite_float(value) is None:
+                unusable[wf_type] = repr(value)
+
+        for inst in self._active.values():
+            report = inst.last_report
+            _look(
+                inst.workflow_type,
+                (getattr(report, "metrics", None) or {}) if report is not None else {},
+                getattr(report, "score", None) if report is not None else None,
+            )
+        for result in self._history:
+            _look(result.workflow_type, result.final_metrics or {}, result.final_score)
+
+        if unusable:
+            parts = ", ".join(f"{t} reported {v}" for t, v in sorted(unusable.items()))
+            return f"{parts}, which is not a number"
+        if not reported_by:
+            types = ", ".join(sorted(seen_types)) or "any workflow"
+            return f"no report from {types} contained {metric!r}"
+        return (
+            f"reported by {', '.join(sorted(reported_by))}, but no value reached "
+            f"the goal's source ({goal.source})"
+        )
+
     def _recorded_value(self, goal: Goal) -> float | None:
         """The best value recorded for `goal`'s metric among the workflow types
         it counts, or None if none of them recorded it."""
@@ -1204,7 +1270,22 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                     value = None
             if value is None and goal.source in ("auto", "recorded"):
                 value = self._recorded_value(goal)
-            if value is None or not goal.satisfied(value):
+            if value is None:
+                # The goal cannot be met while nothing usable arrives.  Wait
+                # for a few completions first: with several workflow types
+                # feeding one metric, the first to finish may not be the one
+                # that reports it, and warning then would be a false alarm.
+                # The entry is removed again if a usable value does arrive.
+                if (
+                    self._completed >= self.GOAL_DATA_PATIENCE
+                    and goal.metric not in self._goals_without_data
+                ):
+                    why = self._goal_data_diagnosis(goal)
+                    self._goals_without_data[goal.metric] = why
+                    logger.warning("[GOALS] %s: %s — this goal cannot be reached", goal.metric, why)
+                return False
+            self._goals_without_data.pop(goal.metric, None)
+            if not goal.satisfied(value):
                 return False
         return True
 
@@ -1291,6 +1372,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             f"hook_errors={sum(self._hook_errors.values())} "
             f"finish_errors={self._finish_errors} "
             f"unknown_dropped={self._unknown_dropped} "
+            f"report_issues={self._report_issues or '{}'} "
+            f"goals_without_data={sorted(self._goals_without_data) or '[]'} "
+            f"failures={self._failure_examples or '{}'} "
             f"spent={self._allocator.spent(self.name)}"
         )
 
@@ -1430,3 +1514,18 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     def unfit_dropped(self) -> int:
         """Launch requests dropped because their allocation did not fit."""
         return self._unfit_dropped
+
+    @property
+    def report_issues(self) -> dict[str, dict[str, int]]:
+        """Reported values dropped or replaced: workflow type -> field -> count."""
+        return {t: dict(fields) for t, fields in self._report_issues.items()}
+
+    @property
+    def goals_without_data(self) -> dict[str, str]:
+        """Goal metric -> why it never had a usable value."""
+        return dict(self._goals_without_data)
+
+    @property
+    def failure_examples(self) -> dict[str, str]:
+        """Workflow type -> the first failure's error, one line."""
+        return dict(self._failure_examples)

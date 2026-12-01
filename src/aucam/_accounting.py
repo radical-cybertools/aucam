@@ -19,6 +19,7 @@ from ._campaign_support import (
     _WorkflowInstance,
     logger,
 )
+from .reporter import _warn_once
 from .types import (
     RESOURCE_KEYS,
     WorkflowResult,
@@ -56,6 +57,7 @@ class AccountingMixin:
         wall_s: float,
         final_metrics: dict,
         extra_keys: Iterable[str] = (),
+        reported_spend: dict[str, float] | None = None,
     ) -> tuple[dict[str, float], dict]:
         """Compute actual spending and observability profile for one completed workflow.
 
@@ -65,9 +67,11 @@ class AccountingMixin:
           1. Reported: values the workflow emitted via reporter.emit().
           2. Resources × run time: the CPUs / GPUs it was given × its run time
              (``charge_rate`` per hour), for cpu_hours and gpu_hours.
+          3. The last amount it reported (``reported_spend``), for a dimension
+             with no charge rate — otherwise a broken value in its final
+             report would charge nothing for that dimension at all.
           3. Otherwise not charged.
         """
-        wall_h = wall_s / 3600.0
         spending: dict[str, float] = {}
 
         # 1. Reported values take top priority.
@@ -80,9 +84,17 @@ class AccountingMixin:
                 spending[key] = val
 
         # 2. The resources it was given × its run time.
+        wall_h = wall_s / 3600.0
         for key, rate in charge_rate.items():
             if key not in spending:
                 spending[key] = rate * wall_h
+
+        # 3. A dimension with no charge rate (llm_tokens and other
+        # reported-only ones) cannot be estimated, so a broken value in the
+        # final report would charge nothing at all for it.  Charge what the
+        # workflow last reported instead.
+        for key, amount in (reported_spend or {}).items():
+            spending.setdefault(key, amount)
 
         # Observability profile: actual utilisation data for WorkflowResult.resource_profile.
         # Priority: asyncflow JSONL telemetry (CM-side) → workflow-reported resource_usage.
@@ -387,14 +399,35 @@ class AccountingMixin:
                     live[key] = live.get(key, 0.0) + float(res.get(field_, 0.0)) * hours
         metrics = inst.last_report.metrics if inst.last_report is not None else None
         metrics = metrics or {}
-        elapsed_h = inst.run_seconds() / 3600.0
         for key in inst.spending_limit if keys is None else keys:
             if task_level and key in ("cpu_hours", "gpu_hours"):
                 out[key] = charged.get(key, 0.0) + live.get(key, 0.0)
-            elif _reported_amount(metrics.get(key)) is not None:
-                out[key] = _reported_amount(metrics[key])
+            elif (amount := _reported_amount(metrics.get(key))) is not None:
+                inst.reported_spend[key] = amount
+                out[key] = amount
             elif key in inst.charge_rate:
-                out[key] = inst.charge_rate[key] * elapsed_h
+                # No usable amount in the latest report: the resources it holds
+                # x the time it has run, as for a workflow that reports nothing.
+                out[key] = inst.charge_rate[key] * inst.run_seconds() / 3600.0
+                if key in inst.reported_spend:
+                    _warn_once(
+                        inst.wf_id,
+                        f"spend:{key}",
+                        f"no usable {key} in the latest report — "
+                        f"estimating from the resources it holds",
+                    )
+            elif key in inst.reported_spend:
+                # No estimate exists for this dimension (llm_tokens and other
+                # reported-only ones have no charge rate), so without this the
+                # limit could not be checked at all.  Hold what it last
+                # reported rather than treating it as nothing spent.
+                out[key] = inst.reported_spend[key]
+                _warn_once(
+                    inst.wf_id,
+                    f"spend:{key}",
+                    f"no usable {key} in the latest report and no way to estimate it"
+                    f" — holding the last reported {inst.reported_spend[key]}",
+                )
         return out
 
     def _wf_spend(self, now: float) -> dict[str, dict[str, float]]:
