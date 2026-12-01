@@ -155,7 +155,9 @@ class LaunchMixin:
             return
         inst = self._active.get(wf_id)
         if report is not None and inst is not None:
-            inst.last_report = clean_report(report)
+            problems: list[str] = []
+            inst.last_report = clean_report(report, problems)
+            self._note_report_problems(inst, problems)
 
     def _run_as_block(
         self,

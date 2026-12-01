@@ -23,6 +23,7 @@ that must land first.
 | 4 | U1 | Change a running workflow's allocation | Not started (decided: not for now) | |
 | 4 | U7 | Elastic workflows: start with less when the budget is short | Not started | |
 | 4 | H1 | On-completion hooks can enqueue requests | Not started | |
+| 3 | W1 | Every workflow wrapped as asyncflow tasks, so telemetry measures all of them | Not started (direction agreed) | X1 |
 | External | X1 | More accurate task data in AsyncFlow telemetry | Open | |
 | External | X2 | RHAPSODY concurrent backend does not kill cancelled programs | Open | |
 | External | X3 | Reattach to running tasks after a restart | Open | |
@@ -65,6 +66,23 @@ the type's starting values and what AuCaM learned, passed to the workflow and en
 ## Other planned features
 
 - **H1 — hooks.** Let `WorkflowConfig.on_completion` hooks enqueue requests.
+- **W1 — every workflow measured by telemetry.** A workflow becomes
+  task-level, and so charged from AsyncFlow telemetry, only when an event
+  tagged with it carries requested resources. A Python block that computes
+  in-process asks AsyncFlow for nothing, so it is charged from its own
+  reports (or resources × run time) even in a campaign with telemetry on. A
+  block that *submits* tasks is measured — `ddsim` and IMPRESS work that way
+  already, through the inner-block tagging in `_on_task_event`. Wrapping
+  every workflow that way would make telemetry authoritative for CPU and GPU
+  hours and retire the report path for them, with two limits to keep in
+  mind: a dimension AsyncFlow cannot see (`llm_tokens` and other
+  reported-only ones) must still come from reports, which is already how
+  task-level workflows are charged for those; and a workflow adopted after a
+  restart (R1, X3) has no telemetry for the work it did before. It is also
+  an API shift rather than a fix — `WorkflowConfig(block=...)` doing its own
+  compute is documented and used (`demo_campaign`, `hpc_campaign` in Python
+  mode) — so it needs a migration path, and it depends on X1 for the
+  telemetry to be accurate enough to rely on.
 
 ## Known problems
 

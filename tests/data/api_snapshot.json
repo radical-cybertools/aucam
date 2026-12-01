@@ -1116,7 +1116,10 @@
    "unfit_dropped",
    "controller_errors",
    "model_usage",
-   "goals"
+   "goals",
+   "report_issues",
+   "goals_without_data",
+   "failure_examples"
   ],
   "fields": {
    "budget_cancels": "0",
@@ -1127,9 +1130,12 @@
    "elapsed_s": "<required>",
    "exit_reason": "'unknown'",
    "failed": "<required>",
+   "failure_examples": "<factory>",
    "goal_reached": "<required>",
    "goals": "<factory>",
+   "goals_without_data": "<factory>",
    "model_usage": "<factory>",
+   "report_issues": "<factory>",
    "resource_cancels": "0",
    "spent": "<factory>",
    "summary": "<factory>",

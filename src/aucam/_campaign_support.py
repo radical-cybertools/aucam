@@ -296,6 +296,7 @@ class _WorkflowInstance:
         "resources",
         "over_resources",
         "peak_use",
+        "reported_spend",
         "cancel_mode",
         "cancel_handle",
         "adopted_at",
@@ -336,6 +337,10 @@ class _WorkflowInstance:
         self.over_resources = False
         # Most CPUs / GPUs seen in use at once (task telemetry or reports), U2.
         self.peak_use: dict[str, float] = {}
+        # The last usable amount the workflow reported, per dimension.  Used
+        # for a dimension that cannot be estimated (no charge rate): a broken
+        # value in a later report would otherwise charge nothing for it.
+        self.reported_spend: dict[str, float] = {}
         # P1: None until a cancel starts; "graceful" once CANCEL was sent and
         # the grace period runs, "forced" once AuCaM cancelled the block.
         self.cancel_mode: str | None = None
