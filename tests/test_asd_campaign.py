@@ -18,6 +18,10 @@ import importlib.util
 import sys
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
 
 from src.aucam import CampaignBudget, CampaignManager, CampaignSpec, WorkflowConfig
 
@@ -173,3 +177,174 @@ def test_a_candidate_under_the_target_is_rejected(tmp_path):
     assert not outcome.goal_reached
     assert controller.current_model is None
     assert outcome.exit_reason == "controller_terminate"
+
+
+# ── The label wiring, refused at load (backlog 112) ──────────────────────────
+
+
+LABEL_SPEC = """
+campaign_id: labels-md-under-test
+goal: "Measure preorganisation"
+backend: concurrent
+backend_config: {workers: 1}
+max_cycles: 1
+site: {gpu_api: cuda, gpus_per_node: 1}
+budget: {gpu_hours: 96.0, cpu_hours: 64.0}
+stages: [md_label]
+objectives:
+  - {name: preorg_rmsd,     direction: minimize}
+  - {name: rotamer_entropy, direction: minimize}
+  - {name: ligand_rmsf,     direction: minimize}
+"""
+#: `asd-labels-md.yaml`'s stage and objectives, which is what the refusals are about.
+#: Written here rather than read from the sibling checkout so these stay hermetic; the
+#: real pair is exercised by `test_the_shipped_campaign_config_is_refused` below, which
+#: skips when `IMPRESS/agent` is not beside this repo.
+
+
+def _label_spec(tmp_path: Path) -> str:
+    p = tmp_path / "labels-md.yaml"
+    p.write_text(LABEL_SPEC)
+    return str(p)
+
+
+def _impress_campaigns() -> Path | None:
+    """`IMPRESS/agent/campaigns/`, if the sibling checkout is where the tracker says."""
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        candidate = parent / "IMPRESS" / "agent" / "campaigns"
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def test_a_stage_the_label_spec_does_not_declare_is_refused(tmp_path):
+    """`score_designs` exists nowhere in IMPRESS, and `spec.params` would accept it."""
+
+    with pytest.raises(asd_workflows.LabelWiringError) as exc:
+        asd_workflows.validate_label_wiring(
+            _label_spec(tmp_path),
+            input_param="score_designs.input_dir",
+            score_key="preorg_rmsd",
+        )
+    assert "score_designs" in str(exc.value) and "md_label" in str(exc.value)
+
+
+def test_a_score_key_the_label_chain_cannot_report_is_refused(tmp_path):
+    """`complex_plddt` is a DESIGN-chain objective; `digest.best.get` returned None and
+    nothing wrote a corpus record."""
+
+    with pytest.raises(asd_workflows.LabelWiringError) as exc:
+        asd_workflows.validate_label_wiring(
+            _label_spec(tmp_path),
+            input_param="md_label.design_dir",
+            score_key="complex_plddt",
+        )
+    assert "complex_plddt" in str(exc.value) and "preorg_rmsd" in str(exc.value)
+
+
+def test_a_correct_pair_loads_and_hands_back_the_direction(tmp_path):
+    """`preorg_rmsd` is used here as *a* valid key, NOT as the campaign's decision:
+    which quantity is the design's score is the user's and is open on 112."""
+    assert (
+        asd_workflows.validate_label_wiring(
+            _label_spec(tmp_path),
+            input_param="md_label.design_dir",
+            score_key="preorg_rmsd",
+            spending_limit={"gpu_hours": 8.1, "cpu_hours": 4.0},
+        )
+        == "minimize"
+    )
+
+
+def test_a_spending_limit_below_a_declared_stage_cost_is_refused(tmp_path):
+    """`_narrow_budget` makes the caller's limit the campaign's own budget, so this used
+    to fail admission `transient=True` and be retried to the wall."""
+
+    with pytest.raises(asd_workflows.LabelWiringError) as exc:
+        asd_workflows.validate_label_wiring(
+            _label_spec(tmp_path),
+            input_param="md_label.design_dir",
+            score_key="preorg_rmsd",
+            spending_limit={"gpu_hours": 0.5},
+        )
+    message = str(exc.value)
+    assert "0.5" in message and "8.1" in message and "md_label" in message
+
+
+def test_the_smoke_wiring_still_loads(tmp_path):
+    """`campaign_smoke.yaml`'s documented shape: inject nothing, score the digest's own
+    scalar. An empty `input_param` skips the stage check and nothing else."""
+    assert (
+        asd_workflows.validate_label_wiring(
+            _label_spec(tmp_path),
+            input_param="",
+            score_key="progress",
+            spending_limit={"cpu_hours": 4.0},
+        )
+        == "maximize"
+    )
+
+
+def test_the_shipped_campaign_config_is_refused_on_its_score_key():
+    """The bug, as a test over the real files. `campaign.yaml`'s `score_key` is left
+    wrong on purpose until the user chooses the quantity (112), so the loader refusing it
+    IS the fix - it was failing silently before, one warning per label."""
+
+    campaigns = _impress_campaigns()
+    if campaigns is None:
+        pytest.skip("IMPRESS/agent is not beside this checkout")
+    cfg = yaml.safe_load(
+        (ASD / "campaign_configs" / "campaign.yaml").read_text()
+    )
+    assert cfg["label_input_param"] == "md_label.design_dir", "the stage half is fixed"
+    with pytest.raises(asd_workflows.LabelWiringError) as exc:
+        asd_workflows.validate_label_wiring(
+            str(campaigns / "asd-labels-md.yaml"),
+            input_param=cfg["label_input_param"],
+            score_key=cfg["score_key"],
+        )
+    assert "complex_plddt" in str(exc.value)
+
+
+# ── The promotion comparison, in the score's own direction ───────────────────
+
+
+def _judged(direction: str, baseline: float, trial: list[float], **policy_kw):
+    """`_judge` alone, with a baseline and a trial mean put there by hand."""
+    policy = asd_controller.AsdPolicy(score_direction=direction, **policy_kw)
+    c = asd_controller.AsdController(policy)
+    c.baseline, c.trial_scores = baseline, list(trial)
+    c.candidate = {"path": "ckpt", "version": 2}
+    res = SimpleNamespace(messages=[], launch_requests=[], terminate=False)
+    c._judge(res)
+    return c
+
+
+def test_a_minimize_label_promotes_the_lower_trial_mean():
+    """Every objective in both label specs is `direction: minimize`, and this promoted
+    on `got >= bar` - so a candidate that made designs WORSE was promoted (112)."""
+    better = _judged("minimize", baseline=1.0, trial=[0.8, 0.8])
+    assert better.promotions == 1 and better.baseline == 0.8
+
+    worse = _judged("minimize", baseline=1.0, trial=[1.2, 1.2])
+    assert worse.promotions == 0 and worse.rejected == 1
+
+
+def test_the_same_trial_goes_the_other_way_under_maximize():
+    """The default, and what the code did before: nothing changes for a maximize score."""
+    assert _judged("maximize", baseline=1.0, trial=[1.2, 1.2]).promotions == 1
+    assert _judged("maximize", baseline=1.0, trial=[0.8, 0.8]).rejected == 1
+
+
+def test_a_minimize_margin_demands_rather_than_concedes():
+    """The margin is a DEMAND. Added to a minimize baseline it would promote anything
+    worse by less than the margin, which is the second half of the same defect."""
+    equal = _judged("minimize", baseline=1.0, trial=[1.0], promote_margin=0.1)
+    assert equal.rejected == 1, "equal to the baseline does not clear a demanded margin"
+    assert _judged("minimize", baseline=1.0, trial=[0.85], promote_margin=0.1).promotions == 1
+
+
+def test_an_absolute_target_is_compared_in_the_scores_direction():
+    assert _judged("minimize", baseline=None, trial=[0.4], target_score=0.5).promotions == 1
+    assert _judged("minimize", baseline=None, trial=[0.6], target_score=0.5).rejected == 1

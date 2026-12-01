@@ -35,11 +35,23 @@ workflows:
     stale_timeout_s: 1800
 
 # Which param of the label YAML receives the design's output directory,
-# "<stage>.<key>".  Named here because only the label spec knows its own chain.
-label_input_param: "score_designs.input_dir"
+# "<stage>.<key>".  Named here because only the label spec knows its own chain,
+# and REFUSED AT LOAD if the spec does not declare that stage: this read
+# "score_designs.input_dir" until 2026-11-30, and `grep -rn score_designs IMPRESS/`
+# is zero hits, so every label task raised MissingRootInput (backlog 112).
+label_input_param: "md_label.design_dir"
 # The objective in the label YAML whose best value is the design's score, or
 # "progress" for the digest's own scalar.  A label whose chain measured neither
 # writes no record rather than a zero.
+#
+# *** THIS VALUE IS WRONG AND IS LEFT WRONG DELIBERATELY (backlog 112). ***
+# `complex_plddt` is a DESIGN-chain objective; asd-labels-md.yaml reports
+# preorg_rmsd, rotamer_entropy and ligand_rmsf, so every label wrote no corpus
+# record and the outer loop never launched a round.  Which of the three (or what
+# declared composite of them) is the design's score is the USER's decision and is
+# not taken in the code; until it is, `validate_label_wiring` refuses this config
+# at load, which is strictly better than a campaign that runs to the wall learning
+# nothing.  One line unblocks it.
 score_key: complex_plddt
 
 # The controller (controller.AsdPolicy).

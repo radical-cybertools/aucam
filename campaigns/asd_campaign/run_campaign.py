@@ -38,7 +38,12 @@ from src.aucam import (  # noqa: E402
 )
 
 from controller import AsdController, AsdPolicy  # noqa: E402
-from workflows import make_design_block, make_label_block, make_train_block  # noqa: E402
+from workflows import (  # noqa: E402
+    make_design_block,
+    make_label_block,
+    make_train_block,
+    validate_label_wiring,
+)
 
 log = logging.getLogger("asd")
 
@@ -139,12 +144,34 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
         guard=not args.no_guard,
         report_interval_s=interval,
     )
+    # Stated, never defaulted. The defaults here were `score.input_dir` and
+    # `complex_plddt`, and neither matches EITHER label spec -- a default that can only
+    # ever be wrong, which is half of why backlog 112 went unnoticed for five days. Both
+    # configs state both keys, so requiring them costs nothing.
+    for key in ("label_input_param", "score_key"):
+        if key not in cfg:
+            raise ValueError(
+                f"{key!r} is not in the campaign config; it has to name something the "
+                "label spec declares, and there is no default that could."
+            )
+    input_param, score_key = cfg["label_input_param"], cfg["score_key"]
+    # REFUSED HERE, before an engine exists: a stage the label spec does not declare, an
+    # objective it does not report, or a spending limit below a declared stage cost. All
+    # three used to surface as a per-label warning or a `transient` budget refusal retried
+    # to the wall (112). The direction comes back with it, because the spec is where the
+    # direction is true and `_judge` compared `got >= bar` for three minimize objectives.
+    score_direction = validate_label_wiring(
+        args.label_spec,
+        input_param=input_param,
+        score_key=score_key,
+        spending_limit=(wf.get("label") or {}).get("spending_limit"),
+    )
     label = make_label_block(
         args.label_spec,
         args.run_root,
         args.corpus,
-        input_param=cfg.get("label_input_param", "score.input_dir"),
-        score_key=cfg.get("score_key", "complex_plddt"),
+        input_param=input_param,
+        score_key=score_key,
         model=args.model,
         guard=not args.no_guard,
         report_interval_s=interval,
@@ -171,7 +198,9 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
             max_concurrency_per_workflow=int(cfg.get("max_concurrency_per_workflow", 1)),
             spending=cfg.get("spending") or {},
         ),
-        controller=AsdController(AsdPolicy(**(cfg.get("policy") or {}))),
+        controller=AsdController(
+            AsdPolicy(**{**(cfg.get("policy") or {}), "score_direction": score_direction})
+        ),
         workflows=[workflow("design", design), workflow("label", label), workflow("train", train)],
         policy_interval_s=float(cfg.get("policy_interval_s", 5.0)),
         shutdown_timeout_s=float(cfg.get("shutdown_timeout_s", 300.0)),

@@ -65,6 +65,14 @@ class AsdPolicy:
     #: when nobody knows the achievable range yet.
     target_score: float | None = None
     promote_margin: float = 0.0
+    #: Which way is better for the label's score. "minimize" for every objective both
+    #: label specs declare (`asd-labels-md.yaml:84-87`, `asd-labels-abfe.yaml:65-67`),
+    #: and the reason this field exists: `_judge` compared `got >= bar` unconditionally,
+    #: so a candidate whose designs were WORSE pre-organised promoted (backlog 112).
+    #: `run_campaign.build_spec` sets it from the label spec's own objective rather than
+    #: from this config, because the spec is where the direction is true. The default is
+    #: what the code did before, so a campaign that does not set it is unchanged.
+    score_direction: str = "maximize"
     #: The campaign's goal, and the backstop: rounds cost GPU-hours, and a score
     #: target with no cap is unbounded.  The per-workflow spending limit is the
     #: other half of that backstop.
@@ -228,12 +236,23 @@ class AsdController(CampaignController):
         return res
 
     def _judge(self, res: PolicyResult) -> None:
-        """Promote the candidate, or discard it, on what the trial designs scored."""
+        """Promote the candidate, or discard it, on what the trial designs scored.
+
+        **In the score's own direction.** Every objective in both label specs is
+        `direction: minimize`, and this compared `got >= bar` unconditionally, so a
+        candidate that made designs worse promoted (backlog 112). The margin has the same
+        sense: it is a DEMAND, so for a minimize score it subtracts from the baseline
+        rather than adding to it - otherwise `target_score: null` promotes anything that is
+        worse by less than the margin.
+        """
+        lower_is_better = self.p.score_direction == "minimize"
         got = mean(self.trial_scores) if self.trial_scores else None
         bar = self.p.target_score
         if bar is None and self.baseline is not None:
-            bar = self.baseline + self.p.promote_margin
-        promote = got is not None and (bar is None or got >= bar)
+            margin = -self.p.promote_margin if lower_is_better else self.p.promote_margin
+            bar = self.baseline + margin
+        promote = got is not None and (
+            bar is None or (got <= bar if lower_is_better else got >= bar))
 
         if promote:
             # Sticky: the running designs get it through reporter.messages(), and
@@ -246,19 +265,22 @@ class AsdController(CampaignController):
             self.scores = list(self.trial_scores)
             self.promotions += 1
             log.info(
-                "[ASD] PROMOTED model v%s — trial mean %.4f over bar %s (%d promotion(s))",
+                "[ASD] PROMOTED model v%s — trial mean %.4f beats bar %s (%s; "
+                "%d promotion(s))",
                 self.candidate.get("version"),
                 got,
                 f"{bar:.4f}" if bar is not None else "none (first candidate)",
+                self.p.score_direction,
                 self.promotions,
             )
         else:
             self.rejected += 1
             log.info(
-                "[ASD] candidate v%s rejected — trial mean %s under bar %s",
+                "[ASD] candidate v%s rejected — trial mean %s does not beat bar %s (%s)",
                 (self.candidate or {}).get("version"),
                 f"{got:.4f}" if got is not None else "none",
                 f"{bar:.4f}" if bar is not None else "none",
+                self.p.score_direction,
             )
 
         self.candidate = None

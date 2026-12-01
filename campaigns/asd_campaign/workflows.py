@@ -66,6 +66,80 @@ def _impress():
     )
 
 
+class LabelWiringError(ValueError):
+    """A label configuration the label spec cannot honour. Raised at LOAD."""
+
+
+def validate_label_wiring(
+    spec_path: str,
+    *,
+    input_param: str,
+    score_key: str,
+    spending_limit: dict[str, float] | None = None,
+) -> str:
+    """Refuse a label wiring the spec cannot honour, and return the score's DIRECTION.
+
+    Every one of these was a silent failure before it was a refusal (backlog 112):
+
+    * `label_input_param: score_designs.input_dir` named a stage that exists nowhere in
+      IMPRESS. `spec.params` accepts an entry for any stage, and the composer's validator
+      will not catch one that is absent from the graph, so `md_label.design_dir` stayed
+      `""` and every label task raised `MissingRootInput`.
+    * `score_key: complex_plddt` is a *design*-chain objective. The MD spec reports
+      `preorg_rmsd`, `rotamer_entropy` and `ligand_rmsf`, so `digest.best.get` returned
+      None, no corpus record was written, `unconsumed` never reached `min_records`, and the
+      loop never launched a round - with one `log.warning` per label as the only signal.
+    * `spending_limit: {gpu_hours: 0.5}` is below `md_label`'s declared
+      `cost: {gpu_hours: 8.1}`, and `_narrow_budget` makes the caller's limit the
+      campaign's OWN budget by design, so admission failed `gate="budget"` with
+      `transient=True` - **refused this cycle and retried to the wall**.
+
+    **At load, and not in `_narrow_budget`.** That function is the obvious site for the
+    third check and the wrong one: it runs per launch, inside the block, after an
+    allocation exists, and a transient refusal there is exactly the failure above. A
+    configuration error has to be a load error.
+
+    An empty `input_param` keeps its documented meaning - the smoke's "score your own
+    chain" - and skips the first check only.
+    """
+    imp = _impress()
+    spec = imp.load_spec(spec_path)
+    stages = list(spec.stages)
+
+    if input_param:
+        stage, _, key = input_param.partition(".")
+        if stage not in stages:
+            raise LabelWiringError(
+                f"label_input_param {input_param!r} names stage {stage!r}, which "
+                f"{spec_path} does not declare; its stages are {stages}")
+        if not key:
+            raise LabelWiringError(
+                f"label_input_param {input_param!r} has no '<stage>.<key>' key part")
+
+    objectives = {o.name: o for o in spec.objectives}
+    direction = "maximize"
+    if score_key != "progress":
+        if score_key not in objectives:
+            raise LabelWiringError(
+                f"score_key {score_key!r} is not an objective of {spec_path}; it declares "
+                f"{sorted(objectives)} (or use 'progress' for the digest's own scalar)")
+        # `Direction` is a str enum whose values are "minimize"/"maximize".
+        direction = str(getattr(objectives[score_key].direction, "value",
+                                objectives[score_key].direction))
+
+    if spending_limit:
+        reg = imp.registry_cls().load()
+    for dim, limit in (spending_limit or {}).items():
+        for stage in stages:
+            declared = reg.get(stage).cost_model.cost.get(dim)
+            if declared is not None and float(limit) < float(declared):
+                raise LabelWiringError(
+                    f"the label workflow's spending_limit {dim}={limit} is below "
+                    f"{stage}'s declared cost {dim}={declared}, so every launch would be "
+                    f"refused at the budget gate and retried to the wall")
+    return direction
+
+
 def _tagged_sink(base_cls, reporter: Any, extra: dict[str, Any]):
     """The adapter's sink with our own fields on every report it emits.
 
@@ -318,7 +392,7 @@ def make_train_block(
                     ),
                     timeout=round_timeout_s,
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 # The records are deliberately NOT consumed: the round produced
                 # nothing, so the next one should see them again.
                 log.error(
@@ -399,7 +473,7 @@ async def _rome_round(
         # not a round.
         try:
             await asyncio.wait_for(manager.stop(), timeout=30.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             log.error("train: ROME manager did not stop within 30s — abandoning it")
 
 
