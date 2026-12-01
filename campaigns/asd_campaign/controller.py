@@ -79,6 +79,38 @@ class AsdPolicy:
     goal_promotions: int = 1
     max_train_launches: int = 4
 
+    # -- What the outer loop OBSERVES (EIII.1).  None of these four decides anything:
+    #    `SteeringController.observe` reports with them and `decide` never reads them.
+    #: The FK potential's lambda, G = exp(lam * r).  CON-8's 1/tau with tau ~ 10, which
+    #: `asteer/fk/potential.py` states.  **At this value the collapse signal cannot fire on
+    #: this campaign's score**: `induced_fit_risk` is a sigmoid, so it is bounded in (0, 1),
+    #: and two lineages a whole unit apart differ in weight by exp(0.1) = 1.105 -- ESS stays
+    #: above 0.99*n for every population this campaign can produce.  Recorded rather than
+    #: patched: lambda belongs to the resampler (EIII.3), and choosing it against a bounded
+    #: score wants the spread of `score` in a real corpus to choose against.
+    fk_lambda: float = 0.1
+    #: ESS below which a lineage population has degenerated.  **1.5 and not 2.0, which the
+    #: test caught before this landed**: `collapsed` is `ess < threshold` STRICTLY
+    #: (`asteer/fk/ess.py:55-68`), so a threshold equal to the population size fires for
+    #: every population that is not exactly uniform -- two lineages scoring 0.4 and 0.6 give
+    #: ESS 1.99980 and would have reported a collapse.  A threshold has to sit strictly
+    #: below the smallest population it can be applied to, and two lineages is that
+    #: population: 1.5 says one of a pair holds about four fifths of the weight.  The verdict
+    #: is deferred, not negative, while fewer lineages than this exist.  **An absolute
+    #: threshold against a population that GROWS all campaign is EIII.3's question**, not
+    #: this episode's -- `ess.py` chose absolute deliberately, so that one number means the
+    #: same thing in both loops.
+    ess_threshold: float = 1.5
+    #: The spending dimension a label consumes, for `label_budget_remaining`.  The shipped
+    #: config limits `gpu_hours`; the laptop tests limit `cpu_hours`.
+    budget_dimension: str = "gpu_hours"
+    #: How long `advise()` may take before the seam abandons it and lets the phase machine
+    #: decide.  Two policy intervals at the shipped `policy_interval_s: 5.0`, so a reasoner
+    #: may miss one cycle and cannot miss two.  Bounded HERE rather than by AuCaM's
+    #: `decide_timeout_s`, for the reason `steering.py`'s docstring gives: that backstop
+    #: falls back to the base rules, and this controller declares none.
+    reason_timeout_s: float | None = 10.0
+
 
 class AsdController(CampaignController):
     def __init__(self, policy: AsdPolicy | None = None) -> None:

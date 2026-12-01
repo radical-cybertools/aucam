@@ -30,6 +30,8 @@ import yaml
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
 
+from steering import SteeringController  # noqa: E402
+
 from src.aucam import (  # noqa: E402
     CampaignBudget,
     CampaignManager,
@@ -37,7 +39,7 @@ from src.aucam import (  # noqa: E402
     WorkflowConfig,
 )
 
-from controller import AsdController, AsdPolicy  # noqa: E402
+from controller import AsdPolicy  # noqa: E402
 from workflows import (  # noqa: E402
     make_design_block,
     make_label_block,
@@ -201,7 +203,11 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
             max_concurrency_per_workflow=int(cfg.get("max_concurrency_per_workflow", 1)),
             spending=cfg.get("spending") or {},
         ),
-        controller=AsdController(
+        # The seam, not the bare phase machine: `SteeringController.decide_async` awaits
+        # `advise()` and then delegates to `AsdController.decide` unchanged, so this
+        # campaign decides exactly what it decided before and EIII.2-EIII.4 have somewhere
+        # to land.  A test pins the equality.
+        controller=SteeringController(
             AsdPolicy(**{**(cfg.get("policy") or {}), "score_direction": score_direction})
         ),
         workflows=[workflow("design", design), workflow("label", label), workflow("train", train)],
