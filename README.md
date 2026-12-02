@@ -24,7 +24,9 @@ What AuCaM does:
   allocation.
 - **Returns the outcome** — when the campaign ends, `run()` returns its
   outcome (exit reason, counts, spending, the controller's summary), so a
-  script or an agent can plan the next campaign.
+  script or an agent can plan the next campaign. Set
+  `CampaignSpec.summary_path` and the same facts are written to a file as
+  well, so a run that loses its log still says how it ended.
 
 ![AuCaM capability demo](docs/figures/aucam_impact.png)
 

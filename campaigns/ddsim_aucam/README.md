@@ -57,6 +57,14 @@ Uses `campaign_hpc.yaml` (`total_num_sim=20`, `num_step=1000`).
 Logs land in `campaigns/ddsim_aucam/logs/ddsim_<jobid>.out`.
 Telemetry lands in `campaigns/ddsim_aucam/aucam-tel-<jobid>/`.
 
+## Output
+
+The campaign writes its summary to a file as well as the log (`summary_path`
+in `campaign_configs/campaign.yaml`, or `--summary`): a directory gets
+`<campaign>_summary.txt` — how the campaign ended, the counts per workflow
+type, what was spent, and the problems worth seeing. On a GPU node that file
+is what a run has left when its log is gone.
+
 ## Configuration
 
 | File | Purpose |

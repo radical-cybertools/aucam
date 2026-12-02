@@ -149,10 +149,26 @@ For `cpu_hours` and `gpu_hours`, when the workflow did not report them:
 charge = resources["cpus"] × run_hours     (gpu_hours: resources["gpus"] × …)
 ```
 
-`run_hours` is the time the workflow ran: a Python workflow from the start of
-its block; a command-line workflow, when AuCaM has task telemetry, from its
-task's start (or its first report), so time its task waits in the backend's
-queue is not charged.
+`run_hours` is the time the workflow ran. A Python workflow runs from the
+start of its block, which AuCaM sees. A command-line workflow's block only
+submits its task, so AuCaM cannot see when the program itself started: the
+clock starts at the **launch**, and the first evidence of the real start —
+the task's telemetry event, or the workflow's first report — moves it
+forward once, and once only (later reports are not evidence of a start). The
+log says what that correction was worth:
+
+```
+[WORKFLOW-sim-3] started 48.0s after it was launched (its task) — that wait is no longer charged
+```
+
+So a workflow that queues in the backend and then reports is not charged for
+the wait, while one that never reports and has no telemetry is charged from
+its launch. That is deliberate: charging nothing until a workflow proves
+itself would leave a silent workflow running on an unenforced budget, and a
+small over-charge is the safer error. A correction cannot move a start
+outside the run — the evidence is clamped into the window between the launch
+and now — so a workflow whose own clock is wrong cannot talk itself out of
+being charged.
 
 A workflow is charged for what it holds, as an HPC allocation charges a job,
 whether or not it uses all of it. Methods B and C combine per dimension: a

@@ -81,6 +81,9 @@ Dragon, not Redis.
 
 - `docs/known-gaps.md` is committed: what is not implemented yet, and
   problems to raise with the AsyncFlow / RHAPSODY teams.
-- `docs/internal-issues.md` is local to a working copy (excluded in
-  `.git/info/exclude`, not `.gitignore`) and holds problems in AuCaM's own
-  code that are not public yet.
+- Problems in AuCaM's own code that are not public yet are tracked in a file
+  the maintainers keep in their working copy only (`docs/internal-issues.md`,
+  excluded in `.git/info/exclude` rather than `.gitignore`). It is not part
+  of the repository, so nothing a contributor needs lives there: anything
+  that affects the code you can see is in `known-gaps.md`, the changelog, or
+  an issue.

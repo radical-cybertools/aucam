@@ -459,7 +459,8 @@ Workflows that were running:
 - a command-line program reporting through Redis or Dragon may still be
   running: AuCaM **adopts** it under its old id, follows its reports, and
   finishes it on its `done` report (`aucam-report done --rc N`). If it sends
-  no report within `stale_timeout_s` (default 60 s), it died with AuCaM:
+  no report within `stale_timeout_s` (or, when that is unset, the longer of
+  60 s and three policy cycles), it died with AuCaM:
   AuCaM charges what it last reported and runs it again. An adopted program
   can be cancelled only through CANCEL (AuCaM has no handle to its task);
 - any other workflow died with AuCaM: AuCaM charges what it had spent by the
@@ -846,6 +847,35 @@ Planned features and known problems: [known gaps](known-gaps.md).
 | `learn_from_last_run` | `False` | After a finished run with the same name: start with what it learned (§6) |
 | `max_consecutive_failures` | `None` | End the campaign after this many failed workflows in a row (§6) |
 | `scheduling_policy` | `None` → new `BanditSchedulingPolicy` | §8 |
+| `summary_path` | `None` | Where to write the end-of-campaign summary: a directory gets `<campaign>_summary.txt`, any other path is the file, `None` writes nothing (§2) |
+
+### `WorkflowConfig`
+
+One per workflow type. `name` and one of `block` / `launch_cmd` are required;
+`spending_limit` and `resources` are the starting amounts AuCaM learns from
+(§8), and a command-line workflow's `resources` may come from its
+`task_description` instead.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `name` | — | Required; the type's name, used in requests, goals and counts |
+| `block` | `None` | An async Python function AuCaM runs in-process (§3) |
+| `launch_cmd` | `None` | A command line AuCaM submits as a task instead (§3) |
+| `spending_limit` | `{}` | What one workflow may spend, at first (§8) |
+| `budget_floor` | `{}` | Below this the type is not launched at all |
+| `resources` | `{}` | What one workflow holds at once, at first (§8) |
+| `learn` | `True` | Let AuCaM size the next ones from what this type cost; `False` keeps the starting amounts (§8) |
+| `cancel_grace_s` | `None` → `CampaignSpec.cancel_grace_s` | Seconds between CANCEL and a forced stop (§6) |
+| `pause_timeout_s` | `None` | Cancel a workflow that has not picked up a PAUSE in this long (§6) |
+| `supports_pause` | `False` | The workflow polls for PAUSE, so PAUSE has an effect (§6) |
+| `launch_on_start` | `True` | AuCaM may launch this type from the controller's `launch` list at the start |
+| `max_running` | `None` | Most of this type running at once (the campaign's own limits still apply) |
+| `max_wall_time_s` | `None` | Cancel a workflow that runs longer than this (§6) |
+| `stale_timeout_s` | `None` | Cancel a workflow that stops reporting for this long, after its first report (§6) |
+| `env` | `{}` | Extra environment for a command-line workflow's task |
+| `task_description` | `{}` | Passed to the execution backend (`ranks`, `cores_per_rank`, …) for a command-line workflow (§3) |
+| `on_completion` | `None` | A hook run when a workflow of this type finishes (§7) |
+| `max_start_wait_s` | `None` | Cancel a workflow whose program never starts: no telemetry event and no report within this long after the launch. Off by default, because a backend queue is not a fault; set it where a task that never starts should not hold its allocation (§6) |
 
 ### `WorkflowResult`
 
@@ -873,8 +903,22 @@ Everything is in `aucam`: `CampaignManager`, `CampaignSpec`,
 `RankingSchedulingPolicy`, `LLMSchedulingPolicy`, `ADRSchedulingPolicy`,
 `ADRController`, `LocalDictBackend`, `RhapsodyRedisBackend`,
 `RadexDragonBackend`, `TelemetrySnapshot`, `QueueSnapshot`, `BlockProfiler`,
-`TaskProfiler`, checkpoint helpers. The command-line reporting client is
-`aucam_client`.
+`TaskProfiler`, `format_campaign_summary`, checkpoint helpers. The
+command-line reporting client is `aucam_client`.
+
+The rest of what `aucam` exports is for writing a backend, a policy or a
+tool, rather than a campaign:
+
+| Name | What it is |
+|---|---|
+| `DataBackend` | The protocol a data backend implements (§4); `LocalDictBackend`, `RhapsodyRedisBackend` and `RadexDragonBackend` are the ones AuCaM ships |
+| `RadexDragonReporter` | What a Dragon worker process reports through, the Dragon counterpart of `aucam_client` |
+| `WorkflowStatus` | The states AuCaM tracks a workflow through, as they appear in a checkpoint |
+| `WorkflowQueue` | The request queue, for a tool reading a checkpoint's queue |
+| `BudgetAllocator` | The ledger: what is spent, held in flight and left (§2 of [budgets and spending](budget.md)) |
+| `RESOURCE_KEYS`, `NodeResources` | The resource names AuCaM knows (`cpus`, `gpus`, …) and one node's worth of them |
+| `CampaignCheckpoint`, `read_checkpoint`, `write_checkpoint`, `checkpoint_path` | A campaign's saved state, for reading or writing one outside AuCaM (§6) |
+| `parse_ranking` | Reads an AI ranking out of a model's reply, for a `RankingSchedulingPolicy` (§8) |
 
 ### Changes from earlier versions
 

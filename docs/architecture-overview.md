@@ -188,6 +188,17 @@ returns a `CampaignOutcome`: the exit reason, workflow counts per type, time,
 spending, whether the goal was reached, and the controller's summary (e.g.
 the best score).
 
+AuCaM also logs that summary, and writes it to a file when
+`CampaignSpec.summary_path` is set — a directory gets
+`<campaign>_summary.txt`. A log line is easy to lose: a workflow that
+reconfigures root logging (the IMPRESS path under Dragon does) takes AuCaM's
+own records with it, and the exit reason is then gone for the whole run. The
+file also holds more than the line does: the counts per type, the goals, what
+was spent, and the problems worth seeing — failed runs with their error,
+goals that never got data, and workflows whose reports were dropped or
+replaced. `format_campaign_summary(outcome)` renders the same text, for a
+campaign that would rather print it or keep it beside its results.
+
 ---
 
 ## Further reading
