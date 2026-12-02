@@ -126,11 +126,47 @@ def test_bad_budget_values_are_rejected(kw) -> None:
         {"cancel_grace_s": float("inf")},
         {"max_queue_depth": 0},
         {"decide_timeout_s": 0},
+        {"min_cost_samples": 0},
+        {"min_cost_samples": -1},
+        {"max_consecutive_failures": 0},
+        {"idle_exit_s": -1.0},
     ],
 )
 def test_bad_spec_values_are_rejected(kw) -> None:
     with pytest.raises(ValueError):
         _spec(**kw)
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"max_running": 0},
+        {"max_running": -2},
+        {"max_wall_time_s": 0},
+        {"max_wall_time_s": -1.0},
+        {"max_wall_time_s": float("nan")},
+        {"stale_timeout_s": 0},
+        {"max_start_wait_s": 0},
+        {"max_start_wait_s": float("inf")},
+        {"cancel_grace_s": -1.0},
+    ],
+)
+def test_bad_workflow_values_are_rejected(kw) -> None:
+    with pytest.raises(ValueError):
+        _wf("a", **kw)
+
+
+def test_good_workflow_values_are_accepted() -> None:
+    wfc = _wf(
+        "a",
+        max_running=2,
+        max_wall_time_s=60.0,
+        stale_timeout_s=30.0,
+        max_start_wait_s=90.0,
+        cancel_grace_s=0,
+    )
+    assert (wfc.max_running, wfc.max_wall_time_s) == (2, 60.0)
+    assert (wfc.stale_timeout_s, wfc.max_start_wait_s, wfc.cancel_grace_s) == (30.0, 90.0, 0)
 
 
 def test_good_values_are_accepted() -> None:
