@@ -1,0 +1,166 @@
+"""The end-of-campaign summary, written to a file.
+
+A log line can be lost -- under Dragon a workflow that reconfigures root
+logging takes AuCaM's own records with it -- so the same facts go to
+`CampaignSpec.summary_path`, and `format_campaign_summary` is public so a
+campaign can print the block or add sections of its own.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from aucam import (
+    CampaignBudget,
+    CampaignController,
+    CampaignManager,
+    CampaignSpec,
+    LaunchRequest,
+    PolicyResult,
+    WorkflowConfig,
+    format_campaign_summary,
+)
+from aucam.types import CampaignOutcome
+
+
+def _outcome(**kw) -> CampaignOutcome:
+    base = dict(
+        campaign_name="c",
+        completed={"sim": 2},
+        cancelled={"sim": 1},
+        failed={},
+        elapsed_s=12.5,
+        goal_reached=True,
+        exit_reason="goals_satisfied",
+        spent={"cpu_hours": 1.5},
+    )
+    base.update(kw)
+    return CampaignOutcome(**base)
+
+
+def test_the_summary_says_how_the_campaign_ended() -> None:
+    text = format_campaign_summary(_outcome())
+    assert "CAMPAIGN SUMMARY  c" in text
+    assert "exit             : goals_satisfied" in text
+    assert "goal reached     : True" in text
+    assert "elapsed          : 12.5s" in text
+    assert "workflows run    : 3" in text
+    assert "completed      : 2" in text
+    assert "cancelled      : 1  (cancel rate 33%)" in text
+    assert "cpu_hours           : 1.500000" in text
+    assert text.endswith("\n")
+
+
+def test_it_carries_the_problems_a_log_would_have_held() -> None:
+    text = format_campaign_summary(
+        _outcome(
+            failure_examples={"sim": "exited 1: out of memory"},
+            goals_without_data={"score": "no workflow reported it"},
+            report_issues={"sim": {"cpu_hours": 3}},
+        )
+    )
+    assert "exited 1: out of memory" in text
+    assert "no workflow reported it" in text
+    assert "cpu_hours x3" in text
+
+
+def test_a_single_workflow_type_gets_no_by_type_table() -> None:
+    assert "by workflow type" not in format_campaign_summary(_outcome())
+    many = format_campaign_summary(_outcome(completed={"sim": 1, "analysis": 1}))
+    assert "by workflow type" in many and "analysis" in many
+
+
+async def _work() -> None:
+    await asyncio.sleep(0.01)
+
+
+class One(CampaignController):
+    def __init__(self) -> None:
+        super().__init__()
+        self.sent, self.done = False, []
+
+    def observe(self, queue_snapshot, budget, running=None, **kwargs):
+        return {}
+
+    def decide(self, obs: dict) -> PolicyResult:
+        res = PolicyResult()
+        if not self.sent:
+            self.sent = True
+            res.launch_requests = [LaunchRequest.make("sim")]
+        res.terminate = bool(self.done)
+        return res
+
+    def on_complete(self, result) -> None:
+        super().on_complete(result)
+        self.done.append(result)
+
+    def is_goal_reached(self) -> bool:
+        return bool(self.done)
+
+
+def _run(summary_path) -> CampaignOutcome:
+    spec = CampaignSpec(
+        name="written",
+        budget=CampaignBudget(
+            capacity={"cpus": 2}, max_concurrent_workflows=1, max_concurrency_per_workflow=1
+        ),
+        controller=One(),
+        workflows=[
+            WorkflowConfig(
+                name="sim", block=_work, resources={"cpus": 1}, spending_limit={"cpu_hours": 1.0}
+            )
+        ],
+        policy_interval_s=0.02,
+        shutdown_timeout_s=5.0,
+        summary_path=None if summary_path is None else str(summary_path),
+    )
+    return asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+
+
+def test_a_campaign_writes_its_summary_where_it_was_told(tmp_path) -> None:
+    path = tmp_path / "deep" / "run.txt"  # its directory does not exist yet
+    outcome = _run(path)
+    assert path.read_text() == format_campaign_summary(outcome)
+    assert "written" in path.read_text()
+
+
+def test_a_directory_gets_the_campaign_s_own_file(tmp_path) -> None:
+    _run(tmp_path)
+    assert (tmp_path / "written_summary.txt").is_file()
+
+
+def test_without_a_path_nothing_is_written(tmp_path) -> None:
+    before = set(tmp_path.iterdir())
+    _run(None)
+    assert set(tmp_path.iterdir()) == before
+
+
+def test_a_path_that_cannot_be_written_does_not_fail_the_campaign(tmp_path, caplog) -> None:
+    blocked = tmp_path / "a-file"
+    blocked.write_text("not a directory")
+    with caplog.at_level("WARNING", logger="aucam.manager"):
+        outcome = _run(blocked / "inside" / "run.txt")
+    assert outcome.exit_reason  # the campaign still finished and reported
+    assert any("could not write the summary" in m for m in caplog.messages), caplog.messages
+
+
+def test_an_empty_path_is_rejected_when_the_spec_is_built() -> None:
+    with pytest.raises(ValueError, match="summary_path"):
+        CampaignSpec(
+            name="c",
+            budget=CampaignBudget(
+                capacity={"cpus": 1}, max_concurrent_workflows=1, max_concurrency_per_workflow=1
+            ),
+            controller=One(),
+            workflows=[
+                WorkflowConfig(
+                    name="sim",
+                    block=_work,
+                    resources={"cpus": 1},
+                    spending_limit={"cpu_hours": 1.0},
+                )
+            ],
+            summary_path="  ",
+        )

@@ -33,6 +33,7 @@ from .scheduler import (
     parse_ranking,
 )
 from .spec import CampaignBudget, CampaignSpec, WorkflowConfig, WorkflowDependency
+from .summary import format_campaign_summary
 from .types import (
     RESOURCE_KEYS,
     Allocation,
@@ -97,4 +98,5 @@ __all__ = [
     "WorkflowReporter",
     "WorkflowResult",
     "WorkflowStatus",
+    "format_campaign_summary",
 ]

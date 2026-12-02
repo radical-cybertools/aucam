@@ -67,6 +67,7 @@ def build_spec(
     scheduling_policy: SchedulingPolicy | None = None,
     cpu_hours: float | None = None,
     gpu_hours: float | None = None,
+    summary_path: str | None = None,
     engine: str = "concurrent",
 ) -> CampaignSpec:
     """Describe one campaign: two arms, a controller, and a budget.
@@ -146,6 +147,7 @@ def build_spec(
         ],
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
+        summary_path=summary_path,
         checkpoint_dir=ccfg.checkpoint_dir,
         max_consecutive_failures=ccfg.max_consecutive_failures,
         data_backend=data_backend,
@@ -210,6 +212,7 @@ async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace
         cpu_hours=args.spending_cpu_hours,
         gpu_hours=args.spending_gpu_hours,
         engine=gcfg.engine,
+        summary_path=args.summary or None,
     )
     logging.info(
         "[RUN] %s (num_step_fast=%d  num_step_slow=%d)",
@@ -279,6 +282,9 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         help="max concurrent replicas per campaign",
     )
     p.add_argument("--checkpoint-dir", default=ccfg.checkpoint_dir)
+    p.add_argument(
+        "--summary", default=".", help="where to write the campaign summary: a directory, a file, or '' to skip (a log line can be lost; the file cannot)"
+    )
 
     # MiniApps workflow parameters
     p.add_argument("--total-num-sim", type=int, default=ccfg.workflows.miniapps.total_num_sim)

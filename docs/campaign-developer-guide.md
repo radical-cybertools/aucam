@@ -97,6 +97,23 @@ line like:
 
 (`cancelled` counts the workflows still going when the goal was reached.)
 
+That line can be lost: a workflow that reconfigures root logging — the IMPRESS
+path under Dragon does — takes AuCaM's own records with it, and the exit
+reason is then gone for the whole run. Set `CampaignSpec.summary_path` and the
+same facts are written to a file as well:
+
+```python
+CampaignSpec(..., summary_path=".")        # ./<campaign>_summary.txt
+CampaignSpec(..., summary_path="out/run.txt")
+```
+
+The file holds more than the line does: the counts per workflow type, the
+goals, what was spent, and the problems worth seeing — failed runs with their
+error, goals that never got data, and workflows whose reports were dropped or
+replaced. `format_campaign_summary(outcome)` returns the same text, so a
+campaign can print it or add sections of its own. The example campaigns take
+`--summary` for this, defaulting to the working directory.
+
 ---
 
 ## 3. Workflows

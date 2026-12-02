@@ -5,6 +5,23 @@
 No public names, parameters or fields were removed or renamed; everything new
 has a default. The behaviour changes below can still affect existing code.
 
+### Added
+
+- `CampaignSpec.summary_path`: where to write the end-of-campaign summary (a
+  directory gets `<campaign>_summary.txt`; `None`, the default, writes
+  nothing). The summary has until now been a log line only, and a log line
+  can be lost — under Dragon a workflow that reconfigures root logging takes
+  AuCaM's own records with it, and the exit reason is gone for the whole run.
+  Writing it is best-effort: a campaign that did its work is not failed by a
+  full disk at the very end, so a problem there is a warning.
+- `format_campaign_summary(outcome)`: the same block of text, from the
+  `CampaignOutcome` that `run()` returns, so a campaign can print it, add
+  sections of its own, or keep it beside its results. It carries what a log
+  line holds plus the per-type breakdown, the goals, the spend, and the
+  problems worth seeing — failures, goals without data, and report issues.
+  The example campaigns all take `--summary` (default: the working
+  directory), and `impress_campaign` no longer keeps its own copy of this.
+
 ### Changed
 
 - **The packages are imported as `aucam` and `aucam_client`** (M3), not
@@ -24,15 +41,6 @@ has a default. The behaviour changes below can still affect existing code.
   `docs/known-gaps.md` as a request to RHAPSODY.
 
 ### Fixed
-
-- `max_wall_time_s`, `stale_timeout_s` and `cancel_grace_s` were not range
-  checked (M7). `max_wall_time_s: 0` or a negative value cancelled every
-  workflow of the type at its first policy cycle, and `float("nan")`
-  switched the limit off without saying so, since every comparison with it
-  is false. The same for `stale_timeout_s`, where 0 cancelled a workflow as
-  soon as it reported. All three are now rejected when the spec is built,
-  and `max_running` and `min_cost_samples` have tests for the ranges they
-  already checked.
 
 - A reported spending amount that was not a number (dropped by
   `clean_report`) left its dimension with no source. For `cpu_hours` /
@@ -199,6 +207,6 @@ values that used to be accepted and then misbehaved:
 
 - `campaign.py` is split into mixins (`_launching.py`, `_finishing.py`,
   `_accounting.py`, `_cancelling.py`, `_checkpointing.py`) and
-  `_campaign_support.py`; `from src.aucam.campaign import ...` still works.
+  `_campaign_support.py`; `from aucam.campaign import ...` still works.
   The AsyncFlow attributes used without a public API are in `_asyncflow.py`.
 - `pyproject.toml` no longer sets ruff `fix = true`: `ruff check .` reports.

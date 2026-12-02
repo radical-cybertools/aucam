@@ -60,6 +60,7 @@ def build_spec(
     model: str = "D",
     report_interval_s: float = 30.0,
     guard: bool = True,
+    summary_path: str | None = None,
 ) -> CampaignSpec:
     """Describe one IMPRESS campaign: one workflow type, budget, and controller.
 
@@ -132,6 +133,7 @@ def build_spec(
         workflows=[wf_config],
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
+        summary_path=summary_path,
         checkpoint_dir=ccfg.checkpoint_dir,
         max_consecutive_failures=ccfg.max_consecutive_failures,
         scheduling_policy=scheduling_policy,
@@ -191,6 +193,7 @@ async def run(
         model=args.model,
         report_interval_s=args.report_interval_s,
         guard=not args.no_guard,
+        summary_path=args.summary or None,
     )
 
     cm = CampaignManager(
@@ -209,10 +212,10 @@ async def run(
                 await b.shutdown()
     elapsed = time.monotonic() - t0
 
-    _log_outcome(name, outcome, elapsed, gcfg.telemetry.dir or None)
+    _log_outcome(name, outcome, elapsed)
 
 
-def _log_outcome(name: str, outcome, elapsed: float, out_dir=None) -> None:
+def _log_outcome(name: str, outcome, elapsed: float) -> None:
     n_ok = outcome.completed.get("impress", 0)
     n_cancel = outcome.cancelled.get("impress", 0)
     n_fail = outcome.failed.get("impress", 0)
@@ -285,20 +288,9 @@ def _log_outcome(name: str, outcome, elapsed: float, out_dir=None) -> None:
     for line in lines:
         logging.info(line)
 
-    # Also write the summary to a file. Under Dragon the IMPRESS path
-    # reconfigures root logging, so these records never reach the job log and
-    # the exit reason is otherwise lost for the whole run.
-    if out_dir:
-        try:
-            path = Path(out_dir) / "campaign_summary.txt"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("\n".join(lines) + "\n")
-            print(f"Campaign summary written to {path}", flush=True)
-        except OSError as e:
-            logging.warning("could not write campaign summary: %s", e)
-
-
-# ── CLI ────────────────────────────────────────────────────────────────────────
+    # AuCaM writes the same facts to CampaignSpec.summary_path (--summary),
+    # so this no longer keeps its own copy: the lines above are the console
+    # view, with the IMPRESS scores spelled out.
 
 
 def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.ArgumentParser:
@@ -307,6 +299,12 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--spec", required=True, help="path to IMPRESS campaign spec YAML")
+    p.add_argument(
+        "--summary",
+        default=".",
+        help="where to write the campaign summary: a directory, a file, or '' to skip "
+        "(a log line can be lost; the file cannot)",
+    )
     p.add_argument("--global-config", default=None)
     p.add_argument("--campaign-config", default=None)
     p.add_argument("-v", "--verbose", action="store_true", default=gcfg.verbose)

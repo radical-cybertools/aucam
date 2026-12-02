@@ -99,6 +99,7 @@ def build_spec(
     data_backend=None,
     scheduling_policy: SchedulingPolicy | None = None,
     use_cmd_worker: bool = False,
+    summary_path: str | None = None,
 ) -> CampaignSpec:
     """Describe one campaign: 3 workflows, DAG dependencies, controller, and budget.
 
@@ -202,6 +203,7 @@ def build_spec(
         dependencies=dependencies,
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
+        summary_path=summary_path,
         checkpoint_dir=ccfg.checkpoint_dir,
         data_backend=data_backend,
         scheduling_policy=scheduling_policy,
@@ -260,6 +262,7 @@ async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace
         data_backend=data_backend,
         scheduling_policy=policy,
         use_cmd_worker=data_backend is not None,
+        summary_path=args.summary or None,
     )
 
     t0 = time.monotonic()
@@ -381,6 +384,9 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         help="max concurrent workflows",
     )
     p.add_argument("--checkpoint-dir", default=ccfg.checkpoint_dir)
+    p.add_argument(
+        "--summary", default=".", help="where to write the campaign summary: a directory, a file, or '' to skip (a log line can be lost; the file cannot)"
+    )
 
     # Workflow timing
     p.add_argument(

@@ -83,6 +83,7 @@ def build_spec(
     cancel: bool = False,
     stall_cancel: bool = False,
     policy: str = "bandit",
+    summary_path: str | None = None,
 ) -> CampaignSpec:
     """Wire the controller, budget and the three ROSE workflow types into a spec."""
     ctrl = RoseController(ccfg, mode=mode, cancel=cancel, stall_cancel=stall_cancel)
@@ -139,6 +140,7 @@ def build_spec(
         ),
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
+        summary_path=summary_path,
         checkpoint_dir=ccfg.checkpoint_dir,
     )
 
@@ -191,6 +193,9 @@ def _parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.ArgumentParser
     p.add_argument("--max-iter", type=int, default=ccfg.rose.max_iter)
     p.add_argument("--mse-threshold", type=float, default=ccfg.rose.mse_threshold)
     p.add_argument("--checkpoint-dir", default=ccfg.checkpoint_dir)
+    p.add_argument(
+        "--summary", default=".", help="where to write the campaign summary: a directory, a file, or '' to skip (a log line can be lost; the file cannot)"
+    )
     p.add_argument("--telemetry-dir", default=gcfg.telemetry.dir)
     p.add_argument("-v", "--verbose", action="store_true", default=gcfg.verbose)
     return p
@@ -226,7 +231,15 @@ async def main() -> int:
     )
 
     ccfg.rose.workdir().mkdir(parents=True, exist_ok=True)
-    spec = build_spec(args.name, gcfg, ccfg, mode=args.mode, cancel=args.cancel, policy=args.policy)
+    spec = build_spec(
+        args.name,
+        gcfg,
+        ccfg,
+        mode=args.mode,
+        cancel=args.cancel,
+        policy=args.policy,
+        summary_path=args.summary or None,
+    )
     logger.info(
         "%s: mode=%s policy=%s cancel=%s spending=%s engine=%s "
         "max_concurrent=%s max_iter=%s mse<=%s run_dir=%s",
