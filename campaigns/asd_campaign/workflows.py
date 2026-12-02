@@ -26,6 +26,7 @@ import json
 import logging
 import math
 import os
+import sys
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -618,6 +619,182 @@ def make_label_block(
 
 
 # ── ROME ──────────────────────────────────────────────────────────────────────
+
+#: The three models this campaign promotes, and therefore the three surrogate workflows it
+#: declares (backlog 127 option 3, D3).
+#:
+#: **`asteer.promotion.PROPERTIES_FOR_MODEL` is the authority and this is a copy**, because
+#: `asteer` may not be imported at this module's scope -- the rule `steering.py` follows for
+#: `asteer.fk`. A test asserts the two agree, which is the only thing that keeps a copy honest.
+SURROGATE_MODELS = ("lig_anchor", "pocket_preorg", "aff_delta")
+
+#: The message name the controller sends to ask one surrogate for a training round.
+TRAIN_MESSAGE = "train"
+
+
+def surrogate_workflow(model_id: str) -> str:
+    """The workflow name for one model: `surrogate_pocket_preorg`, and so on.
+
+    **One rule rather than a table.** The controller addresses a workflow and the promotion gate
+    judges a model; a lookup between the two names would be a second place for them to disagree,
+    which is the shape of the hazard D1 names about promotion messages one layer along.
+    """
+    return f"surrogate_{model_id}"
+
+
+def rome_example_dir(rome_root: str | None = None) -> str:
+    """Put ROME's `small_molecule_binding` example on `sys.path` and return the directory.
+
+    **The example is not an importable package**: ROME's `pyproject.toml` has
+    `include = ["rome*"]`, so an editable install exposes `rome` and not `examples.impress.*`.
+    `asteer/tests/m1/real_substrate.py` solved this first and this copies it -- put the checkout
+    root AND the example directory on the path, which is the bare-import branch that
+    `run_asd_surrogates_rome.py`'s own try/except already supports.
+
+    `$ASD_ROME_ROOT` wins, then `$WORK_DIR/ROME` (the five checkouts live there on Delta), then
+    the sibling of this one. A missing example raises here rather than at `import`, because what
+    a reader needs is which directories were looked in.
+    """
+    candidates = []
+    if rome_root:
+        candidates.append(Path(rome_root))
+    if env := os.environ.get("ASD_ROME_ROOT"):
+        candidates.append(Path(env))
+    if work := os.environ.get("WORK_DIR"):
+        candidates.append(Path(work) / "ROME")
+    candidates.append(Path(__file__).resolve().parents[3] / "ROME")
+    for root in candidates:
+        example = root / "examples" / "impress" / "small_molecule_binding"
+        if example.is_dir():
+            for entry in (str(root), str(example)):
+                if entry not in sys.path:
+                    sys.path.insert(0, entry)
+            return str(example)
+    raise FileNotFoundError(
+        "ROME's examples/impress/small_molecule_binding is in none of "
+        f"{[str(c) for c in candidates]}; set $ASD_ROME_ROOT or $WORK_DIR. The three surrogate "
+        "workflows are ROME's trainers hosted on this campaign's engine (CON-1), so this "
+        "campaign cannot run without that checkout."
+    )
+
+
+def make_surrogate_block(
+    model_id: str,
+    *,
+    label_store: str,
+    registry_root: str,
+    checkpoint_root: str,
+    output_dir: str,
+    min_samples: int = 20,
+    trainer_gpus: int = 1,
+    stream_gpus: int = 0,
+    poll_interval_s: float = 30.0,
+    round_timeout_s: float = 1800.0,
+    rome_root: str | None = None,
+):
+    """One **resident** workflow: this model's `rome.Manager`, its corpus and its stream.
+
+    **Why a workflow and not a service beside the campaign** (backlog 127, option 3). CON-1
+    gives AuCaM the only `WorkflowEngine`; ROME's own plan says *"the host owns the body -- here
+    the body is AuCam's campaign, and the engine is injected"*; and `build_surrogates` refuses
+    `flow=None` because *"three engines over one allocation is three schedulers competing for the
+    same nodes with no policy between them"*. **D3 settled the count by measurement** on
+    2026-11-19 (jobs `24155998`/`24156746`: three resident streams plus vLLM fit with 28 task
+    slots to spare), so ROME's training here is three workflow types and not one with a model
+    argument.
+
+    **`auto_train=False`, passed and not defaulted, and that is the reasoner's seam.** Left at
+    ROME's default (`rome/trainer.py:181`, `True`) the polling loop fires a round the moment the
+    corpus crosses `min_samples` -- which makes *"do the surrogates need updating"* a sample
+    count, and that question is the controller's. A round starts when a `train` message arrives
+    and nothing else starts one.
+
+    **Messages are polled at the top of each iteration**, which is where `WorkflowReporter
+    .messages()` says to call it: *"call it where the workflow can act on them."* Not a
+    callback -- a handler runs inside the delivery path and a round is minutes. Two messages
+    arriving during one round therefore become one round rather than two, which is the
+    behaviour a reasoner asking twice should get.
+
+    **Resident means it does not return.** It pumps, reports, sleeps, and holds its slot until
+    AuCaM cancels it at campaign end. `CancelledError` is caught only to let the `finally` stop
+    the manager, and is re-raised: a resident workflow that swallowed it would hold its slot
+    through shutdown, which is the failure `backend_shutdown_timeout_s` exists for one level up.
+    The stop is bounded at 30 s for `_rome_round`'s reason -- *"a teardown that hangs on the way
+    out would put the campaign back exactly where the timeout just rescued it from"*.
+
+    **A model with no labels reports idle and does not pretend.** `abfe_label` is unimplemented
+    (asteer backlog 132), `dg_abfe` is the only source of `dg_corrected`, and both A and C
+    regress on it -- so two of these three will pump 0 every cycle and say so, while their
+    streams' `build` raises a named refusal rather than serving a guess.
+    """
+
+    async def surrogate(reporter: Any, context: dict | None = None, flow: Any = None) -> None:
+        rome_example_dir(rome_root)
+        import run_asd_surrogates_rome as asd  # noqa: PLC0415
+
+        settings = asd.Settings(
+            output_dir=output_dir,
+            label_root=label_store,
+            registry_root=registry_root,
+            checkpoint_root=checkpoint_root,
+            min_samples={model_id: int(min_samples)},
+            trainer_gpus={model_id: int(trainer_gpus)},
+            stream_gpus=int(stream_gpus),
+            poll_interval=float(poll_interval_s),
+        )
+        s = asd.build_surrogate(flow, settings, model_id, auto_train=False)
+        base = {"tag": "surrogate", "model_id": model_id,
+                "workflow": surrogate_workflow(model_id)}
+        asked = 0
+
+        await s.manager.start()
+        try:
+            while True:
+                for msg in await reporter.messages():
+                    if msg.name == TRAIN_MESSAGE:
+                        asked += 1
+                        log.info("[ASD] %s: the controller asked for a round (%d)",
+                                 model_id, asked)
+                stats = asd.pump(s)
+                timed_out = False
+                if asked:
+                    asked = 0
+                    try:
+                        await asyncio.wait_for(
+                            s.manager.start_training(force=True), timeout=round_timeout_s)
+                    except TimeoutError:
+                        # Bounded for `_rome_round`'s reason: in M2 (job 24534359) a round never
+                        # completed and the campaign sat on it to the 4-hour wall, spending 16
+                        # GPU-hours on about two seconds of work, with nothing logged.
+                        timed_out = True
+                        log.error("[ASD] %s: a round did not finish within %.0fs",
+                                  model_id, round_timeout_s)
+                await reporter.emit(score=0.0, metrics={
+                    **base,
+                    "corpus": int(getattr(s.manager.data, "total_count", 0) or 0),
+                    "rounds_completed": int(
+                        getattr(s.manager.trainer, "rounds_completed", 0) or 0),
+                    "published_version": int(getattr(s.recorder, "version", 0) or 0),
+                    "owed": int(stats.get("owed", 0) or 0),
+                    "added": int(stats.get("added", 0) or 0),
+                    "round_timeout": timed_out,
+                })
+                await asyncio.sleep(poll_interval_s)
+        except asyncio.CancelledError:
+            # Caught only so the `finally` runs, then re-raised: AuCaM's cancellation is this
+            # workflow's stop signal, and swallowing it holds a slot through shutdown.
+            log.info("[ASD] %s: cancelled -- winding the manager down", model_id)
+            raise
+        finally:
+            try:
+                await asyncio.wait_for(s.manager.stop(), timeout=30.0)
+            except TimeoutError:
+                log.error("[ASD] %s: ROME manager did not stop within 30s -- abandoning it",
+                          model_id)
+
+    return surrogate
+
+
 
 
 def make_train_block(

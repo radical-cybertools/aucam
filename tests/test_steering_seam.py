@@ -440,6 +440,8 @@ def _policy(**over):
         "goal_promotions": 1,
         "score_direction": "minimize",
         "budget_dimension": "cpu_hours",
+        # One surrogate under test, not the three `AsdPolicy` declares by default.
+        "surrogates": ("pocket_preorg",),
         **over,
     }
     return AsdPolicy(**kw)
@@ -674,6 +676,9 @@ def test_the_shipped_campaign_builds_the_seam(tmp_path):
         checkpoints=str(tmp_path / "ckpt"),
         checkpoint_dir=None,
         label_store=str(tmp_path / "labels"),
+        # One surrogate, so the spec declares three workflows rather than five: this test is
+        # about the seam being built, and `make_surrogate_block` is covered on its own.
+        surrogates="pocket_preorg",
         model="D",
         no_guard=True,
     )

@@ -50,8 +50,11 @@ from src.aucam import (  # noqa: E402
 
 from controller import AsdPolicy  # noqa: E402
 from workflows import (  # noqa: E402
+    SURROGATE_MODELS,
     make_design_block,
     make_label_block,
+    make_surrogate_block,
+    surrogate_workflow,
     validate_label_wiring,
 )
 
@@ -174,7 +177,7 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
     # runs (backlog 127). The numbers it held now belong to the resident service, which
     # reads them from its own environment ($ASD_MIN_SAMPLES_*, $ASD_TRAIN_GPUS_*).
 
-    def workflow(name: str, block: Any) -> WorkflowConfig:
+    def workflow(name: str, block: Any, *, resident: bool = False) -> WorkflowConfig:
         own = dict(wf.get(name) or {})
         return WorkflowConfig(
             name=name,
@@ -193,9 +196,13 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
             # once its real cost on Delta is known.
             learn=bool(own.get("learn", False)),
             resources=own.get("resources") or {"cpus": 1},
-            max_wall_time_s=own.get("max_wall_time_s"),
-            # Everything is launched by the controller, with a reason.
-            launch_on_start=False,
+            # A resident workflow has no wall time of its own: it ends with the campaign, and
+            # a bound here would cancel the stream the design chain is scoring against.
+            max_wall_time_s=None if resident else own.get("max_wall_time_s"),
+            # Everything is launched by the controller, with a reason -- EXCEPT a resident
+            # surrogate, which is launched once at start and then holds its slot for the
+            # campaign. The controller never launches it; it sends it a `train` message.
+            launch_on_start=resident,
             # A design or label that stops reporting has stalled; the bound is a
             # multiple of the interval it reports on (AuCaM's own floor is 3x).
             stale_timeout_s=own.get("stale_timeout_s", 4 * interval),
@@ -244,14 +251,44 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
         guard=not args.no_guard,
         report_interval_s=interval,
     )
-    # ~~train = make_train_block(...)~~ -- REMOVED 2026-12-02 by backlog 127, the user's
-    # option 2. This campaign no longer trains: the round published a checkpoint directory
-    # rather than a `ModelManifest`, so the promotion gate EIII.2 wired in had nothing to
-    # read, and the publisher is
-    # `ROME/examples/impress/small_molecule_binding/run_asd_surrogates_rome.py` -- three
-    # `rome.Manager`s over one engine, consuming the `asteer.labels` queue this campaign now
-    # writes. `make_train_block` itself is kept in `workflows.py`: it is how a laptop test
-    # drives a ROME round, and deleting it is a separate change from not declaring it here.
+    # ~~train = make_train_block(...)~~ -- REMOVED 2026-12-02 by backlog 127. That workflow
+    # fine-tuned LigandMPNN, and D1 says this project trains the three surrogates and nothing
+    # else: `ligandmpnn` stays a stage called at fixed weights, because an unsteered control arm
+    # is only a control if the generator is held still. `make_train_block` is kept in
+    # `workflows.py` as the thing a laptop test drives a ROME round with.
+    #
+    # **THREE SURROGATE WORKFLOWS TAKE ITS PLACE** (option 3, the same day). One resident
+    # `rome.Manager` plus its stream per model, over THIS campaign's engine -- which is CON-1,
+    # is what `build_surrogates` refusing `flow=None` is about, and is what D3 settled by
+    # measurement on 2026-11-19 (jobs `24155998`/`24156746`: three resident streams plus vLLM
+    # fit with 28 task slots to spare, so ROME's training here is three workflow TYPES and not
+    # one with a model argument).
+    # The promotion block is read before the surrogates, because the registry they publish
+    # into is the registry the gate reads: one root, named once.
+    promotion = _promotion_policy(cfg, args.run_root)
+    surrogate_cfg = cfg.get("surrogates") or {}
+    chosen = tuple(args.surrogates.split(",")) if args.surrogates else tuple(
+        surrogate_cfg.get("models") or SURROGATE_MODELS)
+    if unknown := [m for m in chosen if m not in SURROGATE_MODELS]:
+        raise ValueError(
+            f"surrogates {unknown} are not models this project trains; it trains "
+            f"{list(SURROGATE_MODELS)} (D1), and `ligandmpnn` is a stage called at fixed weights"
+        )
+    surrogates = {
+        surrogate_workflow(model_id): make_surrogate_block(
+            model_id,
+            label_store=args.label_store,
+            registry_root=promotion.get("registry_root") or str(Path(args.run_root) / "registry"),
+            checkpoint_root=args.checkpoints,
+            output_dir=args.run_root,
+            min_samples=int((surrogate_cfg.get("min_samples") or {}).get(model_id, 20)),
+            trainer_gpus=int((surrogate_cfg.get("trainer_gpus") or {}).get(model_id, 1)),
+            stream_gpus=int(surrogate_cfg.get("stream_gpus", 0)),
+            poll_interval_s=float(surrogate_cfg.get("poll_interval_s", interval)),
+            round_timeout_s=float(surrogate_cfg.get("round_timeout_s", 1800.0)),
+        )
+        for model_id in chosen
+    }
 
     return CampaignSpec(
         name=args.name,
@@ -268,9 +305,15 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
         controller=SteeringController(
             AsdPolicy(**{**(cfg.get("policy") or {}),
                          "score_direction": score_direction,
-                         **_promotion_policy(cfg, args.run_root)})
+                         # The models with a workflow are the models the gate may promote.
+                         "surrogates": chosen,
+                         **promotion})
         ),
-        workflows=[workflow("design", design), workflow("label", label)],
+        # FIVE workflow types: design, one label, and one per surrogate. The architecture of
+        # record is six -- `md_label` and `abfe_label` are separate types -- and the second
+        # labeller is declared the day `abfe_label` does something ([132](#)); see the episode.
+        workflows=[workflow("design", design), workflow("label", label)]
+        + [workflow(name, block, resident=True) for name, block in surrogates.items()],
         policy_interval_s=float(cfg.get("policy_interval_s", 5.0)),
         shutdown_timeout_s=float(cfg.get("shutdown_timeout_s", 300.0)),
         checkpoint_dir=args.checkpoint_dir,
@@ -320,6 +363,10 @@ async def main(argv: list[str] | None = None) -> int:
     )
     # ~~--train-impl~~ -- gone with the training round (backlog 127). `workflows
     # .make_train_block(impl=...)` still takes it; nothing in this campaign calls it.
+    ap.add_argument("--surrogates", default="",
+                    help="comma-separated model ids to bring up; default all three "
+                         "(lig_anchor,pocket_preorg,aff_delta). Two of them have no labels "
+                         "until abfe_label exists, so they come up idle -- asteer backlog 132")
     ap.add_argument("--model", default="D", help="IMPRESS-A control model")
     ap.add_argument("--no-guard", action="store_true")
     ap.add_argument("-v", "--verbose", action="store_true")

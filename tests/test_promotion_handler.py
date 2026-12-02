@@ -88,7 +88,11 @@ def _ctrl(root: str, *, scores: list[float], model_id: str = MODEL, **policy):
     alone -- and they are set because they are what the record carries as context, and because
     the baseline a promotion resets has to have come from somewhere.
     """
-    kw = {"score_direction": "minimize", "registry_root": root, "model_id": model_id}
+    # `surrogates` is narrowed to the one model under test: `AsdPolicy` declares all three by
+    # default (one resident workflow each, backlog 127 option 3), so the handler judges three
+    # unless told otherwise -- and a test about one model wants one record.
+    kw = {"score_direction": "minimize", "registry_root": root, "model_id": model_id,
+          "surrogates": (model_id,)}
     kw.update(policy)
     ctrl = SteeringController(AsdPolicy(**kw))
     ctrl.scores = list(scores)

@@ -47,6 +47,7 @@ from src.aucam import (
     CampaignController,
     LaunchRequest,
     PolicyResult,
+    WorkflowMessage,
     WorkflowResult,
 )
 
@@ -81,6 +82,21 @@ class AsdPolicy:
     #: from this config, because the spec is where the direction is true. The default is
     #: what the code did before, so a campaign that does not set it is unchanged.
     score_direction: str = "maximize"
+    #: Which surrogates this campaign brings up, as `asteer.promotion.PROPERTIES_FOR_MODEL`
+    #: keys them. One resident workflow each (backlog 127 option 3, D3).
+    #:
+    #: **All three by default, and two of them will be idle, which is the honest state.**
+    #: `abfe_label` is unimplemented ([132](BACKLOG.md)), `dg_abfe` is the only source of
+    #: `dg_corrected`, and both A and C regress on it -- so they come up, own their streams,
+    #: pump nothing and report it. Narrow this to `("pocket_preorg",)` for a run that should not
+    #: pay for two idle slots.
+    surrogates: tuple[str, ...] = ("lig_anchor", "pocket_preorg", "aff_delta")
+    #: Labels written since a model's last round before the controller asks for another.
+    #:
+    #: **A count, and NOT a drift measure** -- see `_request_rounds`. 0 disables asking, which
+    #: with `auto_train=False` means nothing trains: useful for a run that only exercises
+    #: design and labelling, and wrong everywhere else.
+    min_labels_per_round: int = 8
     #: The campaign's goal. **Now the ONLY thing that ends this campaign from the inside**:
     #: with the training round gone there is no launch budget left to exhaust, so the two
     #: remaining ends are this and the allocation (and the per-workflow spending limits, which
@@ -161,6 +177,10 @@ class AsdController(CampaignController):
         self.scores: list[float] = []  # label scores under the current model
         self.rejected = 0
         self._to_label: list[dict[str, Any]] = []  # designs waiting for a label launch
+        #: `labels_written` as it stood when each model was last asked for a round. The
+        #: difference is what `_request_rounds` compares, so a model that has just trained is
+        #: not asked again on the next cycle for the same labels.
+        self._rounds_asked_at: dict[str, int] = {}
 
     # ── What finished ─────────────────────────────────────────────────────────
 
@@ -232,12 +252,58 @@ class AsdController(CampaignController):
         #    campaign has no notification channel from it -- the registry is the channel.
         self.judge_promotion(res)
 
+        # 4. Ask whichever surrogates are due for a training round.  **A round happens because
+        #    the controller asked** (backlog 127 option 3): every surrogate workflow runs with
+        #    `auto_train=False`, so nothing else starts one.
+        self._request_rounds(res)
+
         # Ending: the goal.  **The only internal end left** (backlog 127): the launch budget
         # that `_spent()` used to count was the training round's, and there is no round. A
         # campaign that has promoted what it came to promote stops; otherwise the allocation
         # or AuCaM's spending limits do it.
         res.terminate = self.is_goal_reached()
         return res
+
+    def _request_rounds(self, res: PolicyResult) -> None:
+        """One `train` message per surrogate that is due. **Due is a count, deliberately.**
+
+        The rule is labels written since that model's last round, against `min_labels_per_round`
+        -- which is what the retired `_rome_round` path had through `min_records`, and it is here
+        rather than left to ROME because `auto_train=False` means nobody else will ask.
+
+        **This is not drift, and the difference is the point** ([135](BACKLOG.md)). A count fires
+        a round when the corpus GROWS and never when the population MOVES, and the second is the
+        case this project exists to handle: §5.2's proxy-reward collapse is *"the population
+        drifts into B's blind spots, nothing corrects B, and the loop optimizes the surrogate's
+        error."* A real signal is a featurised distance between the live design population and
+        the corpus a model was last fitted on -- both sides exist, since `asteer.features.embed`
+        is what a corpus row and a request share by construction (J4) -- and what it wants first
+        is the spread of that distance over one real campaign, so a threshold is a noise floor
+        instead of a guess. Shipping the count and saying so is cheaper than shipping a
+        threshold nobody measured.
+
+        **Asking is not promoting.** A round produces a published, unpromoted version; the gate
+        above decides whether it serves. So an over-eager rule here costs GPU-hours and cannot
+        put an unvalidated model in front of a design (CON-6).
+        """
+        due = self.p.min_labels_per_round
+        if due <= 0:
+            return
+        for model_id in self.p.surrogates:
+            since = self.labels_written - self._rounds_asked_at.get(model_id, 0)
+            if since < due:
+                continue
+            self._rounds_asked_at[model_id] = self.labels_written
+            res.messages.append(WorkflowMessage(
+                to=f"surrogate_{model_id}", name="train",
+                payload={"model_id": model_id, "labels_written": self.labels_written},
+                # NOT sticky: a round is an event, and a sticky `train` would be replayed to
+                # the workflow AuCaM relaunches after a restart and fire a round nobody asked
+                # for. The promotion message is sticky because it is a STATE.
+                sticky=False,
+            ))
+            log.info("[ASD] asked %s for a round (%d label(s) written, %d since its last)",
+                     model_id, self.labels_written, since)
 
     def judge_promotion(self, res: PolicyResult) -> None:
         """Promote what a trainer published, if anything qualifies. The base does nothing.

@@ -3,7 +3,12 @@
 
 # The allocation AuCaM schedules against (one Delta GPU node by default).
 capacity: {cpus: 64, gpus: 4}
-max_concurrent_workflows: 4
+# 8 and not 4 since backlog 127 option 3: THREE surrogate workflows are resident, so they hold
+# three of these slots for the whole campaign, and at 4 the design and label workflows would
+# contend for the one left. D3's measurement (28 task slots to spare) is about asyncflow's
+# TASK admission; this is AuCaM's WORKFLOW admission -- a different level and a different unit,
+# which is the placement determination's whole point.
+max_concurrent_workflows: 8
 max_concurrency_per_workflow: 1
 # The campaign's own budget: what every workflow together may spend.
 spending: {gpu_hours: 40.0, cpu_hours: 200.0}
@@ -26,12 +31,26 @@ workflows:
     spending_limit: {gpu_hours: 0.5, cpu_hours: 4.0}
     resources: {cpus: 8, gpus: 1}
     max_wall_time_s: 3600
-  train:
+  # ~~train~~ -- gone with the LigandMPNN round (127, D1). THREE SURROGATE WORKFLOWS take its
+  # place, one per model, each resident for the campaign. `gpus: 1` is the trainer's; the stream
+  # it also owns asks for `surrogates.stream_gpus`, which is 0 while Model B's featuriser is a
+  # declared stand-in of width 2 -- a five-member MLP over two inputs does not want a device.
+  #
+  # No `max_wall_time_s`: a resident workflow ends with the campaign, and a bound here would
+  # cancel the stream the design chain is scoring against.
+  surrogate_lig_anchor:
     spending_limit: {gpu_hours: 2.0, cpu_hours: 4.0}
     resources: {cpus: 8, gpus: 1}
-    max_wall_time_s: 7200
-    # A round reports at its start and its end and nothing in between, so its
-    # staleness bound is the round's own length, not the report interval.
+    stale_timeout_s: 1800
+  surrogate_pocket_preorg:
+    spending_limit: {gpu_hours: 2.0, cpu_hours: 4.0}
+    resources: {cpus: 8, gpus: 1}
+    stale_timeout_s: 1800
+  surrogate_aff_delta:
+    # A GP recalibrated by ten to twenty points is seconds of CPU; asking for a device would
+    # hold one for the whole campaign and use none of it (`run_asd_surrogates_rome.py`).
+    spending_limit: {cpu_hours: 4.0}
+    resources: {cpus: 8}
     stale_timeout_s: 1800
 
 # Which param of the label YAML receives the design's output directory,
@@ -111,3 +130,21 @@ promotion:
   registry_root: ""           # empty: <run_root>/registry; set it to $ASD_REGISTRY_ROOT to
                               # share one registry with run_asd_surrogates_rome.py, which is
                               # where the manifests come from
+
+# The three surrogate workflows (backlog 127 option 3). `models` selects which come up;
+# `--surrogates` on the command line wins.
+#
+# **Two of the three have no labels and will report idle**, which is the honest state rather
+# than a stub: `abfe_label` is unimplemented (asteer backlog 132), `dg_abfe` is the only source
+# of `dg_corrected`, and both A and C regress on it. They own their streams and their `build`
+# raises a named refusal rather than serving a guess.
+#
+# `min_samples` is ROME's floor on a round's corpus, per model, and is NOT what decides when a
+# round happens: `auto_train=False`, and the controller asks (`policy.min_labels_per_round`).
+surrogates:
+  models: [lig_anchor, pocket_preorg, aff_delta]
+  min_samples: {pocket_preorg: 20, aff_delta: 5, lig_anchor: 8}
+  trainer_gpus: {pocket_preorg: 1, aff_delta: 0, lig_anchor: 1}
+  stream_gpus: 0
+  poll_interval_s: 30.0
+  round_timeout_s: 1800.0

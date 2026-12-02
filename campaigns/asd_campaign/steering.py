@@ -121,10 +121,11 @@ class SteeringController(AsdController):
         #: *reached* is a claim about AuCaM's dispatch, so it is counted rather than
         #: assumed.
         self.async_cycles = 0
-        #: The registry state the last judgement was made against, so a cycle that finds
-        #: nothing new records nothing. Without it the handler would append one
-        #: `no_published_version` per policy interval and the decision list would be a log.
-        self._last_judged: tuple[Any, ...] | None = None
+        #: Per model, the registry state its last judgement was made against, so a cycle that
+        #: finds nothing new records nothing. Without it the handler would append one
+        #: `no_published_version` per model per policy interval and the decision list would be
+        #: a log.
+        self._last_judged: dict[str, tuple[Any, ...]] = {}
         #: Every promotion judgement this campaign has made, in order, whether or not it moved
         #: a pointer (EIII.2).
         #:
@@ -197,39 +198,55 @@ class SteeringController(AsdController):
         in-vivo evidence to decline it on, and the held-out metrics on the manifest are the
         whole pre-promotion judgement, which is what CON-13 says they are.
 
-        **Every cycle rather than on an event**, because publication happens in another
-        process -- the resident ROME service -- and nothing notifies this campaign. The
-        registry IS the channel. So the judgement is keyed on what the registry says and a
-        state that has already been judged is skipped, which is what keeps one record per
-        decision instead of one per policy interval.
-        """
-        key = self._registry_state()
-        if key == self._last_judged:
-            return
-        self._last_judged = key
-        record = self._decide_promotion(res)
-        self.promotion_decisions.append(record)
+        **Every cycle rather than on an event**, because a round runs in another workflow and
+        nothing notifies this one. The registry IS the channel. So the judgement is keyed on
+        what the registry says, and a state already judged is skipped -- which keeps one record
+        per decision instead of one per policy interval.
 
-    def _registry_state(self) -> tuple[Any, ...]:
-        """What the registry says right now, as a comparable key.
+        **Once per model** (backlog 127 option 3): three surrogates publish, so three can be
+        promoted, and D1's hazard is that *"a single sticky value per `(type, name)` would let
+        one surrogate's promotion silently overwrite another's"*. Each model is judged against
+        its own registry state and announced under its own message name.
+        """
+        for model_id in self._promotable():
+            key = self._registry_state(model_id)
+            if key == self._last_judged.get(model_id):
+                continue
+            self._last_judged[model_id] = key
+            self.promotion_decisions.append(self._decide_promotion(res, model_id))
+
+    def _promotable(self) -> tuple[str, ...]:
+        """Which models this controller may promote.
+
+        `surrogates` when it is set -- one resident workflow per entry, so one promotable model
+        per entry -- and otherwise the single `model_id`, which is what EIII.2 shipped with and
+        what every test that predates three workflows still passes.
+        """
+        if getattr(self.p, "surrogates", ()):
+            return tuple(self.p.surrogates)
+        return (self.p.model_id,) if self.p.model_id else ()
+
+    def _registry_state(self, model_id: str | None = None) -> tuple[Any, ...]:
+        """What the registry says right now about one model, as a comparable key.
 
         Cheap on purpose -- two directory listings -- because it runs every policy cycle. It
         reads through the same `ModelRegistry` the judgement uses rather than caching, since a
         version published between two cycles is exactly the event this is watching for.
         """
-        if not self.p.registry_root or not self.p.model_id:
+        model_id = model_id or self.p.model_id
+        if not self.p.registry_root or not model_id:
             return ("unconfigured",)
         from asteer.registry import ModelRegistry  # noqa: PLC0415
 
         try:
             registry = ModelRegistry(self.p.registry_root)
-            promoted = registry.promoted(self.p.model_id)
-            return (self.p.model_id, tuple(registry.versions(self.p.model_id)),
+            promoted = registry.promoted(model_id)
+            return (model_id, tuple(registry.versions(model_id)),
                     None if promoted is None else promoted.version)
         except Exception as exc:  # noqa: BLE001 -- an unreadable registry is judged, not raised
             return ("unreadable", f"{type(exc).__name__}: {exc}")
 
-    def _decide_promotion(self, res: PolicyResult) -> dict[str, Any]:
+    def _decide_promotion(self, res: PolicyResult, model_id: str = "") -> dict[str, Any]:
         """One judgement, applied if it promotes and recorded either way.
 
         Returns the record rather than mutating a log, so a caller can read the outcome it
@@ -258,7 +275,7 @@ class SteeringController(AsdController):
 
         def recorded(outcome: Any, rule: str, reason: str, **extra: Any) -> dict[str, Any]:
             rec = {"outcome": getattr(outcome, "value", str(outcome)), "rule": rule,
-                   "reason": reason, "model_id": self.p.model_id, **context, **extra}
+                   "reason": reason, "model_id": model_id, **context, **extra}
             # INSUFFICIENT_EVIDENCE IS NOT A FAILURE and must not be counted as one (CON-13).
             # `rejected` is what `get_summary` reports as `rejected_candidates` and what a
             # reader would read as "this trainer keeps producing bad models"; a version nobody
@@ -269,7 +286,7 @@ class SteeringController(AsdController):
             log.info("[ASD] promotion %s (%s): %s", rec["outcome"], rule, reason)
             return rec
 
-        model_id = self.p.model_id
+        model_id = model_id or self.p.model_id
         root = self.p.registry_root
         if not root or not model_id:
             # `run_campaign.build_spec` refuses this at load, so reaching it means a
