@@ -243,6 +243,31 @@ class WorkflowConfig(BaseModel):
             raise ValueError("max_start_wait_s must be a finite number > 0 (or None)")
         return v
 
+    # A limit of 0 or less would cancel every workflow of the type at the
+    # first policy cycle, and a NaN would silently switch the check off
+    # (every comparison with it is false), so neither is accepted (M7).
+    @field_validator("max_wall_time_s")
+    @classmethod
+    def _check_max_wall_time(cls, v):
+        if v is not None and not (_non_negative(v) and v > 0):
+            raise ValueError("max_wall_time_s must be a finite number > 0 (or None)")
+        return v
+
+    @field_validator("stale_timeout_s")
+    @classmethod
+    def _check_stale_timeout(cls, v):
+        if v is not None and not (_non_negative(v) and v > 0):
+            raise ValueError("stale_timeout_s must be a finite number > 0 (or None)")
+        return v
+
+    @field_validator("cancel_grace_s")
+    @classmethod
+    def _check_cancel_grace(cls, v):
+        # 0 is meaningful here: cancel at once, without asking first.
+        if v is not None and not _non_negative(v):
+            raise ValueError("cancel_grace_s must be a finite number >= 0 (or None)")
+        return v
+
 
 @dataclass
 class CampaignBudget:

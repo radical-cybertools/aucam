@@ -7,6 +7,15 @@ has a default. The behaviour changes below can still affect existing code.
 
 ### Fixed
 
+- `max_wall_time_s`, `stale_timeout_s` and `cancel_grace_s` were not range
+  checked (M7). `max_wall_time_s: 0` or a negative value cancelled every
+  workflow of the type at its first policy cycle, and `float("nan")`
+  switched the limit off without saying so, since every comparison with it
+  is false. The same for `stale_timeout_s`, where 0 cancelled a workflow as
+  soon as it reported. All three are now rejected when the spec is built,
+  and `max_running` and `min_cost_samples` have tests for the ranges they
+  already checked.
+
 - A reported spending amount that was not a number (dropped by
   `clean_report`) left its dimension with no source. For `cpu_hours` /
   `gpu_hours` AuCaM fell back to resources x run time silently; for a
