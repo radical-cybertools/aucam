@@ -54,11 +54,18 @@ def _impress():
         _narrow_budget,
         _ReporterSink,
     )
+    from impress_a.compose.interlock import TrustLedger
     from impress_a.integrations.reporting import run_with_sink
     from impress_a.manager import CampaignManager
     from impress_a.tools.registry import Registry
 
+    # **READ, NEVER COPIED.** The interlock's cap fraction is IMPRESS's number; a literal 0.10
+    # here would be a second copy that drifts silently and whose drift costs an allocation.
+    cap_fraction = float(
+        TrustLedger.model_fields["provisional_budget_fraction"].default)
+
     return SimpleNamespace(
+        cap_fraction=cap_fraction,
         build_roles=build_roles,
         load_spec=load_spec,
         sink_cls=_ReporterSink,
@@ -137,6 +144,12 @@ def validate_label_wiring(
       `cost: {gpu_hours: 8.1}`, and `_narrow_budget` makes the caller's limit the
       campaign's OWN budget by design, so admission failed `gate="budget"` with
       `transient=True` - **refused this cycle and retried to the wall**.
+    * **A limit that clears the declared cost and not the factor of ten.** `Scrutiny` caps a
+      pattern this site has not run before at `provisional_budget_fraction` of the budget
+      still available (`runtime/executor.py:885-896`), and `_narrow_budget` has just made
+      this limit that budget - so a limit merely >= the declared cost is refused at ADMISSION
+      with the same `transient=True`, having passed load. Found 2026-12-02 by losing an A100
+      allocation to it: job 24877098, `8.100 > 2.000`, forty seconds and exit 0.
 
     **At load, and not in `_narrow_budget`.** That function is the obvious site for the
     third check and the wrong one: it runs per launch, inside the block, after an
@@ -203,14 +216,27 @@ def validate_label_wiring(
 
     if spending_limit:
         reg = imp.registry_cls().load()
+    cap = imp.cap_fraction
     for dim, limit in (spending_limit or {}).items():
         for stage in stages:
             declared = reg.get(stage).cost_model.cost.get(dim)
-            if declared is not None and float(limit) < float(declared):
+            if declared is None:
+                continue
+            if float(limit) < float(declared):
                 raise LabelWiringError(
                     f"the label workflow's spending_limit {dim}={limit} is below "
                     f"{stage}'s declared cost {dim}={declared}, so every launch would be "
                     f"refused at the budget gate and retried to the wall")
+            if float(limit) < float(declared) / cap:
+                raise LabelWiringError(
+                    f"the label workflow's spending_limit {dim}={limit} clears {stage}'s "
+                    f"declared cost {dim}={declared} but not the interlock: a pattern this "
+                    f"site has not run yet is capped at "
+                    f"{cap:.0%} of the budget, and _narrow_budget "
+                    f"makes this limit the budget, so the cap is "
+                    f"{float(limit) * cap:g} and the first launch "
+                    f"would be refused at admission and retried to the wall. It needs at "
+                    f"least {float(declared) / cap:g}")
     return direction
 
 

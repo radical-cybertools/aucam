@@ -244,7 +244,7 @@ def test_a_correct_pair_loads_and_hands_back_the_direction(tmp_path):
             _label_spec(tmp_path),
             input_param="md_label.design_dir",
             score_key="preorg_rmsd",
-            spending_limit={"gpu_hours": 8.1, "cpu_hours": 4.0},
+            spending_limit={"gpu_hours": 20.0, "cpu_hours": 4.0},
         )
         == "minimize"
     )
@@ -262,7 +262,28 @@ def test_a_spending_limit_below_a_declared_stage_cost_is_refused(tmp_path):
             spending_limit={"gpu_hours": 0.5},
         )
     message = str(exc.value)
-    assert "0.5" in message and "8.1" in message and "md_label" in message
+    assert "0.5" in message and "1.8" in message and "md_label" in message
+
+
+def test_a_limit_that_clears_the_cost_but_not_the_interlock_is_also_refused(tmp_path):
+    """The one a load check that only COMPARES lets through, and hardware does not.
+
+    `Scrutiny` caps a pattern this site has not run at 10% of the budget still available, and
+    `_narrow_budget` has just made this limit that budget -- so 2.0 against a declared 1.8
+    passes the comparison, puts the cap at 0.2, and is refused at ADMISSION with
+    `transient=True`: retried to the wall. Job 24877098 lost an A100 allocation to exactly
+    this, forty seconds and exit 0, which is why the check exists at load.
+    """
+    with pytest.raises(asd_workflows.LabelWiringError) as exc:
+        asd_workflows.validate_label_wiring(
+            _label_spec(tmp_path),
+            input_param="md_label.design_dir",
+            score_key="preorg_rmsd",
+            spending_limit={"gpu_hours": 2.0},
+        )
+    message = str(exc.value)
+    assert "interlock" in message and "10%" in message
+    assert "18" in message, "the refusal has to name the limit that would work"
 
 
 def test_the_smoke_wiring_still_loads(tmp_path):
@@ -279,15 +300,20 @@ def test_the_smoke_wiring_still_loads(tmp_path):
     )
 
 
-def test_the_shipped_campaign_config_is_still_refused_and_only_on_its_budget():
-    """What is LEFT of 112, as a test over the real files.
+def test_the_shipped_campaign_config_loads_and_the_budget_half_names_its_measurement():
+    """~~`test_the_shipped_campaign_config_is_still_refused_and_only_on_its_budget`~~ --
+    **the refusal is gone, 2026-12-02, and this is the same test pinning the other side.**
 
-    This asserted the `score_key` refusal (`complex_plddt`, a design-chain objective) until
-    115 answered that question with the declared composite. The stage and score halves now
-    pass; the one refusal remaining is the `label` spending limit of 0.5 GPU-h against
-    `md_label`'s declared 8.1, and **that value is HPC-only** - a figure a Delta run spends
-    against, which determination 3 says a laptop may not decide. So the shipped config still
-    does not load, deliberately, and this test says which half is why.
+    It asserted the `score_key` refusal (`complex_plddt`, a design-chain objective) until 115
+    answered that with the declared composite, and then the `label` spending limit of 0.5
+    against `md_label`'s declared 8.1 -- **HPC-only**, a figure a Delta run spends against,
+    which determination 3 says a laptop may not decide. A Delta session measured it: job
+    24877649, four designs x two leg lengths, `md_label` now declares **1.8** and the limit is
+    **20.0**.
+
+    The limit is pinned at ten times the cost and not at it, which is the half that is easy to
+    get wrong: `_narrow_budget` makes this limit the campaign's own budget and an untrusted
+    pattern may spend 10% of a budget, so 1.8 against 1.8 loads and then fails admission.
     """
     campaigns = _impress_campaigns()
     if campaigns is None:
@@ -297,14 +323,26 @@ def test_the_shipped_campaign_config_is_still_refused_and_only_on_its_budget():
     assert cfg["score_key"] == "induced_fit_risk", "the score half is fixed"
 
     spec = str(campaigns / "asd-labels-md.yaml")
-    kw = dict(input_param=cfg["label_input_param"], score_key=cfg["score_key"],
-              composite=cfg["score_composite"])
-    assert asd_workflows.validate_label_wiring(spec, **kw) == "minimize"
-
     limit = (cfg["workflows"]["label"] or {})["spending_limit"]
-    with pytest.raises(asd_workflows.LabelWiringError) as exc:
-        asd_workflows.validate_label_wiring(spec, **kw, spending_limit=limit)
-    assert "md_label" in str(exc.value) and "8.1" in str(exc.value)
+    assert asd_workflows.validate_label_wiring(
+        spec,
+        input_param=cfg["label_input_param"],
+        score_key=cfg["score_key"],
+        composite=cfg["score_composite"],
+        spending_limit=limit,
+    ) == "minimize", "the shipped config loads; 112's last refusal is answered"
+
+    # Not a round number anybody chose: the measurement, through item 21's 2.25x margin.
+    assert limit["gpu_hours"] >= 10.0 * 1.8, (
+        "the limit must clear TEN times md_label's declared cost, not merely equal it -- "
+        "the interlock caps an unseen pattern at 10% of the budget this limit becomes")
+
+    # Every workflow's limit together must still fit inside the campaign's own spending.
+    total = sum(float((w or {}).get("spending_limit", {}).get("gpu_hours", 0.0))
+                for w in cfg["workflows"].values())
+    assert total <= float(cfg["spending"]["gpu_hours"]), (
+        f"the workflow limits sum to {total} GPU-h against a campaign spending of "
+        f"{cfg['spending']['gpu_hours']}")
 
 
 # ── The promotion comparison, in the score's own direction ───────────────────

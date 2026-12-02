@@ -24,11 +24,34 @@ report_interval_s: 30.0
 # launch sized below it, which on cheap runs makes every request disappear.
 workflows:
   design:
-    spending_limit: {gpu_hours: 2.0, cpu_hours: 8.0}
+    # **8.0, by the same factor-of-ten arithmetic as `label` below, and measured the same day.**
+    # `impress-a offer campaigns/asd-smb-delta.yaml` declares **0.756** GPU-h a cycle (0.189 a
+    # lineage x 4 replicas), so ~~2.0~~ put the untrusted cap at 0.2 and every design cycle
+    # would have been refused `gate="interlock", transient=True` -- retried to the wall, which
+    # is a campaign that quietly produces nothing rather than one that stops.
+    #
+    # Found 2026-12-02 while fixing the same defect on `label`, which is the only reason it was
+    # found at all: nothing checks this for the design workflow, and E6 would have met it on
+    # hardware. Recorded as backlog 138.
+    spending_limit: {gpu_hours: 8.0, cpu_hours: 8.0}
     resources: {cpus: 8, gpus: 1}
     max_wall_time_s: 7200
   label:
-    spending_limit: {gpu_hours: 0.5, cpu_hours: 4.0}
+    # **20.0, and the factor is the INTERLOCK CAP rather than the cost.** `md_label` declares
+    # 1.8 GPU-h, measured 2026-12-02 (job 24877649, four designs at two leg lengths); this was
+    # ~~0.5~~, which is what made the shipped config refuse to load at all (112).
+    #
+    # Raising it to 1.8 would have cleared the LOAD check and still failed at ADMISSION.
+    # `_narrow_budget` makes this limit the label campaign's own budget, and a pattern nobody
+    # has run yet is capped at 10% of it (`runtime/executor.py:885-896`) -- so the limit has to
+    # clear ten times the declared cost, which is 18.0. 20.0 is that with the batch width
+    # `asd-labels-md.yaml` was sized for: 20.0 / 1.8 admits ~11 designs a launch, the same
+    # number its own 96.0 admitted at the old 8.1.
+    #
+    # This probe hit the identical trap on the way to measuring the number, and lost an A100
+    # allocation to it (job 24877098, refused `8.100 > 2.000`). `validate_label_wiring` now
+    # checks the factor of ten and not just the comparison.
+    spending_limit: {gpu_hours: 20.0, cpu_hours: 4.0}
     resources: {cpus: 8, gpus: 1}
     max_wall_time_s: 3600
   # ~~train~~ -- gone with the LigandMPNN round (127, D1). THREE SURROGATE WORKFLOWS take its
