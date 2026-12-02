@@ -37,13 +37,27 @@ What AuCaM does:
 
 ## Install
 
+AuCaM is released from GitHub, not PyPI. To use it:
+
+```bash
+pip install "aucam @ git+https://github.com/radical-project/campaign_manager.git@v0.1.0"
+pip install "aucam[dragon,telemetry] @ git+https://github.com/radical-project/campaign_manager.git@v0.1.0"
+```
+
+To work on it, from a checkout:
+
 ```bash
 pip install -e .                          # core (Python ≥ 3.11)
 pip install -e ".[telemetry]"             # + OpenTelemetry + GPU metrics
 pip install -e ".[dragon]"                # + Dragon/RADICAL HPC backend
 pip install -e ".[dragon,telemetry]"      # HPC + telemetry
+pip install -e ".[adr]"                   # + radical.adr, for ADR policies
 pip install -e ".[dev]"                   # + pytest, ruff, coverage
 ```
+
+(`[adr]` installs radical.adr from its own GitHub repository, which is also
+why AuCaM is not on PyPI: PyPI does not accept a dependency given as a URL,
+even inside an extra.)
 
 The packages are `aucam` (the campaign manager) and `aucam_client` (what a
 command-line workflow reports with), both importable by those names:
