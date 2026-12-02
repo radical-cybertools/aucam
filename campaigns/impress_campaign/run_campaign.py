@@ -193,7 +193,7 @@ async def run(
         model=args.model,
         report_interval_s=args.report_interval_s,
         guard=not args.no_guard,
-        summary_path=args.summary or None,
+        summary_path=(args.summary or None),
     )
 
     cm = CampaignManager(
@@ -301,7 +301,7 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     p.add_argument("--spec", required=True, help="path to IMPRESS campaign spec YAML")
     p.add_argument(
         "--summary",
-        default=".",
+        default=ccfg.summary_path,
         help="where to write the campaign summary: a directory, a file, or '' to skip "
         "(a log line can be lost; the file cannot)",
     )
@@ -395,6 +395,7 @@ def main() -> None:
         gcfg.telemetry.enabled = True
 
     ccfg.controller.goal_n = args.goal_n
+    ccfg.summary_path = args.summary
     ccfg.workflows.impress.score_floor = args.score_floor
     ccfg.budget.max_concurrent = args.max_concurrent
     ccfg.checkpoint_dir = args.checkpoint_dir

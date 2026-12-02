@@ -212,7 +212,7 @@ async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace
         cpu_hours=args.spending_cpu_hours,
         gpu_hours=args.spending_gpu_hours,
         engine=gcfg.engine,
-        summary_path=args.summary or None,
+        summary_path=(args.summary or None),
     )
     logging.info(
         "[RUN] %s (num_step_fast=%d  num_step_slow=%d)",
@@ -283,7 +283,9 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     )
     p.add_argument("--checkpoint-dir", default=ccfg.checkpoint_dir)
     p.add_argument(
-        "--summary", default=".", help="where to write the campaign summary: a directory, a file, or '' to skip (a log line can be lost; the file cannot)"
+        "--summary",
+        default=ccfg.summary_path,
+        help="where to write the campaign summary: a directory, a file, or '' to skip (a log line can be lost; the file cannot)",
     )
 
     # MiniApps workflow parameters
@@ -333,6 +335,7 @@ def main() -> None:
     ccfg.controller.score_ceiling = args.score_ceiling
     ccfg.budget.max_concurrent = args.max_concurrent
     ccfg.checkpoint_dir = args.checkpoint_dir
+    ccfg.summary_path = args.summary
     ccfg.workflows.miniapps.total_num_sim = args.total_num_sim
     ccfg.workflows.miniapps.num_step = args.num_step
     ccfg.workflows.miniapps.num_epochs = args.num_epochs

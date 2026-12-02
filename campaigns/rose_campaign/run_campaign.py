@@ -194,7 +194,9 @@ def _parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.ArgumentParser
     p.add_argument("--mse-threshold", type=float, default=ccfg.rose.mse_threshold)
     p.add_argument("--checkpoint-dir", default=ccfg.checkpoint_dir)
     p.add_argument(
-        "--summary", default=".", help="where to write the campaign summary: a directory, a file, or '' to skip (a log line can be lost; the file cannot)"
+        "--summary",
+        default=ccfg.summary_path,
+        help="where to write the campaign summary: a directory, a file, or '' to skip (a log line can be lost; the file cannot)",
     )
     p.add_argument("--telemetry-dir", default=gcfg.telemetry.dir)
     p.add_argument("-v", "--verbose", action="store_true", default=gcfg.verbose)
@@ -221,6 +223,7 @@ async def main() -> int:
     gcfg.engine = args.engine
     gcfg.verbose = args.verbose
     ccfg.budget.max_concurrent = args.max_concurrent
+    ccfg.summary_path = args.summary
     ccfg.rose.max_iter = args.max_iter
     ccfg.rose.mse_threshold = args.mse_threshold
     ccfg.checkpoint_dir = expand(args.checkpoint_dir) if args.checkpoint_dir else None
@@ -238,7 +241,7 @@ async def main() -> int:
         mode=args.mode,
         cancel=args.cancel,
         policy=args.policy,
-        summary_path=args.summary or None,
+        summary_path=(args.summary or None),
     )
     logger.info(
         "%s: mode=%s policy=%s cancel=%s spending=%s engine=%s "

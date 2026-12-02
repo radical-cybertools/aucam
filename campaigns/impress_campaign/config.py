@@ -71,6 +71,12 @@ class CampaignConfig:
     policy_interval_s: float = 5.0
     shutdown_timeout_s: float = 60.0
     checkpoint_dir: str | None = None
+    # Where AuCaM writes the end-of-campaign summary: a directory (the working
+    # directory by default) gets "<campaign>_summary.txt", any other path is
+    # the file, ~ writes nothing.  The log line alone can be lost -- under
+    # Dragon a workflow that reconfigures root logging takes AuCaM's records
+    # with it -- so the summary is kept as a file too.
+    summary_path: str | None = "."
     max_consecutive_failures: int | None = None
 
 

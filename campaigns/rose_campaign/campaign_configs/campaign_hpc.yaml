@@ -63,3 +63,4 @@ workflows:
 policy_interval_s: 2.0
 shutdown_timeout_s: 120.0
 checkpoint_dir: "${ROSE_RUN_DIR}/checkpoints"
+summary_path: "."   # the campaign summary is written here as <campaign>_summary.txt (~ = nowhere)

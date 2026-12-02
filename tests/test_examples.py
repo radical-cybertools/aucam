@@ -81,13 +81,18 @@ def test_demo_learns_how_much_each_sim_gets(monkeypatch, caplog):
     assert {"0.5", "1"} <= tried  # it tried smaller and default amounts
 
 
-def _hpc(config: str, *extra: str) -> dict[str, int]:
+def _hpc(config: str, *extra: str, summary: str = "") -> dict[str, int]:
+    # --summary "" by default: the config asks for the working directory,
+    # which here is the campaign's own directory in the checkout, and a test
+    # has no business leaving a file there.  Pass a tmp_path to exercise it.
     proc = subprocess.run(
         [
             sys.executable,
             "run_campaign.py",
             "--campaign-config",
             f"campaign_configs/{config}",
+            "--summary",
+            summary,
             *extra,
         ],
         cwd=HPC,
@@ -102,9 +107,17 @@ def _hpc(config: str, *extra: str) -> dict[str, int]:
     return {"exit": m.group(1), "budget": int(m.group(2)), "resources": int(m.group(3))}
 
 
-def test_hpc_campaign_runs():
-    r = _hpc("campaign.yaml")
+def test_hpc_campaign_runs(tmp_path):
+    r = _hpc("campaign.yaml", summary=str(tmp_path))
     assert r["exit"] == "goals_satisfied" and r["resources"] == 0
+    # The summary file is what a user reads when the log is lost: the config
+    # asks for it, so the whole chain (YAML -> CampaignConfig -> CampaignSpec)
+    # has to work, not just the flag.
+    written = list(tmp_path.glob("*_summary.txt"))
+    assert len(written) == 1, [p.name for p in tmp_path.iterdir()]
+    text = written[0].read_text()
+    assert "CAMPAIGN SUMMARY" in text
+    assert f"exit             : {r['exit']}" in text
 
 
 def test_hpc_campaign_overspending_workflows_are_cancelled():

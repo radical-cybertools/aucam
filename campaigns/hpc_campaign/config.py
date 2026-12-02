@@ -112,6 +112,12 @@ class CampaignConfig:
     policy_interval_s: float = 0.5
     shutdown_timeout_s: float = 10.0
     checkpoint_dir: str | None = None
+    # Where AuCaM writes the end-of-campaign summary: a directory (the working
+    # directory by default) gets "<campaign>_summary.txt", any other path is
+    # the file, ~ writes nothing.  The log line alone can be lost -- under
+    # Dragon a workflow that reconfigures root logging takes AuCaM's records
+    # with it -- so the summary is kept as a file too.
+    summary_path: str | None = "."
 
 
 # ── Loaders ───────────────────────────────────────────────────────────────────
@@ -187,6 +193,7 @@ def load_campaign(path: str | Path) -> CampaignConfig:
         policy_interval_s=float(d.get("policy_interval_s", 0.5)),
         shutdown_timeout_s=float(d.get("shutdown_timeout_s", 10.0)),
         checkpoint_dir=d.get("checkpoint_dir"),
+        summary_path=d.get("summary_path", "."),
     )
 
 
