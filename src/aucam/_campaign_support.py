@@ -293,7 +293,6 @@ class _WorkflowInstance:
         "request",
         "spending_limit",
         "over_budget",
-        "cancel_asked_at",
         "cancel_counted",
         "resources",
         "over_resources",
@@ -331,10 +330,9 @@ class _WorkflowInstance:
         # for spending past it.
         self.spending_limit: dict[str, float] = dict(spending_limit or {})
         self.over_budget = False
-        # When AuCaM asked it to stop, and which cancellation counter that
-        # bumped: a program that had already finished when we asked is not a
-        # cancellation, and the counter has to be put back (T2).
-        self.cancel_asked_at: float | None = None
+        # Which cancellation counter this workflow's auto-cancel bumped, so
+        # that a cancellation decided but never carried out can be given back
+        # (T2).
         self.cancel_counted: str | None = None
         # Resources the run may use at once; over_resources is set when AuCaM
         # cancels it for using more.

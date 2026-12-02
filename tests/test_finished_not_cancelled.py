@@ -39,7 +39,7 @@ LIMIT_CPU_S = 2.0
 OVERSPEND_CPU_S = LIMIT_CPU_S * 20
 
 
-def _inst(report: WorkflowReport | None, asked_at: float | None = None) -> _WorkflowInstance:
+def _inst(report: WorkflowReport | None) -> _WorkflowInstance:
     loop = asyncio.new_event_loop()
     try:
         fut = loop.create_future()
@@ -54,7 +54,6 @@ def _inst(report: WorkflowReport | None, asked_at: float | None = None) -> _Work
         resources={"cpus": 1},
     )
     inst.last_report = report
-    inst.cancel_asked_at = asked_at
     return inst
 
 
@@ -80,17 +79,6 @@ def test_no_report_or_no_done_flag_is_not_a_finished_program() -> None:
 
 def test_a_done_report_with_no_cancel_asked_is_a_finished_program() -> None:
     assert _finished_itself(_inst(_report(done=True)))
-
-
-def test_a_done_report_from_before_the_cancel_was_asked_counts() -> None:
-    now = time.time()
-    assert _finished_itself(_inst(_report(done=True, at=now - 2.0), asked_at=now))
-
-
-def test_a_done_report_from_after_the_cancel_was_asked_does_not() -> None:
-    # It stopped because it was asked to: that is a cancellation (P1).
-    now = time.time()
-    assert not _finished_itself(_inst(_report(done=True, at=now), asked_at=now - 2.0))
 
 
 def test_a_finished_program_is_not_cancelled() -> None:
@@ -124,19 +112,80 @@ def test_a_finished_program_is_not_cancelled() -> None:
 # ── and what a campaign makes of one ────────────────────────────────────────
 
 
+def _asked_to_stop_then_says_done(backend: LocalDictBackend):
+    """Over its limit, then -- after AuCaM has asked it to stop -- done.
+
+    P1: a workflow that stops because it was asked to counts as cancelled,
+    whatever it reports on its way out.  Nothing consults the report once
+    AuCaM has asked; this is here so that stays true.
+    """
+
+    async def wf(reporter) -> None:
+        await reporter.emit(score=1.0, metrics={"cpu_hours": OVERSPEND_CPU_S / H})
+        await asyncio.sleep(0.4)  # long enough for AuCaM to decide
+        backend._store[reporter.wf_id] = WorkflowReport(
+            wf_id=reporter.wf_id,
+            score=1.0,
+            metrics={"cpu_hours": OVERSPEND_CPU_S / H},
+            emitted_at=time.time(),
+            iteration=2,
+            done=True,
+            returncode=0,
+        )
+
+    return wf
+
+
+def test_one_asked_to_stop_is_cancelled_even_if_it_then_reports_done() -> None:
+    backend = LocalDictBackend()
+    ctl = Collect(n=1)
+    spec = CampaignSpec(
+        name="asked",
+        budget=CampaignBudget(
+            capacity={"cpus": 8}, max_concurrent_workflows=1, max_concurrency_per_workflow=1
+        ),
+        controller=ctl,
+        workflows=[
+            WorkflowConfig(
+                name="sim",
+                block=_asked_to_stop_then_says_done(backend),
+                resources={"cpus": 1},
+                spending_limit={"cpu_hours": LIMIT_CPU_S / H},
+                cancel_grace_s=5.0,  # so it is asked, not killed outright
+                launch_on_start=False,
+            )
+        ],
+        data_backend=backend,
+        policy_interval_s=0.02,
+        shutdown_timeout_s=5.0,
+    )
+    outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+    first = ctl.results[0]
+    assert first.returncode == -1 and first.cancel == "graceful"
+    assert first.over_budget  # it was cancelled at its limit, so this stands
+    assert outcome.budget_cancels == 1  # and that is what the campaign counts
+
+
 class Collect(CampaignController):
-    """Run `n` of them, one at a time."""
+    """Run `n` of them, each launched only once the previous has finished.
+
+    Waiting for the previous result matters: the next run has to be sized
+    after the last one was recorded, or a raised limit could not show up
+    even if the bug were there.  Counting launches rather than asking what
+    is running keeps that exact, however slow the machine is.
+    """
 
     def __init__(self, n: int = 2) -> None:
         super().__init__()
-        self.n, self.results = n, []
+        self.n, self.sent, self.results = n, 0, []
 
     def observe(self, queue_snapshot, budget, running=None, **kwargs):
         return {}
 
     def decide(self, obs: dict) -> PolicyResult:
         res = PolicyResult()
-        if len(self.results) + 1 <= self.n and not obs.get("running"):
+        if self.sent == len(self.results) and self.sent < self.n:
+            self.sent += 1
             res.launch_requests = [LaunchRequest.make("sim")]
         res.terminate = len(self.results) >= self.n
         return res
@@ -198,12 +247,12 @@ def _run(linger_s: float = 0.3):
         policy_interval_s=0.02,
         shutdown_timeout_s=5.0,
     )
-    asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
-    return ctl.results
+    outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+    return ctl.results, outcome
 
 
 def test_a_finished_program_over_its_limit_is_recorded_as_it_ended() -> None:
-    first = _run()[0]
+    first = _run()[0][0]
     assert first.returncode == 0  # not -1: nothing was cancelled
     assert first.cancel is None
     assert not first.over_budget
@@ -227,7 +276,16 @@ def test_the_overage_is_still_on_the_record(caplog) -> None:
     assert "cpu_hours=" in said[0]
 
 
+def test_the_campaign_counts_no_cancellation_for_it() -> None:
+    # The reason is counted where the cancellation happens, so one that was
+    # decided and then not carried out leaves the counters alone.
+    _, outcome = _run()
+    assert outcome.budget_cancels == 0
+    assert outcome.resource_cancels == 0
+    assert outcome.cancelled == {}  # per type: nothing cancelled at all
+
+
 def test_it_does_not_raise_the_next_run_s_limit() -> None:
-    results = _run()
+    results, _ = _run()
     limits = [round(r.spending_limit["cpu_hours"] * H, 4) for r in results]
     assert limits == [LIMIT_CPU_S, LIMIT_CPU_S]  # no 25 % bump

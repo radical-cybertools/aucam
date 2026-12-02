@@ -32,9 +32,11 @@ has a default. The behaviour changes below can still affect existing code.
   recorded, that it finished over its limit. A report that arrives *after*
   AuCaM asked it to stop is unaffected: stopping because you were asked is
   still a cancellation.
-- A cancellation counted when the decision was taken but never carried out
-  gave back only the budget and resource counters; the stale-reporter and
-  wall-time ones stayed too high.
+- A cancellation was counted by reason (stale reporter, wall time, spending
+  limit, resources) when a policy cycle *decided* it, so one that was never
+  carried out -- because the program finished first -- left the campaign's
+  counters too high. The reason is now counted where the cancellation
+  happens, with the rest of the outcome.
 - A workflow's run time was measured from the wrong moment, in three ways
   that together meant a command-line workflow could be charged for a
   backend queue wait, or not charged at all. The run clock now starts at

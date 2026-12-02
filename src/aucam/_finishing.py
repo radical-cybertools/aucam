@@ -184,6 +184,17 @@ class FinishMixin:
             # cancelled (P1); WorkflowResult.cancel says how it ended.
             rc, status = -1, WorkflowStatus.CANCELLED
             self._cancelled += 1
+            # Count the reason here, where the cancellation actually happened:
+            # one decided in a policy cycle may never be carried out, because
+            # the program finishes first (T2).
+            counter = {
+                "stale": "_stale_cancels",
+                "walltime": "_walltime_cancels",
+                "budget": "_budget_cancels",
+                "resources": "_resource_cancels",
+            }.get(_inst.cancel_counted or "")
+            if counter is not None:
+                setattr(self, counter, getattr(self, counter) + 1)
             if not fut.cancelled() and fut.exception() is not None:
                 logger.warning(
                     "[WORKFLOW-%s] raised while exiting after CANCEL: %r",
@@ -217,23 +228,15 @@ class FinishMixin:
             rc, status = 0, WorkflowStatus.COMPLETED
             self._completed += 1
 
-        if rc != -1 and (_inst.over_budget or _inst.over_resources or _inst.cancel_counted):
-            # Nothing was cancelled, so give back the cancellation counted
-            # when the decision was taken, and drop the "over" marks: a run
-            # that finished is not cancelled at its limit, and there is no
-            # reason to raise the next run's limit -- its real cost is a
+        if rc != -1 and (_inst.over_budget or _inst.over_resources):
+            # It finished, so it was not cancelled at its limit, and there is
+            # no reason to raise the next run's limit: its real cost is a
             # better figure than a guess, and a finished run teaches it.  T2.
-            counter = {
-                "stale": "_stale_cancels",
-                "walltime": "_walltime_cancels",
-                "budget": "_budget_cancels",
-                "resources": "_resource_cancels",
-            }.get(_inst.cancel_counted or "")
-            if counter is not None:
-                setattr(self, counter, getattr(self, counter) - 1)
+            # Reaching this needs the race itself -- a cancellation decided
+            # in a policy cycle whose workflow finishes before the decision
+            # is applied -- so no test drives it; it is insurance.
             logger.info(f"[WORKFLOW-{_inst.wf_id}] ended before its cancel took effect")
             _inst.over_budget = _inst.over_resources = False
-            _inst.cancel_counted = None
 
         logger.info(
             f"[WORKFLOW-{_inst.wf_id}] {status.value} wall={wall:.1f}s rc={rc}"
