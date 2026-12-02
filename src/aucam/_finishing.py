@@ -184,6 +184,17 @@ class FinishMixin:
             # cancelled (P1); WorkflowResult.cancel says how it ended.
             rc, status = -1, WorkflowStatus.CANCELLED
             self._cancelled += 1
+            # Count the reason here, where the cancellation actually happened:
+            # one decided in a policy cycle may never be carried out, because
+            # the program finishes first (T2).
+            counter = {
+                "stale": "_stale_cancels",
+                "walltime": "_walltime_cancels",
+                "budget": "_budget_cancels",
+                "resources": "_resource_cancels",
+            }.get(_inst.cancel_counted or "")
+            if counter is not None:
+                setattr(self, counter, getattr(self, counter) + 1)
             if not fut.cancelled() and fut.exception() is not None:
                 logger.warning(
                     "[WORKFLOW-%s] raised while exiting after CANCEL: %r",
@@ -218,15 +229,14 @@ class FinishMixin:
             self._completed += 1
 
         if rc != -1 and (_inst.over_budget or _inst.over_resources):
-            # It ended on its own before the cancel for going over took
-            # effect: not cancelled at its limit, so not "over" (and no reason
-            # to raise the next run's limit).  T2.
-            if _inst.over_budget:
-                self._budget_cancels -= 1
-            if _inst.over_resources:
-                self._resource_cancels -= 1
-            _inst.over_budget = _inst.over_resources = False
+            # It finished, so it was not cancelled at its limit, and there is
+            # no reason to raise the next run's limit: its real cost is a
+            # better figure than a guess, and a finished run teaches it.  T2.
+            # Reaching this needs the race itself -- a cancellation decided
+            # in a policy cycle whose workflow finishes before the decision
+            # is applied -- so no test drives it; it is insurance.
             logger.info(f"[WORKFLOW-{_inst.wf_id}] ended before its cancel took effect")
+            _inst.over_budget = _inst.over_resources = False
 
         logger.info(
             f"[WORKFLOW-{_inst.wf_id}] {status.value} wall={wall:.1f}s rc={rc}"
@@ -290,6 +300,21 @@ class FinishMixin:
             extra_keys,
             _inst.reported_spend,
         )
+        if rc == 0 and _inst.spending_limit:
+            # It finished, so it was not cancelled at its limit (T2) -- but a
+            # run that went over is worth one line, since no warning was
+            # logged for it while it ran.
+            over = {
+                k: (contribution[k], lim)
+                for k, lim in _inst.spending_limit.items()
+                if contribution.get(k) is not None and contribution[k] > lim
+            }
+            if over:
+                shown = ", ".join(f"{k}={v:.4g} > {lim:.4g}" for k, (v, lim) in over.items())
+                logger.info(
+                    f"[WORKFLOW-{_inst.wf_id}] finished over its limit ({shown}); "
+                    f"its cost is what the next ones are sized from"
+                )
         self._allocator.clear_in_flight(self.name, _inst.wf_id)
         progress["charged"] = True  # from here the hold is released
         # Workflows charged task by task from AsyncFlow events

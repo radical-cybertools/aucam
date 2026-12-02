@@ -17,6 +17,26 @@ has a default. The behaviour changes below can still affect existing code.
 - `clean_report` now also cleans `cpus_in_use` / `gpus_in_use`. AuCaM reads
   them to cancel a workflow using more than it was given; a wrong value was
   ignored silently, so that check simply stopped working.
+- A program that had already finished was cancelled anyway, and the run
+  filed as "cancelled at its limit". When a workflow's last report is the
+  one that puts it over a limit, the program has usually exited by the time
+  AuCaM reads it, and neither its future nor its exit code shows that yet.
+  The controller was told `returncode` -1 for a program that exited 0, the
+  campaign counted a cancellation that never happened, and the next run of
+  that type had its limit raised by 25 % while the finished run's real cost
+  -- the better figure, and the one the sizing mechanism wants -- was
+  discarded, because only successful runs teach it. AuCaM now takes a
+  workflow at its word when its last report says it has finished
+  (`aucam-report done --rc N`, `Reporter().done(rc)`): it neither decides
+  nor performs a cancellation for it, and says once, where the run is
+  recorded, that it finished over its limit. A report that arrives *after*
+  AuCaM asked it to stop is unaffected: stopping because you were asked is
+  still a cancellation.
+- A cancellation was counted by reason (stale reporter, wall time, spending
+  limit, resources) when a policy cycle *decided* it, so one that was never
+  carried out -- because the program finished first -- left the campaign's
+  counters too high. The reason is now counted where the cancellation
+  happens, with the rest of the outcome.
 - A workflow's run time was measured from the wrong moment, in three ways
   that together meant a command-line workflow could be charged for a
   backend queue wait, or not charged at all. The run clock now starts at
