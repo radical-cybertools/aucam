@@ -7,6 +7,7 @@ methods use the instance state that _CampaignInstance.__init__ sets up.
 from __future__ import annotations
 
 import asyncio
+import time
 from contextlib import suppress
 
 from ._campaign_support import (
@@ -17,6 +18,25 @@ from .controller import PolicyResult
 from .types import (
     CampaignDecision,
 )
+
+
+def _finished_itself(inst: _WorkflowInstance) -> bool:
+    """Did the program finish by itself, before AuCaM asked it to stop?
+
+    Its last report is the only evidence available in time: when a report
+    puts a workflow over a limit, that report is usually its last and the
+    program has already exited, while neither its future nor its exit code
+    shows that yet.  A command-line program says so with
+    ``aucam-report done --rc N`` (``Reporter().done(rc)`` in Python).
+
+    A report that arrives *after* AuCaM asked is not this case: a workflow
+    that stops because it was asked to counts as cancelled (P1).
+    """
+    report = inst.last_report
+    if report is None or not getattr(report, "done", False):
+        return False
+    asked = inst.cancel_asked_at
+    return asked is None or float(getattr(report, "emitted_at", 0.0) or 0.0) <= asked
 
 
 class CancelMixin:
@@ -38,6 +58,13 @@ class CancelMixin:
         """
         if inst.future.done() or inst.cancel_mode is not None:
             return
+        if _finished_itself(inst):
+            # Its last report says the program is done, so there is nothing to
+            # cancel -- and cancelling the block now would only abort AuCaM's
+            # own read of that last report (T2).
+            logger.info(f"[WORKFLOW-{inst.wf_id}] already finished; nothing to cancel")
+            return
+        inst.cancel_asked_at = time.time()
         grace = self._grace(inst)
         backend = self.spec.data_backend
         if grace > 0 and backend is not None:
@@ -63,6 +90,8 @@ class CancelMixin:
         """Cancel the workflow's block now."""
         if inst.future.done():
             return
+        if inst.cancel_asked_at is None:
+            inst.cancel_asked_at = time.time()
         if grace_ended:
             logger.warning(
                 f"[WORKFLOW-{inst.wf_id}] did not exit within its grace period — cancelling"
@@ -97,6 +126,7 @@ class CancelMixin:
             )
             with suppress(Exception):
                 await backend.clear_signal(inst.wf_id)
+            inst.cancel_counted = inst.cancel_counted or "stale"
             self._stale_cancels += 1
             self._force_cancel(inst)
 
@@ -144,6 +174,12 @@ class CancelMixin:
         for wf_id, inst in list(self._active.items()):
             if result.decisions.get(wf_id) == CampaignDecision.CANCEL or inst.cancel_mode:
                 continue
+            if _finished_itself(inst):
+                # Its program is done and AuCaM is only waiting to record it:
+                # there is nothing left to cancel, and deciding it again every
+                # cycle would log a warning and count a cancellation each time.
+                # Whatever it went over is said once, at the finish (T2).
+                continue
             wfc = self._wf_config(inst.workflow_type)
 
             # Stale reporter — only fires once the workflow has emitted ≥1 report.
@@ -157,6 +193,7 @@ class CancelMixin:
                     )
                     result.decisions[wf_id] = CampaignDecision.CANCEL
                     self._auto_cancelled.add(wf_id)
+                    inst.cancel_counted = inst.cancel_counted or "stale"
                     self._stale_cancels += 1
                     continue
 
@@ -174,6 +211,7 @@ class CancelMixin:
                     )
                     result.decisions[wf_id] = CampaignDecision.CANCEL
                     self._auto_cancelled.add(wf_id)
+                    inst.cancel_counted = inst.cancel_counted or "stale"
                     self._stale_cancels += 1
                     continue
 
@@ -187,6 +225,7 @@ class CancelMixin:
                     )
                     result.decisions[wf_id] = CampaignDecision.CANCEL
                     self._auto_cancelled.add(wf_id)
+                    inst.cancel_counted = inst.cancel_counted or "walltime"
                     self._walltime_cancels += 1
                     continue
 
@@ -210,6 +249,7 @@ class CancelMixin:
                     result.decisions[wf_id] = CampaignDecision.CANCEL
                     self._auto_cancelled.add(wf_id)
                     inst.over_budget = True
+                    inst.cancel_counted = inst.cancel_counted or "budget"
                     self._budget_cancels += 1
                     continue
 
@@ -233,4 +273,5 @@ class CancelMixin:
                     result.decisions[wf_id] = CampaignDecision.CANCEL
                     self._auto_cancelled.add(wf_id)
                     inst.over_resources = True
+                    inst.cancel_counted = inst.cancel_counted or "resources"
                     self._resource_cancels += 1
