@@ -265,7 +265,7 @@ class AccountingMixin:
             self._task_level.add(wf_id)
             started = self._active.get(wf_id)
             if started is not None:
-                started.mark_running(getattr(event, "event_time", None))
+                started.mark_running(getattr(event, "event_time", None), source="a task event")
             if task_uid:
                 self._active_tasks[task_uid] = {
                     "wf_id": wf_id,

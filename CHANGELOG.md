@@ -17,6 +17,30 @@ has a default. The behaviour changes below can still affect existing code.
 - `clean_report` now also cleans `cpus_in_use` / `gpus_in_use`. AuCaM reads
   them to cancel a workflow using more than it was given; a wrong value was
   ignored silently, so that check simply stopped working.
+- A workflow's run time was measured from the wrong moment, in three ways
+  that together meant a command-line workflow could be charged for a
+  backend queue wait, or not charged at all. The run clock now starts at
+  the launch -- charging too much beats charging nothing, which would put a
+  quiet workflow beyond `max_wall_time_s` and its spending limit for as
+  long as it stayed quiet -- and the first evidence of the real start
+  corrects it, once:
+  - A task event's own time, as before (telemetry).
+  - Otherwise the first report's `emitted_at`: the moment the workflow
+    emitted it, not the moment AuCaM read it, which is a policy cycle later
+    (10 s in the HPC configs) and more again on a remote read. The
+    telemetry path already used the event's own time; the report path threw
+    the figure away.
+  - Only the first such correction counts. A later report says nothing
+    about when the program started, so a workflow that reports every few
+    seconds would otherwise be charged for its last interval instead of its
+    whole run.
+  Both are clamped into the window between the launch and now, so a
+  workflow's own clock being off cannot move its start outside its run.
+  Without telemetry none of this applied at all before: a command-line
+  workflow was marked running at launch and no report could correct it.
+- The `max_wall_time_s` cancellation warning said `wall=` for a figure that
+  is the time the workflow ran, which read as the time since launch when a
+  workflow had sat in a queue. It now says `ran=`.
 - A goal whose metric never gets a usable value is reported once a few
   workflows have completed (`[GOALS]` warning and `goals_without_data`),
   naming the workflow types that reported it and what they sent. Such a
@@ -24,6 +48,10 @@ has a default. The behaviour changes below can still affect existing code.
 
 ### Added
 
+- `WorkflowConfig.max_start_wait_s` (default `None`, off): auto-cancel a
+  workflow that was launched but never started within this many seconds.
+  Only a command-line workflow can be in that state; a Python block runs
+  inside AuCaM and starts at once.
 - `CampaignSpec.max_consecutive_failures` (default `None`, off): end the
   campaign after this many failed workflows in a row, with the new exit
   reason `consecutive_failures`. A completed workflow resets the count.

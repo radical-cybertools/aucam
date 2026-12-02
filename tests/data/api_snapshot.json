@@ -2825,7 +2825,8 @@
    "stale_timeout_s",
    "env",
    "task_description",
-   "on_completion"
+   "on_completion",
+   "max_start_wait_s"
   ],
   "fields": {
    "block": "None",
@@ -2836,6 +2837,7 @@
    "launch_on_start": "True",
    "learn": "True",
    "max_running": "None",
+   "max_start_wait_s": "None",
    "max_wall_time_s": "None",
    "name": "<required>",
    "on_completion": "None",

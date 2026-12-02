@@ -303,7 +303,8 @@ class _WorkflowInstance:
         "launched_mono",
         "block_start_mono",
         "run_start_mono",
-        "waits_for_task",
+        "run_start_known",
+        "awaits_real_start",
     )
 
     def __init__(
@@ -352,12 +353,17 @@ class _WorkflowInstance:
         # time for checkpoints and for comparing with reports' emitted_at.
         self.launched_mono = time.monotonic() - max(0.0, time.time() - started_at)
         # B7: when the block began, and when the work itself began running.
-        # A command-line workflow waits for its task (it may sit in the
-        # backend's queue); with task telemetry, it counts as running from its
-        # TaskStarted event or its first report, not from launch.
+        # The run clock starts at the launch, so a workflow sitting in the
+        # backend's queue is charged (too much) rather than nothing, and can
+        # never outrun max_wall_time_s or its spending limit while it waits.
+        # The first real evidence of the start -- a TaskStarted event, or the
+        # time its first report was emitted -- then corrects it, once.
         self.block_start_mono: float | None = None
         self.run_start_mono: float | None = None
-        self.waits_for_task = False
+        self.run_start_known = False
+        # A command-line workflow's block only submits its task, so the block
+        # starting says nothing about when its program did.
+        self.awaits_real_start = False
 
     def launch_seconds(self) -> float:
         """Seconds since AuCaM launched it (WorkflowResult.wall_time_s)."""
@@ -366,38 +372,64 @@ class _WorkflowInstance:
     def mark_block_started(self) -> None:
         if self.block_start_mono is None:
             self.block_start_mono = time.monotonic()
-        if not self.waits_for_task:
-            self.mark_running()
+        if self.awaits_real_start:
+            self.mark_running()  # an estimate, until its task says otherwise
+        else:
+            self.mark_running(time.time(), source="its block")
 
-    def mark_running(self, at_wall: float | None = None) -> None:
-        """It runs now (or since wall-clock time ``at_wall``); first call wins."""
-        if self.run_start_mono is not None:
+    def mark_running(self, at_wall: float | None = None, source: str = "") -> None:
+        """It runs (since wall-clock time ``at_wall``, if that is known).
+
+        Without ``at_wall`` this only starts the clock, and only if nothing
+        has started it yet: an estimate, charging from the launch.  With
+        ``at_wall`` it is evidence of the real start, which replaces that
+        estimate once -- later reports are not evidence of a start, and a
+        correction is never applied twice.  ``at_wall`` is clamped into the
+        window between the launch and now, so a workflow's own clock being
+        off cannot move its start outside its run.  ``source`` names what
+        said so, for the log.
+        """
+        known = isinstance(at_wall, (int, float)) and not isinstance(at_wall, bool)
+        if self.run_start_known or (self.run_start_mono is not None and not known):
             return
-        ago = 0.0
-        if isinstance(at_wall, (int, float)) and not isinstance(at_wall, bool):
-            ago = min(max(0.0, time.time() - at_wall), self.launch_seconds())
+        waited = self.launch_seconds()
+        ago = waited
+        if known:
+            ago = min(max(0.0, time.time() - at_wall), ago)
+            self.run_start_known = True
         self.run_start_mono = time.monotonic() - ago
+        if not known:
+            return
+        # What the correction is worth: until now this was charged from the
+        # launch, which is all a queued workflow can be charged from.
+        queued = waited - ago
+        where = source or "its task"
+        if queued >= 1.0:
+            logger.info(
+                f"[WORKFLOW-{self.wf_id}] started {queued:.1f}s after it was launched"
+                f" ({where}) — that wait is no longer charged"
+            )
+        else:
+            logger.debug(
+                f"[WORKFLOW-{self.wf_id}] started {queued:.1f}s after it was launched ({where})"
+            )
 
-    def run_seconds(self, final: bool = False) -> float:
+    def run_seconds(self) -> float:
         """Seconds it has been running: what resources × time is charged for.
 
-        Not yet known to run: 0 while it may still be waiting; at the end
-        (``final``), since its block began (or its launch), so nothing that ran
-        goes uncharged.
+        The clock starts at the launch and a first report or task event
+        corrects it (see ``mark_running``), so this is never 0 for a workflow
+        that is running, and there is nothing left for a caller to ask for at
+        the end.  If nothing started it at all -- a checkpoint from an older
+        AuCaM, say -- it falls back to the block, then to the launch, so
+        nothing that ran goes uncharged.
         """
         now = time.monotonic()
         start = self.run_start_mono
         if start is None:
-            if not final:
-                if self.waits_for_task or self.block_start_mono is None:
-                    return 0.0
-                start = self.block_start_mono
-            else:
-                start = (
-                    self.block_start_mono
-                    if self.block_start_mono is not None
-                    else self.launched_mono
-                )
+            start = (
+                self.block_start_mono if self.block_start_mono is not None else self.launched_mono
+            )
         return max(0.0, now - start)
 
 

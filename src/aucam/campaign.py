@@ -636,7 +636,13 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 problems: list[str] = []
                 report = clean_report(report, problems)
                 self._note_report_problems(inst, problems)
-                inst.mark_running()  # it reports, so it runs
+                # It reports, so it runs -- since it emitted that report, not
+                # since AuCaM read it: a policy cycle is policy_interval_s
+                # apart (10 s in the HPC configs) and a remote read takes
+                # longer still, and all of that would be charged as queue
+                # time.  mark_running() ignores all but the first such
+                # correction and clamps it into [launch, now].
+                inst.mark_running(report.emitted_at, source="its first report")
                 inst.last_report = report
                 _fold_report(inst, report)
                 reports[wf_id] = report

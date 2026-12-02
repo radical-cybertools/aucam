@@ -147,7 +147,7 @@ class FinishMixin:
         ]
         if not progress.get("charged"):
             # Release the run's hold and charge what it was given × run time.
-            wall_h = inst.run_seconds(final=True) / 3600.0
+            wall_h = inst.run_seconds() / 3600.0
             charge = {k: rate * wall_h for k, rate in inst.charge_rate.items()}
             for k, amount in inst.reported_spend.items():
                 charge.setdefault(k, amount)  # no rate to estimate this one
@@ -174,7 +174,7 @@ class FinishMixin:
         """The body of _on_done; records in ``progress`` how far it got."""
         wfc = self._wf_config(_inst.workflow_type)
         wall = _inst.launch_seconds()
-        run_s = _inst.run_seconds(final=True)  # charged: time it ran (B7)
+        run_s = _inst.run_seconds()  # charged: time it ran (B7)
         if _inst.cancel_handle is not None:
             _inst.cancel_handle.cancel()
         if fut.cancelled() and _inst.cancel_mode is None:

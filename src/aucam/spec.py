@@ -166,6 +166,14 @@ class WorkflowConfig(BaseModel):
     # Also the workflow's resources when it sets none.
     task_description: dict[str, Any] = {}
     on_completion: Callable[[WorkflowResult], None] | None = None
+    # Auto-cancel a workflow that was launched but never started within this
+    # many seconds (None: never).  A workflow whose task sits in the
+    # backend's queue is charged from its launch (B7), so it does hit
+    # max_wall_time_s and its spending limit in the end -- but only after
+    # burning them; this ends it as soon as the wait is plainly too long,
+    # and says so.  Only command-line workflows can be in that state; a
+    # Python block runs inside AuCaM and starts at once.
+    max_start_wait_s: float | None = None
 
     model_config = {"arbitrary_types_allowed": True}
 
@@ -226,6 +234,13 @@ class WorkflowConfig(BaseModel):
     def _check_max_running(cls, v):
         if v is not None and v < 1:
             raise ValueError("max_running must be >= 1 (or None)")
+        return v
+
+    @field_validator("max_start_wait_s")
+    @classmethod
+    def _check_max_start_wait(cls, v):
+        if v is not None and not (_non_negative(v) and v > 0):
+            raise ValueError("max_start_wait_s must be a finite number > 0 (or None)")
         return v
 
 
