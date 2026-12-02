@@ -1,17 +1,10 @@
 # ASD campaign
 
-Autoagent-Steered Diffusion, end to end under AuCaM: IMPRESS-A designs, IMPRESS-A labels each
-design into the `asteer.labels` queue, and the **controller promotes a version a trainer
-published, through the registry or not at all**.
-
-**It does not train.** ~~ROME fine-tunes on the labels, and the controller promotes the new
-model only once it has been shown to design better.~~ Struck 2026-12-02 (asteer backlog 127,
-option 2 by the user's decision): training belongs to
-`ROME/examples/impress/small_molecule_binding/run_asd_surrogates_rome.py`, a resident service
-with three `rome.Manager`s over one engine, which consumes this campaign's labels and publishes
-**unpromoted** versions through `asteer.registry`. This campaign produces the corpus and makes
-the promotion decision; those are different programs because they are different shapes — one is
-a campaign with a budget, the other a service with a poll interval and a stop file.
+Autoagent-Steered Diffusion, end to end under AuCaM: **six workflow types, one engine, one
+budget, one controller**. An IMPRESS-A design campaign is the primary worker; two IMPRESS-A
+labelling campaigns turn its designs into measured physics; three resident ROME workflows train
+the surrogates the design chain consumes; and the controller promotes a version only through the
+registry.
 
 > **The queue, the open rows and the plan docs for this campaign are in the sibling
 > `autoagent_steered_diffusion` checkout**, at `plans/BACKLOG.md` — `#start-here` for what to do
@@ -21,27 +14,50 @@ a campaign with a budget, the other a service with a poll interval and a stop fi
 > them keep this work elsewhere.
 
 ```
-          ┌──────────────── AuCaM: one engine, one budget, one controller ─────────────┐
-          │                                                                            │
- collect  │  design ─▶ label ─┬─▶ records.jsonl        (design_in_flight at a time)     │
-          │                   │                                                        │
-          │                   └─▶ asteer.labels queue ──────┐                          │
-          │                                                 ╎                          │
-          │   every cycle: judge_promotion()                ╎   another process:        │
-          │     asteer.promotion.decide(manifest)           ╎   three rome.Managers     │
-          │       ├─ promote ─▶ registry.promote(decision)   ╎   consume the queue and  │
-          │       ├─ hold                                   ╎   publish UNPROMOTED     │
-          │       └─ insufficient_evidence                  ╎   versions ──────────────╎─▶ registry
-          │                   │                                                        │
- promoted │   WorkflowMessage(to="design", name="model.<id>", sticky=True)              │
-          │   payload {model_id, version} — never a path                               │
-          └────────────────────────────────────────────────────────────────────────────┘
+          +-------- AuCaM: one engine, one budget, one controller+reasoner ---------+
+          |                                                                        |
+          |  design  (N lineages in flight)                                        |
+          |    liganchor_propose -> rfd3_anchored_design -> ... -> preorg_score     |
+          |      ^ anchor_spec                                      | asks stream_B|
+          |      |                                                  v             |
+          |  md_label  ---+                                 +---- surrogate_b      |
+          |  abfe_label --+--> asteer.labels queue -------->|  resident: one       |
+          |                   one record, three             |  rome.Manager + its  |
+          |                   per-model Consumed sets       |  stream,             |
+          |                   (CON-7)                       |  auto_train=False    |
+          |                                                 +---- surrogate_a      |
+          |  the reasoner, each policy cycle:               +---- surrogate_c      |
+          |    * parameterize the next design launch                               |
+          |    * has a surrogate drifted -> ask ITS workflow for a round            |
+          |    * promotion gate -> registry pointer -> model.<id> sticky message    |
+          +------------------------------------------------------------------------+
 ```
 
-Every launch is the controller's decision. **One phase**: designs are kept at
-`design_in_flight`, each finished design is labelled, and the registry is re-read every cycle —
-publication happens in another process and nothing notifies this one, so the registry *is* the
-channel.
+**Why the trainers are workflows here and not a service beside the campaign.** CON-1: AuCaM
+creates the single `WorkflowEngine` and no child constructs one. ROME agrees from its own side —
+*"ROME is not a workflow engine; it owns the loop and the host owns the body. Here the body is
+AuCam's campaign, and the engine is injected"* — and `build_surrogates` **refuses `flow=None`**,
+because three engines over one allocation is three schedulers competing for the same nodes with
+no policy between them. **D3 settled the count by measurement** on 2026-11-19 (jobs `24155998`,
+`24156746`): three resident streams plus vLLM fit with **28 task slots to spare**, so ROME's
+training is *three workflow types, not one with a model argument*. D3 said five because there was
+one label campaign then; `md_label` and `abfe_label` now have their own specs, costs and
+consumers, so it is six.
+
+**`auto_train=False` on every surrogate, and that is the reasoner's seam.** Left at ROME's
+default the polling loop fires a round the moment a corpus crosses `min_samples`, which makes
+"do the surrogates need updating" a sample count. The controller asks instead, with a
+`WorkflowMessage(to="surrogate_<id>", name="train")`.
+
+**Only Model B can train today, and the structure says so without pretending otherwise.**
+`abfe_label` is unimplemented (it needs an ATM/alchemical engine, item 20 at M3), `dg_abfe` is
+the only source of `dg_corrected`, and both A and C train on `dg_corrected` — so A's and C's
+workflows come up, own their streams, and stay idle, while their `build` raises a named refusal
+rather than serving a guess. `streams.RESIDENT_FROM` has said `{B: "M2", A: "M4", C: "M4"}` all
+along. Backlog 132.
+
+Every launch is the controller's decision. The design and label workflows are relaunched per
+lineage and per design; the three surrogate workflows are launched once and stay resident.
 
 ## Why there is no trial
 
@@ -84,7 +100,7 @@ path.
 | `run_campaign.py` | Entry point: builds the AuCaM `CampaignSpec` and runs it |
 | `controller.py` | `AsdController` — design, label, and an empty `judge_promotion` hook |
 | `steering.py` | `SteeringController` — the awaiting seam, the outer-loop observation, and the promotion handler. The only class that moves a pointer |
-| `workflows.py` | Two blocks (two IMPRESS-A campaigns) plus `write_label_records`. `make_train_block` is still here and is wired into nothing: it is how a test drives a ROME round |
+| `workflows.py` | The blocks: the design campaign, the two label campaigns, `write_label_records`, and `make_surrogate_block` — one resident `rome.Manager` plus its stream per model (E2). ~~`make_train_block` is still here and wired into nothing~~: the LigandMPNN round it drove is retired by D1, which says this project trains the three surrogates and nothing else |
 | `records.py` | `records.jsonl`: the campaign's own provenance of labelled designs. ~~+ `records.consumed`: the label → train handoff~~ — only the retired train block wrote that file, and the three ROME corpora keep their own `Consumed` sets per model now (CON-7) |
 | `campaign_configs/campaign.yaml` | Budgets, limits, the composite's scale, and the `promotion` block |
 | `campaign_configs/campaign_smoke.yaml` | The same flow with nothing real: mock chain, no GPU |
@@ -140,8 +156,8 @@ runs the same control flow on a CPU partition.
 
 ROME is installed with `--no-deps`: ~~the DummyTrainer needs only numpy, asyncflow and
 Dragon~~, while ROME's declared dependencies pull torch, transformers, trl and peft. **The
-surrogate service needs them** — Model B is an MLP ensemble and Model C a GP — so
-`ROME_FULL=1` is not optional once that service runs, which is part of asteer backlog 129.
+surrogate workflows need them** — Model B is a torch MLP ensemble and Model C a GP — so
+`ROME_FULL=1` is not optional once they run.
 
 ## One engine (CON-1)
 
@@ -151,13 +167,13 @@ every workflow as `flow`. So the designs and the labels submit to one engine: th
 inside AuCaM's block for their workflow, are cancelled with it, and are visible to its
 accounting.
 
-~~and ROME's training round~~ — struck 2026-12-02: there is no training round here, and **where
-the surrogate service's engine comes from is the open question** (asteer backlog 129).
-`build_surrogates` refuses `flow=None` for this exact reason — *"three engines over one
-allocation is three schedulers competing for the same nodes with no policy between them"* — so
-a co-resident service sharing this engine is what CON-1 wants, and a second job sharing only
-the filesystem is what a laptop can reason about. `delta_sbatch.sh` decides, which makes it
-HPC-only.
+**And the three surrogate workflows submit to it too**, which is the whole of why they are
+workflows. `build_surrogates` refuses `flow=None` — *"three engines over one allocation is
+three schedulers competing for the same nodes with no policy between them"* — so the engine
+AuCaM injects is the only one, and it is also where asyncflow's `ResourcePolicy` attaches.
+~~Where the surrogate service's engine comes from is the open question (backlog 129)~~ — struck
+2026-12-02 with the option that raised it: there is no service, so there is no second engine
+and nothing for `delta_sbatch.sh` to decide.
 
 ## What is real and what is standing in
 
@@ -168,15 +184,18 @@ HPC-only.
 | `design` | A real IMPRESS-A campaign, one per launch, its own `campaign_id` and run directory |
 | `label` | A real IMPRESS-A campaign, and `asd-labels-md.yaml` / `asd-labels-abfe.yaml` now exist. The score is the declared composite `induced_fit_risk` |
 | The labels a trainer reads | Real: one `LabelRecord` per measured metric into the `asteer.labels` queue, read back through ROME's own `LabelCorpus` in a test |
-| **The publisher** | **Not started by anything.** `run_asd_surrogates_rome.py` exists and is built to be resident; `delta_sbatch.sh` launches `run_campaign.py` and only that. So the handler finds `no_published_version` every cycle — asteer backlog 129, and the only joint left open |
+| **The publisher** | **Three workflows of this campaign** (option 3, 2026-12-02). `run_asd_surrogates_rome.py` keeps its standalone `main` as the Phase II entry point its docstring describes; the campaign builds one `rome.Manager` per model over AuCaM's engine. ~~Not started by anything — backlog 129~~: retired with the option that created it |
 | Promotion changing the science | **Not wired.** `apply_model()` resolves the version through the registry and leaves the chain alone; it is the one place the real weights parameter goes, once there is a LigandMPNN trainer |
 | The supersession | **Not wired, and not for want of code.** `asteer.labels_workflow.MeasurementBridge` writes the record *and* supersedes the prediction on the design tree — it needs the plane that owns that tree, and this campaign runs designs and labels as separate IMPRESS campaigns in separate tasks |
 | Corpus | Two stores: `records.jsonl` for the campaign and the `asteer.labels` queue for the trainers (asteer backlog 130) |
 
 ## Known gaps, in the order they will bite
 
-1. **Nothing starts the surrogate service** (asteer backlog 129, `HPC ONLY`). Until it runs,
-   nothing is published, so nothing is promoted. Everything else in the loop is laptop-complete.
+1. **Only Model B can train** (asteer backlog 132). `abfe_label` refuses — it needs an
+   ATM/alchemical engine, item 20 at M3 — and `dg_abfe` is the only source of `dg_corrected`,
+   which is what *both* A and C regress on. So the live loop is B alone, and A's and C's
+   workflows own their streams and stay idle. ~~Nothing starts the surrogate service (backlog
+   129)~~: retired — AuCaM launches them.
 2. **A LigandMPNN trainer.** `delta-small-molecule.yaml` designs sequences with LigandMPNN;
    ROME ships a trainer for `dauparas/ProteinMPNN` (`examples/impress_r/mpnn.py`), which is the
    thing to model it on. Then `apply_model()` sets the weights parameter and the loop closes
