@@ -15,7 +15,7 @@ wm = pytest.importorskip("radical.asyncflow.workflow_manager")
 if not hasattr(wm, "requested_resources"):
     pytest.skip("radical.asyncflow without task resource telemetry", allow_module_level=True)
 
-from src.aucam import (  # noqa: E402
+from aucam import (  # noqa: E402
     CampaignBudget,
     CampaignController,
     CampaignManager,

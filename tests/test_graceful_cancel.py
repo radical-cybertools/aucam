@@ -7,7 +7,7 @@ import asyncio
 import logging
 import time
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignDecision,
@@ -208,7 +208,7 @@ def test_shutdown_cancels_gracefully():
 
 def test_pause_not_acknowledged_is_cancelled(caplog):
     ctl = CancelAfter(["deaf"], pause=True)
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out, _ = _run(
             ctl,
             [

@@ -32,8 +32,8 @@ Guidance for Claude Code in this repository.
   caller (a script or an agent) plans the next campaign from the outcome.
 - Every workflow runs as one AsyncFlow block (`launch_cmd` = a block with one
   executable task).
-- Other people's code uses AuCaM: keep the public API (`src.aucam.__all__`,
-  `src.aucam_client`, `aucam-report`) compatible. Add, don't remove or rename;
+- Other people's code uses AuCaM: keep the public API (`aucam.__all__`,
+  `aucam_client`, `aucam-report`) compatible. Add, don't remove or rename;
   new fields and parameters go last and have defaults. `tests/test_api_snapshot.py`
   catches changes; update it (`python -m tests.api_snapshot --update`) only for
   an intended change. Checkpoints and reports written by earlier versions must
@@ -45,7 +45,7 @@ Guidance for Claude Code in this repository.
 
 ## Traps
 
-- Imports are `from src.aucam import ...`.
+- Imports are `from aucam import ...`.
 - A `WorkflowDependency` target needs `launch_on_start=False`, or it starts
   immediately.
 - A Python workflow gets `reporter`, `flow` and `context` only if its

@@ -1,4 +1,4 @@
-"""``python -m src.aucam_client ...`` — same as the ``aucam-report`` command."""
+"""``python -m aucam_client ...`` — same as the ``aucam-report`` command."""
 
 import sys
 

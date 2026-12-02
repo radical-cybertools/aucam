@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -22,8 +22,8 @@ from src.aucam import (
     PolicyResult,
     WorkflowConfig,
 )
-from src.aucam.campaign import _CampaignInstance, _reported_amount
-from src.aucam.reporter import WorkflowReport, clean_report
+from aucam.campaign import _CampaignInstance, _reported_amount
+from aucam.reporter import WorkflowReport, clean_report
 
 # ── clean_report / from_dict ────────────────────────────────────────────────
 
@@ -90,7 +90,7 @@ def test_from_dict_ignores_unknown_keys_and_cleans(caplog) -> None:
         "iteration": 1,
         "future_field": 7,
     }
-    with caplog.at_level("WARNING", logger="src.aucam.reporter"):
+    with caplog.at_level("WARNING", logger="aucam.reporter"):
         r = WorkflowReport.from_dict(data, "w2")
     assert (r.wf_id, r.score, r.metrics, r.iteration) == ("w2", 0.5, {}, 1)
     assert math.isfinite(r.emitted_at)
@@ -98,7 +98,7 @@ def test_from_dict_ignores_unknown_keys_and_cleans(caplog) -> None:
 
 
 def test_warnings_are_logged_once_per_workflow_and_field(caplog) -> None:
-    with caplog.at_level("WARNING", logger="src.aucam.reporter"):
+    with caplog.at_level("WARNING", logger="aucam.reporter"):
         for _ in range(5):
             clean_report(WorkflowReport(wf_id="once", score=None, metrics="bad"))
     assert caplog.text.count("once") == 1
@@ -225,7 +225,7 @@ def test_a_failing_policy_cycle_is_skipped(monkeypatch, caplog) -> None:
 
     monkeypatch.setattr(_CampaignInstance, "_collect_telemetry", flaky)
     spec, _ = _spec({"good": _good})
-    with caplog.at_level("ERROR", logger="src.aucam.campaign"):
+    with caplog.at_level("ERROR", logger="aucam.campaign"):
         outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
     assert outcome.completed == {"good": 1}
     assert "policy cycle failed (2 so far)" in caplog.text

@@ -28,7 +28,7 @@ Three ways to use it:
 * any language, Redis or Dragon — call the ``aucam-report`` command
   (``aucam-report emit --score 0.8 --metric cpu_hours=1.5``,
   ``aucam-report signal``, ``aucam-report wait-resume``, ``aucam-report done``);
-* Python — ``from src.aucam_client import Reporter``.
+* Python — ``from aucam_client import Reporter``.
 
 This package imports only the standard library plus ``redis`` or ``radex``
 (lazily), so a compute node does not need the rest of AuCaM.

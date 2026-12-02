@@ -35,12 +35,12 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 from config import CampaignConfig, GlobalConfig, load_campaign, load_global
 from controller import ImpressController
 
-from src.aucam import (
+from aucam import (
     BanditSchedulingPolicy,
     CampaignBudget,
     CampaignManager,
@@ -411,7 +411,7 @@ def main() -> None:
         format="%(asctime)s  %(levelname)-7s  %(name)-30s  %(message)s",
         datefmt="%H:%M:%S",
     )
-    logging.getLogger("src.aucam").setLevel(log_level)
+    logging.getLogger("aucam").setLevel(log_level)
     logging.getLogger("impress_a").setLevel(log_level)
 
     asyncio.run(run(gcfg, ccfg, args.spec, args))

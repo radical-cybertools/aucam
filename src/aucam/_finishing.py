@@ -260,7 +260,7 @@ class FinishMixin:
         }
         if status == WorkflowStatus.FAILED:
             _tel_kw["error_type"] = "unknown"
-        _asyncflow.emit(self._flow, _status_to_event[status], **_tel_kw)
+        _asyncflow.emit(self._flow, self._telemetry, _status_to_event[status], **_tel_kw)
 
         # Grab the last emitted report synchronously before async delete fires.
         # For in-process (LocalDictBackend) this is always available.

@@ -5,6 +5,24 @@
 No public names, parameters or fields were removed or renamed; everything new
 has a default. The behaviour changes below can still affect existing code.
 
+### Changed
+
+- **The packages are imported as `aucam` and `aucam_client`** (M3), not
+  `src.aucam` and `src.aucam_client`. They still live under `src/`, which is
+  now a source directory rather than a package of its own, so a project with
+  its own `src/` no longer collides with AuCaM's. For callers: drop the
+  `src.` prefix from imports; a script that put the checkout root on
+  `sys.path` should point at `<checkout>/src`; `--cov=src` becomes
+  `--cov=aucam`. `pytest` works against a checkout without installing, as
+  before. Nothing else about the public API changed, and the API snapshot
+  records the new annotation paths.
+- Everything AuCaM needs from AsyncFlow's telemetry now goes through public
+  API (M2): the manager that `start_telemetry()` returns, its `session_id`
+  and `emit()` with RHAPSODY's own event classes, and
+  `WorkflowEngine.backend.name`. One private read is left -- the raw event
+  log, which has no public accessor -- in a single place, and written up in
+  `docs/known-gaps.md` as a request to RHAPSODY.
+
 ### Fixed
 
 - `max_wall_time_s`, `stale_timeout_s` and `cancel_grace_s` were not range

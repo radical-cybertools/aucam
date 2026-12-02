@@ -29,7 +29,7 @@ import time
 
 import psutil
 
-from src.aucam import BlockProfiler, TaskProfiler, WorkflowReporter
+from aucam import BlockProfiler, TaskProfiler, WorkflowReporter
 
 logger = logging.getLogger(__name__)
 

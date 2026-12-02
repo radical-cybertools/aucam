@@ -30,7 +30,7 @@ import asyncio
 import time
 from dataclasses import dataclass
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignDecision,

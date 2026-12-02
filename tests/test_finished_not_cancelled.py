@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import time
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -29,10 +29,10 @@ from src.aucam import (
     PolicyResult,
     WorkflowConfig,
 )
-from src.aucam._cancelling import _finished_itself
-from src.aucam.campaign import _WorkflowInstance
-from src.aucam.data_backend import LocalDictBackend
-from src.aucam.reporter import WorkflowReport
+from aucam._cancelling import _finished_itself
+from aucam.campaign import _WorkflowInstance
+from aucam.data_backend import LocalDictBackend
+from aucam.reporter import WorkflowReport
 
 H = 3600.0
 LIMIT_CPU_S = 2.0
@@ -86,7 +86,7 @@ def test_a_finished_program_is_not_cancelled() -> None:
     its block would only abort AuCaM's own read of that last report."""
     from types import SimpleNamespace
 
-    from src.aucam._cancelling import CancelMixin
+    from aucam._cancelling import CancelMixin
 
     class _Canceller(CancelMixin):
         def __init__(self) -> None:
@@ -262,14 +262,14 @@ def test_a_finished_program_over_its_limit_is_recorded_as_it_ended() -> None:
 def test_no_cancellation_is_decided_for_it_at_all(caplog) -> None:
     # Deciding it again every cycle would log a warning and count a
     # cancellation each time, for a program that is already gone.
-    with caplog.at_level("WARNING", logger="src.aucam.campaign"):
+    with caplog.at_level("WARNING", logger="aucam.campaign"):
         _run()
     assert not [m for m in caplog.messages if "auto-cancel" in m], caplog.messages
 
 
 def test_the_overage_is_still_on_the_record(caplog) -> None:
     # No warning was logged while it ran, so the finish says it once.
-    with caplog.at_level("INFO", logger="src.aucam.campaign"):
+    with caplog.at_level("INFO", logger="aucam.campaign"):
         _run()
     said = [m for m in caplog.messages if "finished over its limit" in m]
     assert said, caplog.messages

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 
-from src.aucam import (
+from aucam import (
     ADRSchedulingPolicy,
     BanditSchedulingPolicy,
     FIFOSchedulingPolicy,

@@ -32,9 +32,9 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))  # the packages live under src/
 
-from src.aucam import (  # noqa: E402
+from aucam import (  # noqa: E402
     BanditSchedulingPolicy,
     CampaignBudget,
     CampaignController,

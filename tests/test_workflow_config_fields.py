@@ -17,7 +17,7 @@ import logging
 
 import pytest
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignDecision,
@@ -116,7 +116,7 @@ def _run_pause_scenario(supports_pause: bool) -> tuple[int, list[str]]:
                 warnings.append(record.getMessage())
 
     handler = CapturingHandler()
-    log = logging.getLogger("src.aucam.campaign")
+    log = logging.getLogger("aucam.campaign")
     log.addHandler(handler)
 
     def _on_done(r: WorkflowResult) -> None:
@@ -177,7 +177,7 @@ def test_pause_accepted_when_supports_pause_true(caplog: pytest.LogCaptureFixtur
     PAUSE on a supports_pause=True workflow logs an info (no delivery yet)
     and the workflow continues running until signal delivery is implemented.
     """
-    with caplog.at_level(logging.INFO, logger="src.aucam.campaign"):
+    with caplog.at_level(logging.INFO, logger="aucam.campaign"):
         completions, _ = _run_pause_scenario(supports_pause=True)
 
     assert completions >= 1, "simple_worker should complete even after receiving PAUSE"

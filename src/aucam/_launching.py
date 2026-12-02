@@ -347,6 +347,7 @@ class LaunchMixin:
 
         _asyncflow.emit(
             self._flow,
+            self._telemetry,
             "TaskStarted",
             task_id=wf_id,
             workflow_id=wf_id,

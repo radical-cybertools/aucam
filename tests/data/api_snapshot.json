@@ -2971,7 +2971,7 @@
       "name": "self"
      },
      {
-      "annotation": "src.aucam.types.LaunchRequest",
+      "annotation": "aucam.types.LaunchRequest",
       "default": null,
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "request"
@@ -3011,7 +3011,7 @@
       "name": "self"
      },
      {
-      "annotation": "src.aucam.types.LaunchRequest",
+      "annotation": "aucam.types.LaunchRequest",
       "default": null,
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "request"

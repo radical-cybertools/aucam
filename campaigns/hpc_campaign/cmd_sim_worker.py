@@ -4,7 +4,7 @@ Launched by the CM via WorkflowConfig(launch_cmd=[sys.executable, __file__]).
 Reads CM_WORKFLOW_ID / CM_DATA_ENDPOINT / CM_DATA_BACKEND from the environment,
 and its spending limit from CM_SPENDING_LIMIT_CPU_HOURS (set by AuCaM),
 runs a synthetic simulation identical to the in-process sim_worker, and emits
-scores via the language-neutral client (src.aucam_client); a non-Python
+scores via the language-neutral client (aucam_client); a non-Python
 program would call the `aucam-report` command instead.
 
 Exit 0 = success, non-zero = failure.
@@ -12,17 +12,18 @@ Exit 0 = success, non-zero = failure.
 
 from __future__ import annotations
 
-# Locate the campaign_manager package root so src.aucam_client is importable.
+# Locate the campaign_manager package root so aucam_client is importable.
 import os
 import random
 import sys
 import time
 
 _here = os.path.dirname(os.path.abspath(__file__))
-_root = os.path.join(_here, "..", "..")  # campaigns/hpc_campaign → campaign_manager
+# campaigns/hpc_campaign → campaign_manager/src, where the packages live
+_root = os.path.join(_here, "..", "..", "src")
 sys.path.insert(0, os.path.abspath(_root))
 
-from src.aucam_client import Reporter  # noqa: E402
+from aucam_client import Reporter  # noqa: E402
 
 
 def main() -> int:

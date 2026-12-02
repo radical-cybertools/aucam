@@ -7,7 +7,7 @@ import asyncio
 import json
 import sys
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,

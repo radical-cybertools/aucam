@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 
-from src.aucam import (
+from aucam import (
     CampaignController,
     CancelRule,
     WorkflowResult,

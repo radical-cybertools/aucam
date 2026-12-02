@@ -45,7 +45,7 @@ first; to run something right away, see the [demo campaign](demo-campaign-guide.
 import asyncio
 import random
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -239,7 +239,7 @@ Needs the Redis or Dragon data backend (with the default in-process backend
 the program runs but cannot report). Three options:
 
 1. **The `aucam-report` command** (installed with AuCaM; also
-   `python -m src.aucam_client`):
+   `python -m aucam_client`):
 
    ```bash
    aucam-report emit --score 0.82 --metric cpu_hours=1.5 --iteration 3
@@ -260,7 +260,7 @@ the program runs but cannot report). Three options:
    object `{"wf_id", "score", "metrics", "iteration", "emitted_at"}`
    (`emitted_at` = Unix time, used for stale detection); read signals with
    `GET` then `DEL` of `<CM_WORKFLOW_ID>:signal`.
-3. **Python:** `from src.aucam_client import Reporter` (`emit()`,
+3. **Python:** `from aucam_client import Reporter` (`emit()`,
    `poll_signal()`, `wait_for_resume()`); it needs only `redis` / `radex`.
 
 ### Data backends
@@ -846,7 +846,7 @@ Planned features and known problems: [known gaps](known-gaps.md).
 
 ### Imports
 
-Everything is in `src.aucam`: `CampaignManager`, `CampaignSpec`,
+Everything is in `aucam`: `CampaignManager`, `CampaignSpec`,
 `CampaignBudget`, `WorkflowConfig`, `WorkflowDependency`,
 `CampaignController`, `CancelRule`, `CostCancelRule`, `LaunchRule`, `Goal`, `PolicyResult`,
 `CampaignDecision`, `LaunchRequest`, `LaunchPriority`, `WorkflowReporter`,
@@ -857,7 +857,7 @@ Everything is in `src.aucam`: `CampaignManager`, `CampaignSpec`,
 `ADRController`, `LocalDictBackend`, `RhapsodyRedisBackend`,
 `RadexDragonBackend`, `TelemetrySnapshot`, `QueueSnapshot`, `BlockProfiler`,
 `TaskProfiler`, checkpoint helpers. The command-line reporting client is
-`src.aucam_client`.
+`aucam_client`.
 
 ### Changes from earlier versions
 

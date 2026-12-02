@@ -34,7 +34,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 import workflows as _wf_mod
 from config import (
@@ -46,7 +46,7 @@ from config import (
 from controller import MiniAppsController
 from reporting import _log_comparison, _print_policy_summary, _ResultsWriter
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignManager,
     CampaignSpec,
@@ -162,7 +162,7 @@ def _make_policy(name: str, ccfg=None) -> SchedulingPolicy | None:
     ref_s = stale_timeout / slow_multiplier  — calibrated to the fast arm's
     expected duration, so the fast arm naturally scores higher than the slow arm.
     """
-    from src.aucam import BanditSchedulingPolicy, FIFOSchedulingPolicy
+    from aucam import BanditSchedulingPolicy, FIFOSchedulingPolicy
 
     if name == "bandit":
         stale = ccfg.workflows.miniapps.stale_timeout_s if ccfg is not None else 1800.0
@@ -337,7 +337,7 @@ def main() -> None:
         format="%(asctime)s  %(levelname)-7s  %(message)s",
         datefmt="%H:%M:%S",
     )
-    logging.getLogger("src.aucam").setLevel(log_level)
+    logging.getLogger("aucam").setLevel(log_level)
 
     asyncio.run(run(gcfg, ccfg, args))
 

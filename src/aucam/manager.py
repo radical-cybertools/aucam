@@ -9,7 +9,6 @@ import time
 from contextlib import suppress
 from typing import Any
 
-from . import _asyncflow
 from .budget import BudgetAllocator
 from .campaign import _CampaignInstance
 from .spec import CampaignSpec
@@ -97,15 +96,24 @@ class CampaignManager:
         flow = await WorkflowEngine.create(backend=backend)
         logger.info("[CM] WorkflowEngine ready")
         try:
+            telemetry = None
             if self._enable_telemetry:
-                await flow.start_telemetry(
+                # start_telemetry returns the manager: keep it, rather than
+                # reading the engine's private attribute for it (M2).
+                telemetry = await flow.start_telemetry(
                     checkpoint_path=self._telemetry_checkpoint_dir,
                     resource_poll_interval=1.0,
                 )
                 logger.info("[CM] asyncflow telemetry started")
 
             allocator = BudgetAllocator()
-            inst = _CampaignInstance(spec=spec, allocator=allocator, flow=flow)
+            inst = _CampaignInstance(
+                spec=spec,
+                allocator=allocator,
+                flow=flow,
+                telemetry=telemetry,
+                telemetry_dir=self._telemetry_checkpoint_dir,
+            )
             self._instance = inst
             start = time.monotonic()
             task = asyncio.create_task(inst.run(), name=f"campaign-{spec.name}")
@@ -126,7 +134,6 @@ class CampaignManager:
             logger.info("[CM] %s: complete (exit=%s)", spec.name, outcome.exit_reason)
             return outcome
         finally:
-            telemetry = _asyncflow.telemetry(flow)
             try:
                 if telemetry is not None:
                     await telemetry.stop()

@@ -12,7 +12,7 @@ import asyncio
 
 from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,

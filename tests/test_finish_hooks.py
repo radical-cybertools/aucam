@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -19,8 +19,8 @@ from src.aucam import (
     WorkflowConfig,
     WorkflowDependency,
 )
-from src.aucam.campaign import _CampaignInstance
-from src.aucam.scheduler import FIFOSchedulingPolicy
+from aucam.campaign import _CampaignInstance
+from aucam.scheduler import FIFOSchedulingPolicy
 
 
 async def _quick() -> None:
@@ -63,7 +63,7 @@ class RaisingOnComplete(CampaignController):
 
 
 def test_raising_on_complete_still_triggers_dependencies(caplog) -> None:
-    with caplog.at_level("INFO", logger="src.aucam.campaign"):
+    with caplog.at_level("INFO", logger="aucam.campaign"):
         outcome = _run(
             RaisingOnComplete(),
             [_wf("src"), _wf("tgt", launch_on_start=False)],
@@ -92,7 +92,7 @@ class LaunchTwo(CampaignController):
 
 def test_raising_policy_on_outcome_is_contained(caplog) -> None:
     ctl = LaunchTwo()
-    with caplog.at_level("ERROR", logger="src.aucam.campaign"):
+    with caplog.at_level("ERROR", logger="aucam.campaign"):
         outcome = _run(
             ctl,
             [_wf("a", launch_on_start=False)],
@@ -147,7 +147,7 @@ def test_internal_error_before_charging_releases_the_hold(monkeypatch, caplog) -
 
     monkeypatch.setattr(_CampaignInstance, "_compute_workflow_spent", failing_once)
     ctl = SecondAfterFirst()
-    with caplog.at_level("INFO", logger="src.aucam.campaign"):
+    with caplog.at_level("INFO", logger="aucam.campaign"):
         outcome = _run(
             ctl,
             [_wf("first", launch_on_start=False), _wf("second", launch_on_start=False)],

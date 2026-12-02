@@ -7,7 +7,7 @@ from pathlib import Path
 
 from config import CampaignConfig
 
-from src.aucam import CampaignOutcome, SchedulingPolicy, WorkflowResult
+from aucam import CampaignOutcome, SchedulingPolicy, WorkflowResult
 
 
 class _ResultsWriter:

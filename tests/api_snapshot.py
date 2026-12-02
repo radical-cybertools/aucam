@@ -1,7 +1,7 @@
 """The public API of AuCaM as data, and a check that it has not changed.
 
-What other people's code depends on: every name in ``src.aucam.__all__`` and
-the public names of ``src.aucam_client`` — classes (their fields, public
+What other people's code depends on: every name in ``aucam.__all__`` and
+the public names of ``aucam_client`` — classes (their fields, public
 methods and constructor parameters), functions (their parameters), enums
 (their members) — and the ``aucam-report`` command (subcommands and options).
 
@@ -111,7 +111,7 @@ def _class(cls: type) -> dict:
 
 
 def _cli() -> dict:
-    from src.aucam_client import cli  # noqa: PLC0415
+    from aucam_client import cli  # noqa: PLC0415
 
     parser = cli._parser()
     out: dict[str, list[str]] = {}
@@ -128,8 +128,8 @@ def _cli() -> dict:
 
 
 def snapshot() -> dict:
-    import src.aucam as aucam  # noqa: PLC0415
-    import src.aucam_client as client  # noqa: PLC0415
+    import aucam as aucam  # noqa: PLC0415
+    import aucam_client as client  # noqa: PLC0415
 
     api: dict[str, Any] = {}
     for prefix, mod in (("aucam", aucam), ("aucam_client", client)):

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.aucam import (
+from aucam import (
     ADRController,
     ADRSchedulingPolicy,
     CampaignBudget,
@@ -28,7 +28,7 @@ from src.aucam import (
     WorkflowReporter,
     parse_ranking,
 )
-from src.aucam.scheduler import _json_from, _openai_chat
+from aucam.scheduler import _json_from, _openai_chat
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -133,7 +133,7 @@ def _launched(caplog) -> dict[str, int]:
 def test_llm_ranking_steers_which_type_starts(caplog):
     model = StubModel('{"rank": ["b", "a"], "value": {"b": 1.0}}')
     pol = LLMSchedulingPolicy(model="m", client=model)
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(_spec(pol, n=10))
     assert out.goal_reached
     n = _launched(caplog)
@@ -146,7 +146,7 @@ def test_llm_ranking_steers_which_type_starts(caplog):
 
 def test_llm_unusable_answer_uses_the_fallback(caplog):
     pol = LLMSchedulingPolicy(model="m", client=StubModel("I would run b first."))
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(_spec(pol, n=4))
     assert out.goal_reached
     assert "refresh=error" in caplog.text and pol.ranking is None
@@ -156,7 +156,7 @@ def test_llm_without_endpoint_warns_and_uses_the_fallback(caplog, monkeypatch):
     for var in ("AUCAM_LLM_ENDPOINT", "OPENAI_BASE_URL"):
         monkeypatch.delenv(var, raising=False)
     pol = LLMSchedulingPolicy(model="m")
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(_spec(pol, n=3))
     assert out.goal_reached
     assert caplog.text.count("[LLM] no endpoint") == 1
@@ -261,7 +261,7 @@ def test_adr_controller_and_scheduling_policy_share_one_decision(caplog):
     adr = FakeADR(decide)
     ctl = ADRController(adr, goal_type="b", goal_n=8)
     pol = ADRSchedulingPolicy(controller=ctl)
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(_spec(pol, controller=ctl))
     assert out.goal_reached and out.exit_reason == "goals_satisfied"
     assert all(
@@ -275,7 +275,7 @@ def test_adr_controller_and_scheduling_policy_share_one_decision(caplog):
 def test_adr_scheduling_policy_with_its_own_adr_policy(caplog):
     own = FakeADR(lambda obs: _decision(directives={"rank": ["b", "a"], "value": {"b": 2}}))
     pol = ADRSchedulingPolicy(policy=own)
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(_spec(pol, n=8))
     assert out.goal_reached
     assert own.observations and "queued" in own.observations[0]
@@ -288,7 +288,7 @@ def test_adr_controller_failure_falls_back_to_its_rules(caplog):
         raise RuntimeError("adr down")
 
     ctl = ADRController(FakeADR(broken), launch=["b"], goal_type="b", goal_n=3)
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(_spec(None, controller=ctl))
     assert out.goal_reached
     assert "decide=fallback(error)" in caplog.text

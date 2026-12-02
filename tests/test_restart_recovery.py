@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from src.aucam import (
+from aucam import (
     BanditSchedulingPolicy,
     CampaignBudget,
     CampaignCheckpoint,
@@ -27,7 +27,7 @@ from src.aucam import (
     read_checkpoint,
     write_checkpoint,
 )
-from src.aucam.checkpoint import ActiveWorkflowRecord
+from aucam.checkpoint import ActiveWorkflowRecord
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 

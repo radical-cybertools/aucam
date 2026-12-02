@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from src.aucam import BudgetAllocator, Goal, LaunchPriority, LaunchRequest, WorkflowQueue
+from aucam import BudgetAllocator, Goal, LaunchPriority, LaunchRequest, WorkflowQueue
 
 # ── BudgetAllocator (spending ledger) ───────────────────────────────────────
 

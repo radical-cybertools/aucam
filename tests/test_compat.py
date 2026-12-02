@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from src.aucam import CampaignManager, WorkflowReport, read_checkpoint
+from aucam import CampaignManager, WorkflowReport, read_checkpoint
 from tests.compat_spec import DATA, NAME, Driver, spec
 
 CHECKPOINT = DATA / "checkpoint_running.json"
@@ -66,7 +66,7 @@ def redis_endpoint():
 
 @pytest.mark.parametrize("kind", ["emit", "done"])
 def test_reports_written_by_aucam_client_are_read(redis_endpoint, kind) -> None:
-    from src.aucam import RhapsodyRedisBackend  # noqa: PLC0415
+    from aucam import RhapsodyRedisBackend  # noqa: PLC0415
 
     written = json.loads(REPORTS.read_text())[kind]
     host, port = redis_endpoint.rsplit(":", 1)

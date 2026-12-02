@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -110,7 +110,7 @@ def test_cheaper_request_starts_when_the_expensive_one_does_not_fit(caplog):
         LaunchRequest.make("small"),
         LaunchRequest.make("small"),
     ]
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         ctl, out = _run([cfg("big", 8.0), cfg("small", 1.0)], reqs, 10.0)
     assert sorted(ctl.launched) == ["big", "small", "small"]
     assert out.exit_reason == "spending_limit"

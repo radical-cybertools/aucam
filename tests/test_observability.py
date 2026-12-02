@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -63,7 +63,7 @@ def _run_and_capture(
             log_msgs.append(record.getMessage())
 
     handler = Handler()
-    log = logging.getLogger("src.aucam.campaign")
+    log = logging.getLogger("aucam.campaign")
     log.addHandler(handler)
 
     try:
@@ -215,7 +215,7 @@ def test_summary_log_emitted(caplog: pytest.LogCaptureFixture) -> None:
         shutdown_timeout_s=5.0,
     )
 
-    with caplog.at_level(logging.INFO, logger="src.aucam.campaign"):
+    with caplog.at_level(logging.INFO, logger="aucam.campaign"):
         asyncio.run(asyncio.wait_for(_run(spec), timeout=15.0))
 
     summary_lines = [r.message for r in caplog.records if "SUMMARY" in r.message]
@@ -286,7 +286,7 @@ def test_max_queue_depth_warning_not_drop(caplog: pytest.LogCaptureFixture) -> N
         shutdown_timeout_s=5.0,
     )
 
-    with caplog.at_level(logging.WARNING, logger="src.aucam.campaign"):
+    with caplog.at_level(logging.WARNING, logger="aucam.campaign"):
         asyncio.run(asyncio.wait_for(_run(spec), timeout=15.0))
 
     # Warning was logged

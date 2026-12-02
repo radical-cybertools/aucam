@@ -17,8 +17,8 @@ from __future__ import annotations
 
 import logging
 
-from src.aucam import CampaignController, CancelRule
-from src.aucam.types import WorkflowResult
+from aucam import CampaignController, CancelRule
+from aucam.types import WorkflowResult
 
 logger = logging.getLogger(__name__)
 

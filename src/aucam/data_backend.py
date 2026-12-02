@@ -44,7 +44,7 @@ def _encode_report(payload: dict) -> bytes:
 def _decode_report(raw: bytes | None, key: str = "?") -> dict | None:
     """Decode a report stored in Redis: a UTF-8 JSON object, else None.
 
-    Every writer (``src.aucam_client`` and the Python reporter) writes JSON.
+    Every writer (``aucam_client`` and the Python reporter) writes JSON.
     Anything else is ignored with a warning, never unpickled: unpickling runs
     code chosen by whoever wrote the value.
     """
@@ -431,7 +431,7 @@ class RhapsodyRedisReporter(WorkflowReporter):
             "emitted_at": time.time(),
             "iteration": iteration,
         }
-        # The same JSON as src.aucam_client writes; encoded here so a value
+        # The same JSON as aucam_client writes; encoded here so a value
         # that is not JSON fails in the workflow's own emit() call.
         data = _encode_report(payload)
         wf_id = self._wf_id

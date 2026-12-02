@@ -30,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-from src.aucam import WorkflowReporter
+from aucam import WorkflowReporter
 
 logger = logging.getLogger(__name__)
 
