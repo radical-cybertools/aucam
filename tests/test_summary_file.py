@@ -164,3 +164,14 @@ def test_an_empty_path_is_rejected_when_the_spec_is_built() -> None:
             ],
             summary_path="  ",
         )
+
+
+def test_a_grouped_controller_summary_is_unfolded() -> None:
+    """A controller that groups its numbers must not land as a dict's repr."""
+    text = format_campaign_summary(
+        _outcome(summary={"impress": {"n": 3, "best_progress": 1.0}, "note": "flat"})
+    )
+    assert "    impress:" in text
+    assert "      n                   : 3" in text
+    assert "    note                : flat" in text
+    assert "{" not in text  # no repr of a dict anywhere in the block

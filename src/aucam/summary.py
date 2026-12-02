@@ -52,6 +52,23 @@ def _goal(goal: object) -> str:
     return shown + (f"  ({', '.join(extra)})" if extra else "")
 
 
+def _summary_rows(summary: dict, indent: str = "    ") -> list[str]:
+    """A controller's summary as rows, one level of nesting unfolded.
+
+    A controller that groups its numbers -- ``{"impress": {"n": 3, ...}}`` --
+    would otherwise get one row holding a dict's repr, which is the one place
+    in this block a reader cannot scan.
+    """
+    rows = []
+    for key, value in sorted(summary.items()):
+        if isinstance(value, dict) and value:
+            rows.append(f"{indent}{key}:")
+            rows.extend(_summary_rows(value, indent + "  "))
+        else:
+            rows.append(f"{indent}{key:<20}: {value}")
+    return rows
+
+
 def format_campaign_summary(outcome: CampaignOutcome) -> str:
     """The campaign's outcome as a block of text, ending in a newline."""
     run = {
@@ -125,11 +142,7 @@ def format_campaign_summary(outcome: CampaignOutcome) -> str:
             for t, fields in sorted((outcome.report_issues or {}).items())
         ],
     )
-    _section(
-        lines,
-        "controller summary:",
-        [f"    {k:<20}: {v}" for k, v in sorted((outcome.summary or {}).items())],
-    )
+    _section(lines, "controller summary:", _summary_rows(outcome.summary or {}))
 
     lines.append("=" * WIDTH)
     return "\n".join(lines) + "\n"

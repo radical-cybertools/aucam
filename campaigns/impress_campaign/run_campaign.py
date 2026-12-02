@@ -32,7 +32,6 @@ import argparse
 import asyncio
 import logging
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
@@ -46,6 +45,7 @@ from aucam import (
     CampaignManager,
     CampaignSpec,
     WorkflowConfig,
+    format_campaign_summary,
 )
 
 # Our own logger, not root's: the IMPRESS path under Dragon reconfigures root
@@ -206,7 +206,6 @@ async def run(
         telemetry_checkpoint_dir=gcfg.telemetry.dir or None,
     )
 
-    t0 = time.monotonic()
     try:
         outcome = await cm.run(spec)
     finally:
@@ -214,87 +213,19 @@ async def run(
         for b in backend if isinstance(backend, list) else [backend]:
             if b is not None and hasattr(b, "shutdown"):
                 await b.shutdown()
-    elapsed = time.monotonic() - t0
-
-    _log_outcome(name, outcome, elapsed)
+    _log_outcome(outcome)
 
 
-def _log_outcome(name: str, outcome, elapsed: float) -> None:
-    n_ok = outcome.completed.get("impress", 0)
-    n_cancel = outcome.cancelled.get("impress", 0)
-    n_fail = outcome.failed.get("impress", 0)
-    n_run = n_ok + n_cancel + n_fail
-    cancel_rate = n_cancel / max(1, n_run)
+def _log_outcome(outcome) -> None:
+    """Log the campaign summary: the same text AuCaM writes to --summary.
 
-    lines = [
-        "",
-        "=" * 72,
-        f"  CAMPAIGN SUMMARY  {name}",
-        "=" * 72,
-        f"  exit            : {outcome.exit_reason}",
-        f"  goal reached    : {outcome.goal_reached}",
-        f"  elapsed         : {elapsed:.1f}s",
-        "",
-        f"  workflows run   : {n_run}",
-        f"    completed     : {n_ok}",
-        f"    cancelled     : {n_cancel}  (cancel rate {100 * cancel_rate:.0f}%)",
-        f"    failed        : {n_fail}",
-        f"    budget_cancels: {outcome.budget_cancels}",
-        f"    resource_cancels: {outcome.resource_cancels}",
-        f"    unfit_dropped : {outcome.unfit_dropped}",
-        f"  controller_errors: {outcome.controller_errors}",
-    ]
-
-    if outcome.spent:
-        lines.append("")
-        lines.append("  spent:")
-        for k, v in sorted(outcome.spent.items()):
-            lines.append(f"    {k:<20}: {v:.6f}")
-
-    if outcome.model_usage:
-        lines.append("")
-        lines.append("  model_usage:")
-        for k, v in sorted(outcome.model_usage.items()):
-            lines.append(f"    {k:<20}: {v}")
-
-    # Problems a user would otherwise only find by reading the job log, which
-    # Dragon can swallow: a workflow misreporting, a goal that can never be
-    # reached, and why runs failed.
-    if outcome.failure_examples:
-        lines.append("")
-        lines.append("  failures:")
-        for wf_type, error in sorted(outcome.failure_examples.items()):
-            lines.append(f"    {wf_type:<20}: {error}")
-
-    if outcome.goals_without_data:
-        lines.append("")
-        lines.append("  goals without data:")
-        for metric, why in sorted(outcome.goals_without_data.items()):
-            lines.append(f"    {metric:<20}: {why}")
-
-    if outcome.report_issues:
-        lines.append("")
-        lines.append("  report issues (values dropped or replaced):")
-        for wf_type, fields_ in sorted(outcome.report_issues.items()):
-            counts = ", ".join(f"{k} x{v}" for k, v in sorted(fields_.items()))
-            lines.append(f"    {wf_type:<20}: {counts}")
-
-    s = (outcome.summary or {}).get("impress", {})
-    if s:
-        lines.append("")
-        lines.append("  impress scores:")
-        lines.append(f"    n               : {s.get('n', 0)}")
-        if s.get("best_progress") is not None:
-            lines.append(f"    best_progress   : {s['best_progress']:.3f}")
-            lines.append(f"    avg_progress    : {s.get('avg_progress', 0):.3f}")
-
-    lines.append("=" * 72)
-    for line in lines:
+    One renderer for both, so the console and the file cannot drift apart.
+    The IMPRESS scores come through as the controller's summary, which
+    `ImpressController.get_summary` fills.
+    """
+    logger.info("")
+    for line in format_campaign_summary(outcome).rstrip("\n").split("\n"):
         logger.info(line)
-
-    # AuCaM writes the same facts to CampaignSpec.summary_path (--summary),
-    # so this no longer keeps its own copy: the lines above are the console
-    # view, with the IMPRESS scores spelled out.
 
 
 def _setup_logging(level: int) -> None:
