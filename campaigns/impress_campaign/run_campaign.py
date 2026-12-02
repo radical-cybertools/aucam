@@ -48,6 +48,10 @@ from aucam import (
     WorkflowConfig,
 )
 
+# Our own logger, not root's: the IMPRESS path under Dragon reconfigures root
+# logging, and root's records go with it (see _setup_logging).
+logger = logging.getLogger("impress_campaign")
+
 # ── Campaign spec ──────────────────────────────────────────────────────────────
 
 
@@ -83,7 +87,7 @@ def build_spec(
         reward_fn = impress_reward_fn
     except ImportError:
         # IMPRESS not installed: fall back to manual config (useful for testing)
-        logging.warning(
+        logger.warning(
             "impress_a not importable — falling back to manually configured WorkflowConfig. "
             "Install IMPRESS-A (`pip install -e /path/to/IMPRESS/agent`) for full integration."
         )
@@ -159,7 +163,7 @@ async def _make_backends(gcfg: GlobalConfig, spec_path: str):
         impress_backends = None
     if impress_backends is not None:
         backends = await impress_backends(spec_path)
-        logging.info(
+        logger.info(
             "Execution backends from the IMPRESS spec (its `backend` setting; "
             "--engine=%s only picks the launcher): %s",
             gcfg.engine,
@@ -286,11 +290,40 @@ def _log_outcome(name: str, outcome, elapsed: float) -> None:
 
     lines.append("=" * 72)
     for line in lines:
-        logging.info(line)
+        logger.info(line)
 
     # AuCaM writes the same facts to CampaignSpec.summary_path (--summary),
     # so this no longer keeps its own copy: the lines above are the console
     # view, with the IMPRESS scores spelled out.
+
+
+def _setup_logging(level: int) -> None:
+    """Send every log line to stderr, and keep it there.
+
+    stderr is what Slurm writes to the job's output file (delta_sbatch.sh asks
+    for one file, so stdout and stderr land together).  The catch is that the
+    IMPRESS path under Dragon calls ``logging.basicConfig(force=True)`` of its
+    own, which closes root's handlers and takes AuCaM's lines and ours with
+    them -- the run then ends with no record of what the campaign did.  A
+    handler on a named logger is not root's to close, so these three keep
+    their own and stop propagating; root is still configured for everyone
+    else (asyncflow, rhapsody), and loses nothing of ours when it is reset.
+    """
+    fmt = logging.Formatter(
+        "%(asctime)s  %(levelname)-7s  %(name)-30s  %(message)s", datefmt="%H:%M:%S"
+    )
+    root = logging.StreamHandler(sys.stderr)
+    root.setFormatter(fmt)
+    logging.basicConfig(level=level, handlers=[root], force=True)
+
+    for name in ("aucam", "impress_a", "impress_campaign"):
+        own = logging.getLogger(name)
+        own.setLevel(level)
+        if not own.handlers:
+            handler = logging.StreamHandler(sys.stderr)
+            handler.setFormatter(fmt)
+            own.addHandler(handler)
+        own.propagate = False  # it has its own handler: root would duplicate it
 
 
 def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.ArgumentParser:
@@ -404,14 +437,7 @@ def main() -> None:
     if args.spending_gpu_hours is not None:
         ccfg.budget.spending["gpu_hours"] = args.spending_gpu_hours
 
-    log_level = logging.DEBUG if gcfg.verbose else logging.INFO
-    logging.basicConfig(
-        level=log_level,
-        format="%(asctime)s  %(levelname)-7s  %(name)-30s  %(message)s",
-        datefmt="%H:%M:%S",
-    )
-    logging.getLogger("aucam").setLevel(log_level)
-    logging.getLogger("impress_a").setLevel(log_level)
+    _setup_logging(logging.DEBUG if gcfg.verbose else logging.INFO)
 
     asyncio.run(run(gcfg, ccfg, args.spec, args))
 

@@ -2,16 +2,16 @@
 #
 # IMPRESS AuCaM Campaign — Delta HPC
 #
-# Usage — submit from this folder (the --output/--error paths below are relative
-# to the folder you submit from):
+# Usage — submit from this folder (the --output path below is relative to the
+# folder you submit from):
 #
 #   GPU smoke test (delta-small-molecule-smoke.yaml, ENGINE=dragon, the default):
 #     export WORK_DIR=<your_work_dir>
 #     export SBATCH_ACCOUNT=<project>-delta-gpu
 #     export IMPRESS_SPEC=<path>/campaigns/delta-small-molecule-smoke.yaml
 #     cd $WORK_DIR/campaign_manager/campaigns/impress_campaign
-#     mkdir -p logs
-#     sbatch delta_sbatch.sh
+#     ./delta_sbatch.sh          # makes logs/ and submits; `sbatch delta_sbatch.sh`
+#                                # works too, but then `mkdir -p logs` first
 #
 #   CPU mock test (mock-small-molecule-binding.yaml, ENGINE=concurrent):
 #     export WORK_DIR=<your_work_dir>
@@ -19,6 +19,7 @@
 #     export IMPRESS_SPEC=<path>/campaigns/mock-small-molecule-binding.yaml
 #     export ENGINE=concurrent
 #     cd $WORK_DIR/campaign_manager/campaigns/impress_campaign
+#     mkdir -p logs
 #     sbatch --partition=cpu --gpus-per-node=0 --mem=16G delta_sbatch.sh
 #
 #   E-mail when the job ends: sbatch --mail-user=<you> --mail-type=END,FAIL ...
@@ -39,10 +40,20 @@
 #SBATCH --mem=0
 #SBATCH --time=02:00:00
 #SBATCH --job-name=aucam_impress
+# One file for the whole job: without --error Slurm sends stderr to --output
+# too, and the campaign's own logs go to stderr.  Slurm opens this file before
+# the script runs, so logs/ has to exist at submit time -- see the guard below.
 #SBATCH --output=logs/impress_%j.out
-#SBATCH --error=logs/impress_%j.err
 
 set -euo pipefail
+
+# Submitted with `sbatch delta_sbatch.sh`, Slurm has already opened the output
+# file by now and a missing logs/ has failed the job with nothing written.  Run
+# directly (`./delta_sbatch.sh`) and this makes the directory and submits.
+if [[ -z "${SLURM_JOB_ID:-}" ]]; then
+    mkdir -p logs
+    exec sbatch "$0" "$@"
+fi
 
 ENGINE="${ENGINE:-dragon}"  # GPU default; set ENGINE=concurrent for CPU/mock runs
 
