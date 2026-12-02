@@ -70,12 +70,19 @@ else
     # Dragon only: BUILD_SMARTREDIS defaults ON and wants smartredisConfig.cmake,
     # which Delta has not got -- and AuCaM reaches Redis through Rhapsody, never
     # through radex.  Tests and examples are not ours to build either.
+    #
+    # ENABLE_PYTHON=OFF: that block runs find_package(Python3), and Delta's
+    # system CMake is older than python 3.13, so it rejects the VE's
+    # interpreter as the "wrong version".  It would pip-install the client
+    # non-editable anyway; the editable install below is the one we want, and
+    # the headers it needs (build_config.hpp) come with the C++ install.
     cmake -S "${RADEX_REPO}" -B "${RADEX_REPO}/build" \
           -DCMAKE_INSTALL_PREFIX="${RADEX_REPO}/install" \
           -DBUILD_DRAGON=ON \
           -DBUILD_SMARTREDIS=OFF \
           -DBUILD_TESTS=OFF \
-          -DBUILD_EXAMPLES=OFF || {
+          -DBUILD_EXAMPLES=OFF \
+          -DENABLE_PYTHON=OFF || {
         echo "radex cmake configure failed — nothing was installed." >&2
         exit 1
     }
