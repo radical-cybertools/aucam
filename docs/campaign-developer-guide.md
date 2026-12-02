@@ -103,7 +103,7 @@ reason is then gone for the whole run. Set `CampaignSpec.summary_path` and the
 same facts are written to a file as well:
 
 ```python
-CampaignSpec(..., summary_path=".")        # ./<campaign>_summary.txt
+CampaignSpec(..., summary_path=".")  # ./<campaign>_summary.txt
 CampaignSpec(..., summary_path="out/run.txt")
 ```
 
