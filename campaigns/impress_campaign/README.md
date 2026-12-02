@@ -29,8 +29,9 @@ sbatch delta_sbatch.sh
 | `run_campaign.py` | Entry point — builds the AuCaM `CampaignSpec` and runs it |
 | `controller.py` | `ImpressController` — goal tracking, live score logging, budget monitor |
 | `config.py` | Dataclasses + YAML loaders for `GlobalConfig` / `CampaignConfig` |
-| `campaign_configs/campaign.yaml` | Campaign defaults (goal, budget, spending limits) |
-| `campaign_configs/global.yaml` | Engine / telemetry defaults |
+| `campaign_configs/campaign.yaml` | Campaign defaults (goal, budget, spending limits), used for a local run |
+| `campaign_configs/campaign_hpc.yaml` | The same for a Delta node — `delta_sbatch.sh` picks it when `SLURM_JOB_ID` is set |
+| `campaign_configs/global.yaml` | Engine / telemetry defaults (the engine picks the launcher; the backends come from the IMPRESS spec) |
 | `delta_env_setup.sh` | Create the VE on Delta (run once) |
 | `delta_sbatch.sh` | Slurm job script |
 

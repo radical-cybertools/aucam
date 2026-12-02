@@ -72,6 +72,10 @@ is what a run has left when its log is gone.
 | `campaign_configs/global.yaml` | Global defaults; `--verbose` and `--telemetry-dir` override at runtime |
 | `campaign_configs/campaign.yaml` | Small-scale run parameters (local dev) |
 | `campaign_configs/campaign_hpc.yaml` | Full-scale run parameters (SLURM) |
+| `campaign_configs/campaign_overuse.yaml` | One workflow type ignores its spending limit, so AuCaM cancels it at the limit: `--campaign-config campaign_configs/campaign_overuse.yaml` |
+
+A key the campaign does not read is logged as a `[CONFIG] … ignored`
+warning, so a misspelt setting says so instead of silently doing nothing.
 
 Key knobs in `campaign.yaml` / `campaign_hpc.yaml`:
 

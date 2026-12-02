@@ -19,7 +19,7 @@ Usage
     # HPC with Dragon and telemetry:
     python run_campaign.py \\
         --spec path/to/spec.yaml \\
-        --global-config campaign_configs/global_hpc.yaml \\
+        --global-config campaign_configs/global.yaml \\
         --engine dragon --verbose \\
         --telemetry-dir /path/to/tel
 
