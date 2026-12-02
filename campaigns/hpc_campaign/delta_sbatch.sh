@@ -96,7 +96,7 @@ source "${VE}/bin/activate"
 # campaign as a data-backend ImportError.
 RADEX_REPO="${RADEX_REPO:-${WORK_DIR}/radex}"
 DRAGON_LIB_DIR="$(python -c 'import dragon, os; print(os.path.join(os.path.dirname(dragon.__file__), "lib"))' 2>/dev/null || true)"
-export LD_LIBRARY_PATH="${RADEX_REPO}/install/lib64:${DRAGON_LIB_DIR}:${LD_LIBRARY_PATH:-}"
+export LD_LIBRARY_PATH="${RADEX_REPO}/install/lib64:${RADEX_REPO}/install/lib:${DRAGON_LIB_DIR}:${LD_LIBRARY_PATH:-}"
 
 if [ "${ENGINE}" = "dragon" ]; then
     dragon-config add --ofi-runtime-lib="${FAB_LIB}"
