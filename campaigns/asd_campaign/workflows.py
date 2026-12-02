@@ -27,6 +27,7 @@ import logging
 import math
 import os
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -395,11 +396,101 @@ def make_design_block(
     return design
 
 
+def write_label_records(
+    store_root: str,
+    best: dict[str, Any],
+    *,
+    design_campaign_id: str,
+    node_id: str,
+    label_dir: str,
+    protocol: str = "",
+    source_job_id: str = "",
+) -> list[dict[str, Any]]:
+    """Every measured quantity in `best` that has a property to supersede, as `LabelRecord`s.
+
+    **This is the link that was missing** (backlog 127). The campaign wrote `records.jsonl`
+    and the three ROME trainers read `LabelCorpus(label_root, model_id)`, which wraps
+    `asteer.labels.LabelQueue` — so nothing the campaign produced could be trained on, and
+    "ROME is the only publisher" would have meant ROME publishing nothing. `grep` for
+    `asteer.labels` under `campaign_manager` was zero hits before this.
+
+    **One record per METRIC, not one per label run, and not one for the composite.**
+    `asteer.labels_workflow.PROPERTY_FOR_METRIC` is the only place the correspondence between
+    what a tool reports and what it supersedes is written: `dg_abfe` -> `dg_corrected`,
+    `preorg_rmsd`/`rotamer_entropy`/`ligand_rmsf` each to themselves. So one MD run yields up
+    to three records and one ABFE run yields one, which is CON-7's "one `LabelRecord` feeds
+    both corpora" at the granularity the corpora actually filter on
+    (`LabelRecord.property_name`). The campaign's own composite score is NOT written: it has
+    no property to supersede, and a row claiming to be a measurement of `induced_fit_risk`
+    would be a row no trainer declares a target for.
+
+    **A metric with no property is skipped, not written under a guessed name.** That is
+    `UningestableMetric`'s whole reason for existing, and a zero or a renamed row is how a
+    corpus acquires a column nobody can account for.
+
+    **`node_id` is the design WORKFLOW's id, which is the finest identity this path has**, and
+    the limitation is worth stating: the label chain runs over one design campaign's whole
+    output directory, so the label is about that design run rather than about one node inside
+    it. It is the same reason `MeasurementBridge` cannot be used here — it supersedes a
+    `Property` on a node of the design tree, and this process holds neither that tree nor the
+    plane that owns it. The `__superseded` key the tracker calls half of "done" still wants
+    one plane over both.
+
+    `label_id` is `<design workflow>-<metric>`, **deterministic on purpose, and the store is
+    what enforces it**: `LabelStore.write` refuses an id it already holds -- *"the store is a
+    corpus, so a second copy would weight one measurement twice"*. So a re-labelled design is
+    recorded as a duplicate and NOT as a failure: AuCaM retries a transient workflow failure,
+    and a retry that raised here would read as a wiring fault in the log for a measurement that
+    is already safely in the corpus. ROME's `DataConfig(dedup_key=_label_id)` keys on the same
+    field one layer down.
+    """
+    from asteer.contracts import LabelRecord  # noqa: PLC0415
+    from asteer.labels import LabelQueue, LabelStoreError  # noqa: PLC0415
+    from asteer.labels_workflow import PROPERTY_FOR_METRIC  # noqa: PLC0415
+
+    queue = LabelQueue(store_root)
+    written: list[dict[str, Any]] = []
+    for metric in sorted(best):
+        mapped = PROPERTY_FOR_METRIC.get(metric)
+        if mapped is None:
+            continue
+        value = best[metric]
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            continue
+        name, kind, unit = mapped
+        record = LabelRecord(
+            label_id=f"{node_id}-{metric}",
+            kind=kind,
+            design_campaign_id=design_campaign_id,
+            node_id=node_id,
+            property_name=name,
+            value=float(value),
+            produced_at=datetime.now(UTC).isoformat(),
+            units=unit,
+            protocol=protocol,
+            source_job_id=source_job_id or None,
+            metadata={"label_dir": label_dir, "reported_as": metric},
+        )
+        try:
+            seq = queue.write(record)
+        except LabelStoreError:
+            if not queue.store.contains(record.label_id):
+                raise
+            written.append({"seq": None, "label_id": record.label_id,
+                            "property_name": name, "value": record.value,
+                            "duplicate": True})
+            continue
+        written.append({"seq": seq, "label_id": record.label_id,
+                        "property_name": name, "value": record.value})
+    return written
+
+
 def make_label_block(
     spec_path: str,
     run_root: str,
     corpus_dir: str,
     *,
+    label_store: str = "",
     input_param: str,
     score_key: str,
     composite: dict[str, Any] | None = None,
@@ -490,6 +581,35 @@ def make_label_block(
             },
         )
         extra.update({"score": record["score"], "record_id": record["id"]})
+        # THE DURABLE HALF, and the only thing a trainer can read (backlog 127). Written
+        # AFTER the corpus row and before the final report, so a crash between them leaves a
+        # campaign row with no label rather than a label with no campaign row: the first is
+        # recoverable by re-labelling and the second would train ROME on a design the
+        # campaign has no record of. Failures are logged and do not fail the label: the
+        # measurement happened, and losing it to a bad path is a wiring problem the next
+        # cycle's log should name rather than an outcome that discards a GPU-hour of MD.
+        if label_store:
+            try:
+                extra["labels"] = write_label_records(
+                    label_store,
+                    dict(digest.best),
+                    design_campaign_id=Path(design_dir).name,
+                    node_id=str(ctx.get("design_wf") or spec.campaign_id),
+                    label_dir=str(Path(run_root) / spec.campaign_id),
+                    protocol=spec_path,
+                    source_job_id=os.environ.get("SLURM_JOB_ID", ""),
+                )
+                log.info("label: wrote %d LabelRecord(s) to %s",
+                         len(extra["labels"]), label_store)
+            except Exception as exc:  # noqa: BLE001 -- see above
+                extra["label_store_error"] = f"{type(exc).__name__}: {exc}"
+                log.error("label: could not write LabelRecords to %s: %s", label_store, exc)
+        else:
+            log.warning(
+                "label: no label store configured, so this measurement reaches no trainer -- "
+                "the three ROME corpora read an `asteer.labels` queue and `records.jsonl` is "
+                "not one (backlog 127)"
+            )
         # One more report so the controller sees the score it has to judge.
         await sink.report(mgr.observe().digest(status="stopped"))
         log.info("label: design %s scored %.4f on %s", record["id"], record["score"], score_key)

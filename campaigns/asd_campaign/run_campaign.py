@@ -1,18 +1,27 @@
-"""Run the ASD prototype campaign: design -> label -> ROME fine-tune -> promote.
+"""Run the ASD campaign: design -> label -> promote what a trainer published.
 
-    # laptop, nothing real: IMPRESS's mock chain and a fake training round
+    # laptop, nothing real: IMPRESS's mock chain
     python run_campaign.py \
         --design-spec $WORK_DIR/IMPRESS/agent/campaigns/mock-small-molecule-binding.yaml \
         --label-spec  $WORK_DIR/IMPRESS/agent/campaigns/mock-small-molecule-binding.yaml \
-        --train-impl fake
+        --label-store _asd/labels
 
     # Delta
     python run_campaign.py \
         --design-spec $WORK_DIR/IMPRESS/agent/campaigns/delta-small-molecule.yaml \
         --label-spec  $WORK_DIR/IMPRESS/agent/campaigns/delta-label.yaml
 
-AuCaM owns the engine and passes it to every workflow (`flow=`), which is what
-lets ROME submit its training round to the same engine — see README.md.
+~~design -> label -> ROME fine-tune -> promote~~ -- **struck 2026-12-02, backlog 127**: this
+campaign declares two workflows and no training round. It writes `LabelRecord`s into the
+`asteer.labels` queue at `--label-store`, and
+`ROME/examples/impress/small_molecule_binding/run_asd_surrogates_rome.py` -- a resident
+service with three `rome.Manager`s over one engine -- consumes them and publishes
+**unpromoted** versions through `asteer.registry`. The controller's job with a model is to
+promote one, which it does through `asteer.promotion.decide` and a `PromotionDecision`
+(EIII.2). **Starting that service beside this campaign is a `delta_sbatch.sh` question and is
+HPC-only** (backlog 129).
+
+AuCaM owns the engine and passes it to every workflow (`flow=`) — see README.md.
 """
 
 from __future__ import annotations
@@ -43,7 +52,6 @@ from controller import AsdPolicy  # noqa: E402
 from workflows import (  # noqa: E402
     make_design_block,
     make_label_block,
-    make_train_block,
     validate_label_wiring,
 )
 
@@ -129,7 +137,16 @@ def _promotion_policy(cfg: dict[str, Any], run_root: str) -> dict[str, str]:
     """
     block = cfg.get("promotion")
     if not block:
-        return {}
+        # REQUIRED SINCE BACKLOG 127, where it was optional one episode ago. Promoting is now
+        # the only thing this controller does with a model -- it does not train and it does
+        # not trial -- so a config that cannot name one is a campaign that will design, label
+        # and promote nothing, which is 112's failure wearing a different hat.
+        raise ValueError(
+            "the campaign config has no `promotion` block, and since backlog 127 promoting is "
+            "the only thing this controller does with a model: it declares no train workflow. "
+            "Name `promotion.model_id` (one of asteer.promotion.PROPERTIES_FOR_MODEL) and, if "
+            "it is not <run_root>/registry, `promotion.registry_root`."
+        )
     if not isinstance(block, dict):
         raise ValueError("`promotion` in the campaign config has to be a mapping")
     model_id = str(block.get("model_id") or "").strip()
@@ -153,7 +170,9 @@ def _promotion_policy(cfg: dict[str, Any], run_root: str) -> dict[str, str]:
 def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
     wf = cfg.get("workflows") or {}
     interval = float(cfg.get("report_interval_s", 30.0))
-    rome_cfg = cfg.get("rome") or {}
+    # ~~rome_cfg~~ -- the `rome:` block sized the training round this campaign no longer
+    # runs (backlog 127). The numbers it held now belong to the resident service, which
+    # reads them from its own environment ($ASD_MIN_SAMPLES_*, $ASD_TRAIN_GPUS_*).
 
     def workflow(name: str, block: Any) -> WorkflowConfig:
         own = dict(wf.get(name) or {})
@@ -217,6 +236,7 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
         args.label_spec,
         args.run_root,
         args.corpus,
+        label_store=args.label_store,
         input_param=input_param,
         score_key=score_key,
         composite=score_composite,
@@ -224,19 +244,14 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
         guard=not args.no_guard,
         report_interval_s=interval,
     )
-    train = make_train_block(
-        args.corpus,
-        args.checkpoints,
-        impl=args.train_impl,
-        min_records=int((cfg.get("policy") or {}).get("min_records", 8)),
-        train_seconds=float(rome_cfg.get("train_seconds", 5.0)),
-        gpus=int(rome_cfg.get("gpus", 1)),
-        # None lets the block derive it from `train_seconds`.  Set it in the
-        # config only when a real trainer's round is longer than that allows.
-        round_timeout_s=(
-            float(rome_cfg["round_timeout_s"]) if "round_timeout_s" in rome_cfg else None
-        ),
-    )
+    # ~~train = make_train_block(...)~~ -- REMOVED 2026-12-02 by backlog 127, the user's
+    # option 2. This campaign no longer trains: the round published a checkpoint directory
+    # rather than a `ModelManifest`, so the promotion gate EIII.2 wired in had nothing to
+    # read, and the publisher is
+    # `ROME/examples/impress/small_molecule_binding/run_asd_surrogates_rome.py` -- three
+    # `rome.Manager`s over one engine, consuming the `asteer.labels` queue this campaign now
+    # writes. `make_train_block` itself is kept in `workflows.py`: it is how a laptop test
+    # drives a ROME round, and deleting it is a separate change from not declaring it here.
 
     return CampaignSpec(
         name=args.name,
@@ -255,7 +270,7 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
                          "score_direction": score_direction,
                          **_promotion_policy(cfg, args.run_root)})
         ),
-        workflows=[workflow("design", design), workflow("label", label), workflow("train", train)],
+        workflows=[workflow("design", design), workflow("label", label)],
         policy_interval_s=float(cfg.get("policy_interval_s", 5.0)),
         shutdown_timeout_s=float(cfg.get("shutdown_timeout_s", 300.0)),
         checkpoint_dir=args.checkpoint_dir,
@@ -292,16 +307,19 @@ async def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--name", default="asd-prototype")
     ap.add_argument("--run-root", default="_asd/runs", help="where IMPRESS runs land")
     ap.add_argument("--corpus", default="_asd/corpus", help="records.jsonl lives here")
+    # THE STORE THE TRAINER READS, and it is not the corpus above (backlog 127).
+    # `records.jsonl` is this campaign's own provenance of labelled designs; the three ROME
+    # surrogates read `LabelCorpus(root, model_id)` over an `asteer.labels` queue. Defaults to
+    # $ASD_REGISTRY_ROOT's sibling convention -- `run_asd_surrogates_rome.py` reads
+    # $ASD_LABEL_ROOT -- so one export makes both sides agree.
+    ap.add_argument("--label-store", default=os.environ.get("ASD_LABEL_ROOT", ""),
+                    help="asteer.labels queue the ROME surrogates consume ($ASD_LABEL_ROOT)")
     ap.add_argument("--checkpoints", default="_asd/checkpoints")
     ap.add_argument(
         "--checkpoint-dir", default="_asd/aucam_ckpt", help="AuCaM's own checkpoint, for restart"
     )
-    ap.add_argument(
-        "--train-impl",
-        choices=("rome", "fake"),
-        default="rome",
-        help="'fake' writes a checkpoint without importing ROME (no Dragon)",
-    )
+    # ~~--train-impl~~ -- gone with the training round (backlog 127). `workflows
+    # .make_train_block(impl=...)` still takes it; nothing in this campaign calls it.
     ap.add_argument("--model", default="D", help="IMPRESS-A control model")
     ap.add_argument("--no-guard", action="store_true")
     ap.add_argument("-v", "--verbose", action="store_true")

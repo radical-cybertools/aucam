@@ -91,21 +91,11 @@ def _stubs(corpus: Path, runs: Path, seen: list[dict]):
     return design, label
 
 
-def _run(tmp_path: Path, seen: list[dict], **policy_kw):
-    corpus, runs, ckpt = tmp_path / "corpus", tmp_path / "runs", tmp_path / "ckpt"
+def _run(tmp_path: Path, seen: list[dict], *, spending: float = 3.0, **policy_kw):
+    corpus, runs = tmp_path / "corpus", tmp_path / "runs"
     design, label = _stubs(corpus, runs, seen)
-    kw = {
-        "design_in_flight": 2,
-        "min_records": 3,
-        "trial_n": 2,
-        "goal_promotions": 1,
-        "max_train_launches": 2,
-        **policy_kw,
-    }
+    kw = {"design_in_flight": 2, "goal_promotions": 1, **policy_kw}
     policy = asd_controller.AsdPolicy(**kw)
-    train = asd_workflows.make_train_block(
-        str(corpus), str(ckpt), impl="fake", min_records=3, train_seconds=0.0, gpus=0
-    )
     controller = asd_controller.AsdController(policy)
 
     def wf(name, block):
@@ -123,10 +113,15 @@ def _run(tmp_path: Path, seen: list[dict], **policy_kw):
             capacity={"cpus": 8},
             max_concurrent_workflows=4,
             max_concurrency_per_workflow=1,
-            spending={"cpu_hours": 50.0},
+            # Bounded by SPENDING since backlog 127: `goal_promotions` is the only internal
+            # end left and `AsdController` promotes nothing -- `judge_promotion` is an empty
+            # hook in the base. So the budget is what stops these runs, as it stops the real
+            # one.
+            spending={"cpu_hours": spending},
         ),
         controller=controller,
-        workflows=[wf("design", design), wf("label", label), wf("train", train)],
+        # TWO workflows: no training round (backlog 127).
+        workflows=[wf("design", design), wf("label", label)],
         policy_interval_s=0.02,
         shutdown_timeout_s=5.0,
     )
@@ -134,53 +129,50 @@ def _run(tmp_path: Path, seen: list[dict], **policy_kw):
     return outcome, controller
 
 
-def test_a_candidate_is_trialled_and_promoted_when_it_designs_better(tmp_path):
+# ~~test_a_candidate_is_trialled_and_promoted_when_it_designs_better~~
+# ~~test_a_promoted_model_reaches_designs_launched_afterwards~~
+# ~~test_a_candidate_under_the_target_is_rejected~~
+#
+# **Retired 2026-12-02 by backlog 127**, the user's option 2, and retired rather than adapted
+# because all three described a machine that no longer exists: no training round, so no
+# candidate; no trial, so nothing to trial it against; no `target_score`, so no bar. The
+# promotion they asserted was a sticky message carrying a checkpoint PATH, which CON-6 says is
+# not a promotion -- `tests/test_promotion_handler.py` tests promotion now, over a real
+# registry pointer.
+#
+# What they covered and is not lost: a design's output reaching a label launch is the test
+# below; the sticky message reaching a design launched afterwards is
+# `test_the_consumer_finds_the_announcement_under_any_model_name` in the handler's file. What
+# IS lost is the `records.consumed` assertion -- only the retired train block ever wrote that
+# file, and the three ROME corpora keep their own `Consumed` sets now (CON-7).
+
+
+def test_every_design_is_labelled_and_the_corpus_grows(tmp_path):
+    """The two workflows this campaign still has, end to end on a real `CampaignManager`.
+
+    One phase: designs are launched up to `design_in_flight`, every finished design is
+    labelled, and the run ends on its budget rather than on a launch cap (backlog 127).
+    """
     seen: list[dict] = []
     outcome, controller = _run(tmp_path, seen)
 
-    assert outcome.goal_reached and outcome.exit_reason == "goals_satisfied"
-    assert controller.promotions == 1 and controller.rejected == 0
-    # The trial ran the candidate, and only the candidate.
-    trial = [d for d in seen if d["tag"] == "trial"]
-    assert len(trial) == 2 and {d["version"] for d in trial} == {1}
-    # Collecting designs before it ran the base model.
-    assert {d["version"] for d in seen if d["tag"] == "collect"} == {0}
-    # The promoted model is the trialled one, and the bar was the trial's own mean.
-    assert controller.current_model["version"] == 1
-    assert controller.baseline == 0.7
-    # The round consumed the records it trained on, and only those: labels that
-    # landed while it ran (the trial's own among them) are left for the next one.
-    corpus = str(tmp_path / "corpus")
-    used = records.consumed_ids(corpus)
-    assert len(used) == 3
-    assert not used & {str(r["id"]) for r in records.unconsumed(corpus)}
+    assert outcome.exit_reason != "controller_failed"
+    assert controller.labels_written >= 1, outcome.summary
+    assert controller.labels_written == len(controller.scores)
+    assert {d["tag"] for d in seen} == {"collect"}, "there is no trial tag any more"
+    assert len(records.unconsumed(str(tmp_path / "corpus"))) == controller.labels_written
+    # The base controller promotes nothing: `judge_promotion` is an empty hook, and the gate
+    # and the registry are `SteeringController`'s.
+    assert controller.promotions == 0 and controller.current_model is None
 
 
-def test_a_promoted_model_reaches_designs_launched_afterwards(tmp_path):
-    """The sticky message: a design launched after the promotion gets it in context."""
-    seen: list[dict] = []
-    outcome, controller = _run(tmp_path, seen, goal_promotions=2, max_train_launches=3)
-
-    assert controller.promotions == 2, controller.get_summary()
-    assert outcome.goal_reached
-    # After the first promotion, collecting designs run v1 without being told again.
-    assert any(d["tag"] == "collect" and d["version"] == 1 for d in seen)
-    # And the second candidate was trialled on top of it.
-    assert any(d["tag"] == "trial" and d["version"] == 2 for d in seen)
-
-
-def test_a_candidate_under_the_target_is_rejected(tmp_path):
-    """An absolute bar nothing can clear: the candidate is discarded, not promoted."""
-    seen: list[dict] = []
-    outcome, controller = _run(tmp_path, seen, target_score=0.99, max_train_launches=1)
-
-    assert controller.promotions == 0 and controller.rejected == 1
-    assert not outcome.goal_reached
-    assert controller.current_model is None
-    assert outcome.exit_reason == "controller_terminate"
-
-
-# ── The label wiring, refused at load (backlog 112) ──────────────────────────
+def test_the_base_controller_has_no_training_state_left(tmp_path):
+    """Asserted over the controller rather than over the spec, because a campaign that
+    declared `train` and never launched it would pass a spec check and not this."""
+    _outcome, controller = _run(tmp_path, [])
+    summary = controller.get_summary()
+    assert "train_launches" not in summary and "phase" not in summary
+    assert not hasattr(controller, "candidate") and not hasattr(controller, "train_launches")
 
 
 LABEL_SPEC = """
@@ -318,47 +310,27 @@ def test_the_shipped_campaign_config_is_still_refused_and_only_on_its_budget():
 # ── The promotion comparison, in the score's own direction ───────────────────
 
 
-def _judged(direction: str, baseline: float, trial: list[float], **policy_kw):
-    """`_judge` alone, with a baseline and a trial mean put there by hand."""
-    policy = asd_controller.AsdPolicy(score_direction=direction, **policy_kw)
-    c = asd_controller.AsdController(policy)
-    c.baseline, c.trial_scores = baseline, list(trial)
-    c.candidate = {"path": "ckpt", "version": 2}
-    res = SimpleNamespace(messages=[], launch_requests=[], terminate=False)
-    c._judge(res)
-    return c
-
-
-def test_a_minimize_label_promotes_the_lower_trial_mean():
-    """Every objective in both label specs is `direction: minimize`, and this promoted
-    on `got >= bar` - so a candidate that made designs WORSE was promoted (112)."""
-    better = _judged("minimize", baseline=1.0, trial=[0.8, 0.8])
-    assert better.promotions == 1 and better.baseline == 0.8
-
-    worse = _judged("minimize", baseline=1.0, trial=[1.2, 1.2])
-    assert worse.promotions == 0 and worse.rejected == 1
-
-
-def test_the_same_trial_goes_the_other_way_under_maximize():
-    """The default, and what the code did before: nothing changes for a maximize score."""
-    assert _judged("maximize", baseline=1.0, trial=[1.2, 1.2]).promotions == 1
-    assert _judged("maximize", baseline=1.0, trial=[0.8, 0.8]).rejected == 1
-
-
-def test_a_minimize_margin_demands_rather_than_concedes():
-    """The margin is a DEMAND. Added to a minimize baseline it would promote anything
-    worse by less than the margin, which is the second half of the same defect."""
-    equal = _judged("minimize", baseline=1.0, trial=[1.0], promote_margin=0.1)
-    assert equal.rejected == 1, "equal to the baseline does not clear a demanded margin"
-    assert _judged("minimize", baseline=1.0, trial=[0.85], promote_margin=0.1).promotions == 1
-
-
-def test_an_absolute_target_is_compared_in_the_scores_direction():
-    assert _judged("minimize", baseline=None, trial=[0.4], target_score=0.5).promotions == 1
-    assert _judged("minimize", baseline=None, trial=[0.6], target_score=0.5).rejected == 1
-
-
-# ── The composite corpus score (backlog 115) ─────────────────────────────────
+# ~~_judged, test_a_minimize_label_promotes_the_lower_trial_mean,
+#   test_the_same_trial_goes_the_other_way_under_maximize,
+#   test_a_minimize_margin_demands_rather_than_concedes,
+#   test_an_absolute_target_is_compared_in_the_scores_direction~~
+#
+# **Retired 2026-12-02 by backlog 127.** All four drove `AsdController._judge` and
+# `_trial_verdict`, and both went with the trial: a promotion is no longer a comparison this
+# controller makes.
+#
+# **The property they pinned is 112's and is not lost.** "Is this version better than the one
+# it replaces, in the score's own direction, by a margin that DEMANDS rather than concedes" is
+# `asteer.promotion`'s effect-size rule, read off a `ModelManifest` against its parent -- a
+# comparison of held-out metrics rather than of two sets of designs, and made before any GPU is
+# spent. `asteer/tests/test_promotion_gate.py` is where that lives, and backlog 128 is the
+# measurement it is still waiting for.
+#
+# `score_direction` is still read, and still by this controller: `SteeringController
+# ._lineage_ess` negates the score for a `minimize` campaign before exponentiating it, because
+# `asteer.fk` up-weights large rewards and the raw score would weight the WORST lineages
+# heaviest. `tests/test_steering_seam.py::test_the_ess_reward_carries_the_scores_direction` is
+# that test -- the same sign error one layer along.
 
 
 #: `campaign.yaml`'s declared scale: K4's measured centres, and ranges that are NOT its

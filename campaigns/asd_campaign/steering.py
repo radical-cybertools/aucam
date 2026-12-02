@@ -1,18 +1,25 @@
 """SteeringController — the outer loop's seam, which awaits and decides nothing new.
 
-`AsdController` is a four-phase machine driven by `decide(obs)`, a synchronous call.
+`AsdController` is a ~~four-phase~~ **one-phase** machine driven by `decide(obs)`, a
+synchronous call (backlog 127 took the training round and the trial out of it).
 Everything the outer loop still owes the project needs to *await* something first: a
-promotion gate that asks a model (EIII.2), an FK resampling step that scores lineages
+promotion gate that asks a model (EIII.2, landed), an FK resampling step that scores lineages
 against the promoted surrogate (EIII.3), an acquisition dispatcher that replaces the
 scripted one (EIII.4).  AuCaM already has the hook for that — `decide_async`
 (`src/aucam/controller.py:274`, dispatched at `src/aucam/campaign.py:2545`) — so this is a
 subclass over a working machine rather than a new controller.
 
-**This episode's whole content is that the seam decides nothing.**  `decide_async` awaits
+**EIII.1's whole content was that the seam decides nothing.**  `decide_async` awaits
 `advise()`, records what it said, and then returns `self.decide(obs)` — the inherited phase
-machine, unchanged.  `advise()` returns None.  A test asserts the equality rather than an
+machine, unchanged.  `advise()` returns None, and a test asserts the equality rather than an
 absence: for the same observation and the same state, this controller's decisions equal
 `AsdController`'s.
+
+**EIII.2 added the one thing it does decide: whether to promote.**  Not by overriding `decide`
+— that would make the equality above untestable rather than false — but by filling the
+`judge_promotion` hook the phase machine calls, which the base leaves empty. So the seam still
+launches what the phase machine launches, and it is the only class that moves a registry
+pointer.
 
 **Why the await is bounded here and not by `decide_timeout_s`.**  AuCaM's backstop works,
 but read what it falls back TO: `_decide` calls `CampaignController.decide(ctrl, obs)` —
@@ -34,12 +41,13 @@ scalar, since `_check_goals` does `obs.get(goal.metric)` and compares with `<=`/
                                    design workflows.  Not the front: `CampaignObservation
                                    .digest()` drops `pareto_front` deliberately, so the
                                    nodes never cross the process boundary.
-    model_version, rounds_completed, unconsumed_records, labelled_designs
-                                   the trainer's state, from this controller's own
-                                   bookkeeping and the train block's reported metrics.
-                                   NOT from `rome.Manager`: `_rome_round` builds one inside
-                                   the train task and stops it in a `finally`, so no
-                                   resident manager exists to ask.
+    model_version, labels_written, labelled_designs
+                                   what this campaign has promoted and produced, from its own
+                                   bookkeeping.  ~~rounds_completed, unconsumed_records~~ went
+                                   with the training round (127): this campaign does not
+                                   train, and "unconsumed" is three numbers now -- one
+                                   `Consumed` set per ROME corpus (CON-7) -- none of which is
+                                   the campaign's to report.
     lineage_ess                    `asteer.fk` over the label scores, one lineage per
                                    labelled design.
     label_budget_remaining         what a NEW label could reserve: `limit - projected`,
@@ -59,11 +67,12 @@ import logging
 import math
 import uuid
 from datetime import UTC, datetime
+from statistics import mean
 from typing import Any
 
 from src.aucam import PolicyResult, WorkflowMessage
 
-from controller import COLLECT, DESIGN, TRAIN, AsdController
+from controller import DESIGN, AsdController
 
 log = logging.getLogger(__name__)
 
@@ -112,6 +121,10 @@ class SteeringController(AsdController):
         #: *reached* is a claim about AuCaM's dispatch, so it is counted rather than
         #: assumed.
         self.async_cycles = 0
+        #: The registry state the last judgement was made against, so a cycle that finds
+        #: nothing new records nothing. Without it the handler would append one
+        #: `no_published_version` per policy interval and the decision list would be a log.
+        self._last_judged: tuple[Any, ...] | None = None
         #: Every promotion judgement this campaign has made, in order, whether or not it moved
         #: a pointer (EIII.2).
         #:
@@ -173,39 +186,50 @@ class SteeringController(AsdController):
 
     # ── The promotion handler (EIII.2) ────────────────────────────────────────
 
-    def _judge(self, res: PolicyResult) -> None:
-        """Promote through `asteer.registry`, or do not promote.
+    def judge_promotion(self, res: PolicyResult) -> None:
+        """Promote through `asteer.registry`, or do not promote. Called every cycle.
 
-        **This replaces the phase machine's rule rather than extending it**, and the
-        difference is CON-6. `AsdController._judge` announces a promotion by handing a design
-        workflow `{"path", "version"}` on a sticky message, so "promoted" means a filesystem
-        path a message happened to carry: no gate is consulted, no pointer moves, and a
-        consumer that read the path would be reading weights the controller never approved.
-        Here a promotion is a `PromotionDecision` applied to the registry, the pointer under
-        `models/<model_id>/promoted` is the only thing that means promoted, and the message
-        carries `(model_id, version)`.
+        **The gate decides alone, since backlog 127.** EIII.2 combined it with a trial verdict
+        -- the mean label score of designs run WITH the candidate -- and the trial is gone:
+        `streams.load_promoted` serves the version the pointer names and refuses to serve the
+        newest published instead, so an unpromoted candidate cannot reach a design and a trial
+        of one cannot exist. ~~The agent may decline a version that passes~~: there is no
+        in-vivo evidence to decline it on, and the held-out metrics on the manifest are the
+        whole pre-promotion judgement, which is what CON-13 says they are.
 
-        **Two kinds of evidence meet, and the plan decides how** (EIII.2): the gate is
-        arithmetic over held-out metrics (CON-13) and the trial is this campaign's own mean
-        label score over `trial_n` designs. *The agent may decline a version that passes and
-        must record why; it may not promote one that fails or one marked insufficient
-        evidence.* So the gate is necessary and the trial is necessary, and only
-        `INSUFFICIENT_EVIDENCE` is not counted against the trainer.
-
-        **The gate runs first and unconditionally**, even when the trial already fell short.
-        Running it only on trial-passing candidates would hide its refusals exactly when a
-        candidate looked good, which is the case a reader most wants the record of.
+        **Every cycle rather than on an event**, because publication happens in another
+        process -- the resident ROME service -- and nothing notifies this campaign. The
+        registry IS the channel. So the judgement is keyed on what the registry says and a
+        state that has already been judged is skipped, which is what keeps one record per
+        decision instead of one per policy interval.
         """
-        got, bar, clears = self._trial_verdict()
-        record = self._decide_promotion(res, got=got, bar=bar, clears=clears)
+        key = self._registry_state()
+        if key == self._last_judged:
+            return
+        self._last_judged = key
+        record = self._decide_promotion(res)
         self.promotion_decisions.append(record)
-        self.candidate = None
-        self.trial_scores, self.trial_launched, self.trial_resolved = [], 0, 0
-        self.phase = COLLECT
 
-    def _decide_promotion(
-        self, res: PolicyResult, *, got: float | None, bar: float | None, clears: bool
-    ) -> dict[str, Any]:
+    def _registry_state(self) -> tuple[Any, ...]:
+        """What the registry says right now, as a comparable key.
+
+        Cheap on purpose -- two directory listings -- because it runs every policy cycle. It
+        reads through the same `ModelRegistry` the judgement uses rather than caching, since a
+        version published between two cycles is exactly the event this is watching for.
+        """
+        if not self.p.registry_root or not self.p.model_id:
+            return ("unconfigured",)
+        from asteer.registry import ModelRegistry  # noqa: PLC0415
+
+        try:
+            registry = ModelRegistry(self.p.registry_root)
+            promoted = registry.promoted(self.p.model_id)
+            return (self.p.model_id, tuple(registry.versions(self.p.model_id)),
+                    None if promoted is None else promoted.version)
+        except Exception as exc:  # noqa: BLE001 -- an unreadable registry is judged, not raised
+            return ("unreadable", f"{type(exc).__name__}: {exc}")
+
+    def _decide_promotion(self, res: PolicyResult) -> dict[str, Any]:
         """One judgement, applied if it promotes and recorded either way.
 
         Returns the record rather than mutating a log, so a caller can read the outcome it
@@ -222,13 +246,19 @@ class SteeringController(AsdController):
         from asteer.registry import ModelRegistry, RegistryError  # noqa: PLC0415
 
         insufficient = PromotionOutcome.INSUFFICIENT_EVIDENCE
-        trial = {"trial_mean": got, "trial_bar": bar, "trial_clears": clears,
-                 "trial_n": len(self.trial_scores),
-                 "score_direction": self.p.score_direction}
+        # WHAT THIS CAMPAIGN HAD MEASURED WHEN IT JUDGED, recorded beside the gate's reasoning
+        # and NOT used by it. `labels_written` and the mean score under the promoted model are
+        # the campaign's own state, and a reader asking "why was v3 promoted at that moment"
+        # wants to know the corpus was 40 labels deep rather than 4. ~~trial_mean, trial_bar,
+        # trial_clears, trial_n~~ -- gone with the trial (backlog 127).
+        context = {"labels_written": self.labels_written,
+                   "labelled_designs": len(self.scores),
+                   "mean_score_under_promoted": mean(self.scores) if self.scores else None,
+                   "score_direction": self.p.score_direction}
 
         def recorded(outcome: Any, rule: str, reason: str, **extra: Any) -> dict[str, Any]:
             rec = {"outcome": getattr(outcome, "value", str(outcome)), "rule": rule,
-                   "reason": reason, "model_id": self.p.model_id, **trial, **extra}
+                   "reason": reason, "model_id": self.p.model_id, **context, **extra}
             # INSUFFICIENT_EVIDENCE IS NOT A FAILURE and must not be counted as one (CON-13).
             # `rejected` is what `get_summary` reports as `rejected_candidates` and what a
             # reader would read as "this trainer keeps producing bad models"; a version nobody
@@ -324,18 +354,14 @@ class SteeringController(AsdController):
                 "measured against anything",
                 **ev)
 
-        if not clears:
-            # THE DECLINE. The gate passed on held-out metrics and this campaign's own designs
-            # did not improve, which is `HOLD` by CON-13's own words -- "we looked and it is
-            # not better" -- on evidence the gate never sees. Recorded with both numbers,
-            # because a reader finding a passing gate and no promotion needs the other half.
-            return recorded(
-                PromotionOutcome.HOLD, "trial_does_not_clear",
-                f"the gate would promote {model_id} v{version} and the trial mean "
-                f"{_fmt(got)} does not clear {_fmt(bar)} ({self.p.score_direction}), so the "
-                "controller declines a version that passes",
-                **ev)
-
+        # ~~THE DECLINE~~ -- removed 2026-12-02 by backlog 127. EIII.2 held a version the gate
+        # passed when the trial mean did not clear its bar, which was the one judgement its
+        # agent could make. The trial is gone and nothing replaced it as pre-promotion
+        # in-vivo evidence, because an unpromoted version cannot reach a design at all
+        # (`streams.load_promoted`, CON-6). The mean score under the *promoted* model is in
+        # `context` above and is deliberately NOT used as a bar: it says how the model being
+        # replaced has been doing, so declining a candidate on it would be scoring the
+        # incumbent's designs against the challenger.
         decision = PromotionDecision(
             decision_id=uuid.uuid4().hex,
             model_id=model_id,
@@ -343,9 +369,10 @@ class SteeringController(AsdController):
             outcome=PromotionOutcome.PROMOTE,
             decided_at=datetime.now(UTC).isoformat(),
             from_version=current.version if current is not None else None,
-            rationale=(f"gate PROMOTE on holdout_n={manifest.holdout_n}, "
-                       f"logo_r2={manifest.logo_r2}; trial mean {_fmt(got)} clears "
-                       f"{_fmt(bar)} over {len(self.trial_scores)} design(s)"),
+            rationale=(f"gate PROMOTE on holdout_n={manifest.holdout_n} over "
+                       f"{manifest.n_holdout_groups} group(s), logo_r2={manifest.logo_r2}, "
+                       f"calibration={manifest.calibration}; the campaign had written "
+                       f"{self.labels_written} label(s) when it judged"),
             evidence={k: float(v) for k, v in judgement.evidence.items()
                       if isinstance(v, (int, float)) and not isinstance(v, bool)},
         )
@@ -367,12 +394,17 @@ class SteeringController(AsdController):
             sticky=True,
         ))
         self.current_model = {"model_id": model_id, "version": promoted.version}
-        self.baseline = got
-        self.scores = list(self.trial_scores)
+        # THE BASELINE AND THE SCORE WINDOW RESET, because both are "under the promoted
+        # model" and the promoted model just changed. `baseline` is the mean the outgoing
+        # version earned -- kept as the last thing measured rather than cleared, so a flat
+        # curve is readable -- and `scores` starts again, because mixing designs from two
+        # models into one mean is how a campaign reports an improvement nobody made.
+        self.baseline = mean(self.scores) if self.scores else None
+        self.scores = []
         self.promotions += 1
         rec = {"outcome": PromotionOutcome.PROMOTE.value, "rule": "", "model_id": model_id,
                "reason": decision.rationale, "decision_id": decision.decision_id,
-               "from_version": decision.from_version, **trial, **ev}
+               "from_version": decision.from_version, **context, **ev}
         log.info("[ASD] PROMOTED %s v%s (decision %s; %d promotion(s))",
                  model_id, promoted.version, decision.decision_id[:8], self.promotions)
         return rec
@@ -398,8 +430,7 @@ class SteeringController(AsdController):
             # The trainer.
             surrogate=self._surrogate_view(),
             model_version=(self.current_model or {}).get("version"),
-            rounds_completed=self.completed.get(TRAIN, 0),
-            unconsumed_records=self.unconsumed,
+            labels_written=self.labels_written,
             labelled_designs=len(self.scores),
             # The lineages.
             lineage=lineage,
@@ -438,20 +469,21 @@ class SteeringController(AsdController):
         )
 
     def _surrogate_view(self) -> dict[str, Any]:
-        """The one model this campaign trains, as the controller knows it."""
+        """The one model this campaign ~~trains~~ **promotes**, as the controller knows it.
+
+        ~~rounds_launched~~ -- gone with the training round (backlog 127). How many rounds have
+        run is the resident service's number and this campaign cannot see it; what it can see
+        is the registry, which `registry_state` reports.
+        """
         return {
-            "phase": self.phase,
             "promoted": self.current_model,
-            "candidate": self.candidate,
             "baseline_score": self.baseline,
-            "rounds_launched": self.train_launches,
-            "rounds_completed": self.completed.get(TRAIN, 0),
+            "registry_state": list(self._registry_state()),
             "rejected_candidates": self.rejected,
-            "unconsumed_records": self.unconsumed,
-            "trial_scores": list(self.trial_scores),
+            "labels_written": self.labels_written,
             # The last judgement and the tally, so an observation says why the promoted
-            # version is what it is (EIII.2). `None` before the first trial resolves: no
-            # judgement has been made, which is not the same as one that promoted nothing.
+            # version is what it is (EIII.2). `None` before the first judgement: none has been
+            # made, which is not the same as one that promoted nothing.
             "last_promotion_decision": (
                 dict(self.promotion_decisions[-1]) if self.promotion_decisions else None),
             "promotion_outcomes": self.promotion_outcomes(),

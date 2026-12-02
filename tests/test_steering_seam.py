@@ -39,7 +39,6 @@ import steering  # noqa: E402
 
 import controller as asd_controller  # noqa: E402
 import records  # noqa: E402
-import workflows as asd_workflows  # noqa: E402
 
 AsdController = asd_controller.AsdController
 AsdPolicy = asd_controller.AsdPolicy
@@ -82,11 +81,11 @@ def _shape(res):
 
 def _primed(cls, **policy_kw):
     """A controller mid-campaign: a design waiting to be labelled, a corpus, scores."""
-    ctrl = cls(AsdPolicy(design_in_flight=3, min_records=2, trial_n=2, **policy_kw))
+    ctrl = cls(AsdPolicy(design_in_flight=3, **policy_kw))
     ctrl._to_label.append(
         {"tag": "collect", "design_dir": "/tmp/d1", "design_wf": "wf-1", "model_version": 0}
     )
-    ctrl.unconsumed = 2
+    ctrl.labels_written = 2
     ctrl.scores = [0.2, 0.5, 0.9]
     return ctrl
 
@@ -183,8 +182,9 @@ FLAT = (
     "front_size",
     "front_satisfying",
     "model_version",
-    "rounds_completed",
-    "unconsumed_records",
+    # ~~rounds_completed, unconsumed_records~~ -- gone with the training round (backlog 127):
+    # this campaign does not train, and "unconsumed" is one `Consumed` set per ROME corpus.
+    "labels_written",
     "labelled_designs",
     "lineage_ess",
     "label_budget_remaining",
@@ -401,13 +401,10 @@ def _stubs(corpus: Path, runs: Path, seen: list[dict]):
     return design, label
 
 
-def _campaign(tmp_path: Path, controller, **spec_kw):
+def _campaign(tmp_path: Path, controller, *, spending: float = 50.0, **spec_kw):
     seen: list[dict] = []
-    corpus, runs, ckpt = tmp_path / "corpus", tmp_path / "runs", tmp_path / "ckpt"
+    corpus, runs = tmp_path / "corpus", tmp_path / "runs"
     design, label = _stubs(corpus, runs, seen)
-    train = asd_workflows.make_train_block(
-        str(corpus), str(ckpt), impl="fake", min_records=3, train_seconds=0.0, gpus=0
-    )
 
     def wf(name, block):
         return WorkflowConfig(
@@ -424,10 +421,11 @@ def _campaign(tmp_path: Path, controller, **spec_kw):
             capacity={"cpus": 8},
             max_concurrent_workflows=4,
             max_concurrency_per_workflow=1,
-            spending={"cpu_hours": 50.0},
+            spending={"cpu_hours": spending},
         ),
         controller=controller,
-        workflows=[wf("design", design), wf("label", label), wf("train", train)],
+        # TWO workflows: this campaign declares no training round (backlog 127).
+        workflows=[wf("design", design), wf("label", label)],
         policy_interval_s=0.02,
         shutdown_timeout_s=5.0,
         **spec_kw,
@@ -439,10 +437,7 @@ def _campaign(tmp_path: Path, controller, **spec_kw):
 def _policy(**over):
     kw = {
         "design_in_flight": 2,
-        "min_records": 3,
-        "trial_n": 2,
         "goal_promotions": 1,
-        "max_train_launches": 2,
         "score_direction": "minimize",
         "budget_dimension": "cpu_hours",
         **over,
@@ -450,24 +445,13 @@ def _policy(**over):
     return AsdPolicy(**kw)
 
 
-def _promotable_registry(tmp_path: Path, model_id: str = "pocket_preorg") -> str:
-    """A registry holding one published, unpromoted version the gate will pass.
-
-    **The test publishes it because the campaign cannot** (EIII.2's `#premise`). The train
-    block reports a checkpoint path and never builds a `ModelManifest`; the manifests the gate
-    reads come from `ROME/examples/impress/small_molecule_binding/run_asd_surrogates_rome.py`,
-    a different program. So this stands in for that trainer -- and nothing here stands in for
-    the gate or the registry, both of which are the real ones.
-
-    The numbers are the ones `DEFAULT_BARS` passes: 12 held-out points over 5 groups clears
-    `min_holdout_n` 8 and `min_holdout_groups` 4, a calibration of 1.0 sits inside (0.1, 5.0),
-    and `logo_r2` 0.42 is positive. `featuriser` and `trained_on` are Model B's own, because
-    the gate refuses a stand-in featuriser and a substitute target before it looks at accuracy.
-    """
+def _publish_promotable(root: Path, model_id: str = "pocket_preorg") -> None:
+    """Publish one promotable version into `root`. Split out of `_promotable_registry` so a
+    test can decide WHEN the version appears, which matters now that the first successful
+    judgement reaches the goal."""
     from asteer.contracts import ModelManifest
     from asteer.registry import ModelRegistry
 
-    root = tmp_path / "registry"
     ModelRegistry(root).publish(ModelManifest(
         model_id=model_id,
         version=1,
@@ -484,6 +468,24 @@ def _promotable_registry(tmp_path: Path, model_id: str = "pocket_preorg") -> str
         min_holdout_n=8,
         min_effect_size=0.0,
     ))
+
+
+def _promotable_registry(tmp_path: Path, model_id: str = "pocket_preorg") -> str:
+    """A registry holding one published, unpromoted version the gate will pass.
+
+    **The test publishes it because the campaign cannot** (EIII.2's `#premise`). The train
+    block reports a checkpoint path and never builds a `ModelManifest`; the manifests the gate
+    reads come from `ROME/examples/impress/small_molecule_binding/run_asd_surrogates_rome.py`,
+    a different program. So this stands in for that trainer -- and nothing here stands in for
+    the gate or the registry, both of which are the real ones.
+
+    The numbers are the ones `DEFAULT_BARS` passes: 12 held-out points over 5 groups clears
+    `min_holdout_n` 8 and `min_holdout_groups` 4, a calibration of 1.0 sits inside (0.1, 5.0),
+    and `logo_r2` 0.42 is positive. `featuriser` and `trained_on` are Model B's own, because
+    the gate refuses a stand-in featuriser and a substitute target before it looks at accuracy.
+    """
+    root = tmp_path / "registry"
+    _publish_promotable(root, model_id)
     return str(root)
 
 
@@ -498,13 +500,21 @@ def test_the_campaign_dispatches_the_seam_and_promotes_through_the_registry(tmp_
     """
     from asteer.registry import ModelRegistry
 
+    # `goal_promotions=2` against ONE promotable version, bounded by `cpu_hours`: the
+    # campaign promotes once and then goes on designing and labelling until its budget is
+    # gone. At `goal_promotions=1` the first judgement reaches the goal on cycle 1 and the
+    # campaign ends before any design completes -- true, and it would leave this test unable
+    # to say that designs and labels ran at all.
     root = _promotable_registry(tmp_path)
-    ctrl = SteeringController(_policy(registry_root=root, model_id="pocket_preorg"))
-    outcome, seen = _campaign(tmp_path, ctrl)
+    ctrl = SteeringController(_policy(registry_root=root, model_id="pocket_preorg",
+                                      goal_promotions=2))
+    outcome, seen = _campaign(tmp_path, ctrl, spending=3.0)
     assert ctrl.async_cycles > 0, "the campaign never reached decide_async"
     assert ctrl.promotions == 1, outcome.summary
     assert outcome.summary["async_cycles"] == ctrl.async_cycles
-    assert any(d["tag"] == "trial" for d in seen)
+    # ~~a trial design ran~~ -- struck 2026-12-02 (backlog 127): there is no trial, so every
+    # design is a collect design and the promotion rests on the manifest alone.
+    assert seen and {d["tag"] for d in seen} == {"collect"}
 
     registry = ModelRegistry(root)
     promoted = registry.promoted("pocket_preorg")
@@ -514,20 +524,32 @@ def test_the_campaign_dispatches_the_seam_and_promotes_through_the_registry(tmp_
     assert manifest.promoting_decision_id, (
         "a promoted manifest has to name the decision that promoted it (CON-6)"
     )
-    record = outcome.summary["promotion_decisions"][-1]
-    assert record["outcome"] == "promote"
-    assert record["decision_id"] == manifest.promoting_decision_id
+    # NOT `[-1]`: the promotion is followed by one `already_promoted` record, because the
+    # handler re-judges when the registry state changes and the state after a promotion is a
+    # new one. Recorded once and not once per cycle, which is what `_registry_state` is for.
+    records = outcome.summary["promotion_decisions"]
+    promoted_records = [r for r in records if r["outcome"] == "promote"]
+    assert len(promoted_records) == 1, records
+    assert promoted_records[0]["decision_id"] == manifest.promoting_decision_id
+    assert [r["rule"] for r in records if r["outcome"] != "promote"] == ["already_promoted"]
 
 
 def test_without_a_registry_the_seam_promotes_nothing_and_says_why(tmp_path):
-    """The state the shipped campaign is in until backlog 127 lands, asserted not implied.
+    """An unconfigured handler is not a failure and not a crash.
 
-    It is not a failure and not a crash: the campaign runs its rounds, the handler records
-    `handler_not_configured`, and `rejected_candidates` does not move -- because a version
+    `run_campaign.build_spec` refuses this at load since backlog 127, so reaching it means a
+    hand-built policy -- and then the campaign designs and labels, the handler records
+    `handler_not_configured`, and `rejected_candidates` does not move, because a version
     nobody could judge is not a trainer producing bad models (CON-13).
+
+    **Bounded by its budget and not by a phase.** With the training round gone there is no
+    launch cap left to exhaust: `goal_promotions` is the only internal end, and a campaign
+    that cannot promote never reaches it. So what stops this one is `cpu_hours`, which is what
+    stops the real one too -- the allocation. That is the honest end for a campaign whose
+    other job is producing labels, and it is why the spending here is small.
     """
     ctrl = SteeringController(_policy())
-    outcome, _seen = _campaign(tmp_path, ctrl)
+    outcome, _seen = _campaign(tmp_path, ctrl, spending=2.0)
     assert ctrl.async_cycles > 0
     assert ctrl.promotions == 0
     assert ctrl.rejected == 0, "insufficient evidence is not counted against the trainer"
@@ -545,14 +567,25 @@ def test_a_raising_observe_costs_the_four_keys_and_not_the_campaign(tmp_path):
         calls = 0
         base_used = 0
 
+        publish_at = 0
+        root = ""
+
         def observe(self, **kwargs):
             type(self).calls += 1
             if type(self).calls <= 3:
                 raise ImportError("asteer is not installed in this checkout")
+            if type(self).calls == type(self).publish_at:
+                _publish_promotable(Path(type(self).root))
             return super().observe(**kwargs)
 
-    ctrl = _BreaksEarly(_policy(registry_root=_promotable_registry(tmp_path),
-                                model_id="pocket_preorg"))
+    # THE VERSION APPEARS ON THE FOURTH CALL, so the promotion cannot happen before
+    # `observe` has started working: with the training round gone the goal is reached by the
+    # first successful judgement, and a registry primed up front would end the campaign on
+    # cycle 1 with one `observe` call -- which is not what this test is about.
+    root = str(tmp_path / "registry")
+    _BreaksEarly.publish_at = 4
+    _BreaksEarly.root = root
+    ctrl = _BreaksEarly(_policy(registry_root=root, model_id="pocket_preorg"))
     outcome, _ = _campaign(tmp_path, ctrl)
     assert _BreaksEarly.calls > 3
     assert ctrl.promotions == 1
@@ -627,7 +660,8 @@ def test_the_shipped_campaign_builds_the_seam(tmp_path):
     cfg = {
         "label_input_param": "",
         "score_key": "progress",
-        "policy": {"min_records": 2},
+        "policy": {"design_in_flight": 2},
+        "promotion": {"model_id": "pocket_preorg"},
         "spending": {"cpu_hours": 1.0},
         "capacity": {"cpus": 2},
     }
@@ -639,7 +673,7 @@ def test_the_shipped_campaign_builds_the_seam(tmp_path):
         corpus=str(tmp_path / "corpus"),
         checkpoints=str(tmp_path / "ckpt"),
         checkpoint_dir=None,
-        train_impl="fake",
+        label_store=str(tmp_path / "labels"),
         model="D",
         no_guard=True,
     )

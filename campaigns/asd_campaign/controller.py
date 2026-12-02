@@ -1,70 +1,78 @@
-"""AsdController — design, label, fine-tune, and promote a model only once it has
-been shown to design better.
+"""AsdController — design, label, and promote what a trainer has published.
 
-The pipeline is three AuCaM workflow types:
+**Two workflow types and one phase, since backlog 127 (the user's option 2, 2026-12-02):**
 
     design  one IMPRESS-A design (one lineage), many launches, N in flight
-    label   one IMPRESS-A labelling run over one design's outputs -> one corpus record
-    train   one ROME fine-tuning round over the records no round has used yet
+    label   one IMPRESS-A labelling run over one design's outputs -> one LabelRecord
 
-and the controller is the only thing that decides anything:
+    collect  keep `design_in_flight` designs running, label each as it finishes, and
+             judge whatever the registry has published that is not promoted yet
 
-    collect   keep `design_in_flight` designs running; label each as it finishes
-              -> once `min_records` labelled designs exist, launch `train`
-    training  wait for the candidate checkpoint
-    trial     run `trial_n` designs WITH the candidate (passed per launch in
-              `context["model"]`, so nothing else switches), label them
-              -> promote if their mean label score clears the bar, else discard
-    promoted  WorkflowMessage(to="design", name="model", sticky=True): the
-              running designs pick the new model up through reporter.messages(),
-              and every design launched later gets it in context["messages"]
+~~train  one ROME fine-tuning round over the records no round has used yet~~ and with it
+~~the `training` and `trial` phases~~ — **struck 2026-12-02.** Three reasons, and the first
+is the one that settles it:
 
-Why the trial: ROME reports a checkpoint path, never a quality score, and a
-training metric (validation loss, sequence recovery) is not the campaign's bar.
-The only honest answer to "is this model better" is to design with it and score
-those designs the way every other design is scored — so that is what promotion
-waits for.  The target score rides along in the train launch
-(`context["target_score"]`) and is what this controller measures the trial
-against; the number of rounds is never the criterion.
+* **ROME's round belongs to the resident service, not to a campaign workflow.** The train
+  block drove `rome.Manager` with `rome.dummy.DummyTrainer` and published a checkpoint
+  directory, not a `ModelManifest` — so the promotion gate EIII.2 wired in had nothing to
+  read, and giving the dummy a manifest was ruled out by backlog 117's decision 1.
+  `ROME/examples/impress/small_molecule_binding/run_asd_surrogates_rome.py` is the publisher:
+  three `rome.Manager`s over one engine, each consuming its own `LabelCorpus` and publishing
+  **unpromoted** versions through `asteer.registry`.
+* **There can be no pre-promotion trial, by CON-6.** `streams.load_promoted` serves the
+  version the pointer names and refuses to serve the newest published instead — *"serving the
+  newest would put an unvalidated model's scores into the design tree"*. An unpromoted
+  candidate therefore cannot reach a design, so a trial of one cannot exist. The held-out
+  evidence on the manifest is the whole pre-promotion judgement, which is what CON-13 says it
+  is, and the gate is what reads it.
+* **The trial was measuring nothing on the shipped design chain anyway.**
+  `delta-small-molecule.yaml` declares no surrogate stage, and `apply_model` is a stub with a
+  TODO — so "design with the candidate and score those designs" was, on this path, designing
+  without it.
+
+What the controller still does with a model is promote it, and only promote it:
+`SteeringController.judge_promotion` reads the registry, consults
+`asteer.promotion.decide`, and moves the pointer through a `PromotionDecision` (EIII.2).
+A promotion is announced by `WorkflowMessage(to="design", name="model.<model_id>",
+sticky=True)` carrying `(model_id, version)` and never a path.
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from statistics import mean
 from typing import Any
 
 from src.aucam import (
     CampaignController,
     LaunchRequest,
     PolicyResult,
-    WorkflowMessage,
     WorkflowResult,
 )
 
 log = logging.getLogger(__name__)
 
-DESIGN, LABEL, TRAIN = "design", "label", "train"
-COLLECT, TRAINING, TRIAL = "collect", "training", "trial"
+#: ~~TRAIN~~ and ~~TRAINING, TRIAL~~ are gone with the round (backlog 127). `COLLECT` survives
+#: as the tag every design launch carries, which is what the label record and the corpus row
+#: are keyed on -- not as a phase, because there is only one.
+DESIGN, LABEL = "design", "label"
+COLLECT = "collect"
 
 
 @dataclass
 class AsdPolicy:
     """The knobs; `campaign_configs/campaign.yaml` fills them."""
 
-    #: Designs kept in flight while collecting training data.
+    #: Designs kept in flight.
     design_in_flight: int = 3
-    #: Labelled designs that must accumulate before a training round is worth it.
-    #: Below ROME's own `DataConfig.min_samples` a round cannot start at all.
-    min_records: int = 8
-    #: Designs run with a candidate checkpoint before judging it.
-    trial_n: int = 3
-    #: An absolute bar the trial mean must clear.  None: beat the current model's
-    #: own mean by `promote_margin` instead, which is the comparison that holds
-    #: when nobody knows the achievable range yet.
-    target_score: float | None = None
-    promote_margin: float = 0.0
+    # ~~min_records, trial_n, target_score, promote_margin, max_train_launches~~ -- REMOVED
+    # 2026-12-02 by backlog 127, and removed rather than left at a default that decides
+    # nothing. The first three sized a training round and a trial this controller no longer
+    # runs; the last two were the trial's bar, and there is no trial to measure. ROME's own
+    # `DataConfig.min_samples` is where "enough records to train on" lives now
+    # (`run_asd_surrogates_rome.py`, `$ASD_MIN_SAMPLES_{A,B,C}`), which is the program that
+    # trains. A config still setting one of these is refused by `AsdPolicy(**...)` with a
+    # `TypeError` naming it, which is the point of removing them instead of ignoring them.
     #: Which way is better for the label's score. "minimize" for every objective both
     #: label specs declare (`asd-labels-md.yaml:84-87`, `asd-labels-abfe.yaml:65-67`),
     #: and the reason this field exists: `_judge` compared `got >= bar` unconditionally,
@@ -73,11 +81,11 @@ class AsdPolicy:
     #: from this config, because the spec is where the direction is true. The default is
     #: what the code did before, so a campaign that does not set it is unchanged.
     score_direction: str = "maximize"
-    #: The campaign's goal, and the backstop: rounds cost GPU-hours, and a score
-    #: target with no cap is unbounded.  The per-workflow spending limit is the
-    #: other half of that backstop.
+    #: The campaign's goal. **Now the ONLY thing that ends this campaign from the inside**:
+    #: with the training round gone there is no launch budget left to exhaust, so the two
+    #: remaining ends are this and the allocation (and the per-workflow spending limits, which
+    #: are AuCaM's).
     goal_promotions: int = 1
-    max_train_launches: int = 4
 
     # -- What the outer loop OBSERVES (EIII.1).  None of these four decides anything:
     #    `SteeringController.observe` reports with them and `decide` never reads them.
@@ -138,20 +146,19 @@ class AsdController(CampaignController):
         # base rules would only duplicate (and race) the phase machine below.
         super().__init__()
         self.p = policy or AsdPolicy()
-        self.phase = COLLECT
         #: The promoted model, and the mean label score it has earned so far.
         self.current_model: dict[str, Any] | None = None
         self.baseline: float | None = None
-        self.candidate: dict[str, Any] | None = None
         self.promotions = 0
-        self.train_launches = 0
-        #: Labelled designs not yet used by a round (the train workflow reports
-        #: how many it consumed, so this tracks the corpus without reading it).
-        self.unconsumed = 0
+        #: Labels this campaign has produced.
+        #:
+        #: ~~Labelled designs not yet used by a round~~ -- struck 2026-12-02 (backlog 127). It
+        #: counted what the train workflow reported consuming, and this campaign no longer
+        #: trains: the three ROME corpora keep their own `Consumed` sets per model (CON-7), so
+        #: "not yet consumed" is three different numbers now and none of them is the
+        #: campaign's to know. What the campaign can state is what it wrote.
+        self.labels_written = 0
         self.scores: list[float] = []  # label scores under the current model
-        self.trial_scores: list[float] = []
-        self.trial_launched = 0
-        self.trial_resolved = 0
         self.rejected = 0
         self._to_label: list[dict[str, Any]] = []  # designs waiting for a label launch
 
@@ -164,8 +171,6 @@ class AsdController(CampaignController):
         ok = result.returncode == 0
 
         if result.workflow_type == DESIGN:
-            # Every design has to resolve, or a trial of three could wait forever
-            # on a design that failed.
             if ok and m.get("design_dir"):
                 self._to_label.append(
                     {
@@ -181,47 +186,21 @@ class AsdController(CampaignController):
                     result.workflow_id,
                     result.returncode,
                 )
-                if tag == TRIAL:
-                    self.trial_resolved += 1
 
         elif result.workflow_type == LABEL:
             # The label's own key only: `final_score` is the digest's progress,
             # which a label that measured nothing would still report.
             score = m.get("score")
             scored = ok and isinstance(score, (int, float))
-            if tag == TRIAL:
-                self.trial_resolved += 1
-                if scored:
-                    self.trial_scores.append(float(score))
-            elif scored:
-                self.unconsumed += 1
+            if scored:
+                self.labels_written += 1
                 self.scores.append(float(score))
-            if not scored:
+            else:
                 log.warning(
                     "[ASD] label %s returned no score (rc=%s)",
                     result.workflow_id,
                     result.returncode,
                 )
-
-        elif result.workflow_type == TRAIN:
-            self.unconsumed = max(0, self.unconsumed - int(m.get("records", 0) or 0))
-            candidate = m.get("candidate")
-            if ok and candidate:
-                self.candidate = {"path": candidate, "version": m.get("version")}
-                self.phase = TRIAL
-                self.trial_scores, self.trial_launched, self.trial_resolved = [], 0, 0
-                log.info(
-                    "[ASD] candidate v%s at %s — trialling it on %d design(s)",
-                    self.candidate.get("version"),
-                    candidate,
-                    self.p.trial_n,
-                )
-            else:
-                log.warning(
-                    "[ASD] training round produced no candidate (rc=%s) — back to collecting",
-                    result.returncode,
-                )
-                self.phase = COLLECT
 
     # ── What to do next ───────────────────────────────────────────────────────
 
@@ -240,143 +219,67 @@ class AsdController(CampaignController):
             res.launch_requests.append(LaunchRequest.make(LABEL, context=pend))
         self._to_label.clear()
 
-        if self.phase == TRIAL:
-            # Only trial designs: a trial is a comparison, and collect designs
-            # launched now would both muddy it and compete for the same GPUs.
-            for _ in range(max(0, self.p.trial_n - self.trial_launched)):
-                res.launch_requests.append(
-                    LaunchRequest.make(DESIGN, context={"tag": TRIAL, "model": self.candidate})
-                )
-                self.trial_launched += 1
-            if self.trial_resolved >= self.p.trial_n and pending(LABEL) == 0:
-                self._judge(res)
+        # 2. Keep the design population at its declared size.  One phase, so there is no
+        #    state in which designs stop being launched short of the goal.
+        for _ in range(max(0, self.p.design_in_flight - pending(DESIGN))):
+            res.launch_requests.append(LaunchRequest.make(DESIGN, context={"tag": COLLECT}))
 
-        elif self.phase == COLLECT and not self._spent():
-            for _ in range(max(0, self.p.design_in_flight - pending(DESIGN))):
-                res.launch_requests.append(LaunchRequest.make(DESIGN, context={"tag": COLLECT}))
-            if (
-                self.unconsumed >= self.p.min_records
-                and pending(TRAIN) == 0
-                and self.train_launches < self.p.max_train_launches
-            ):
-                res.launch_requests.append(
-                    LaunchRequest.make(
-                        TRAIN,
-                        context={
-                            "tag": "train",
-                            "target_score": self.p.target_score,
-                            "baseline": self.baseline,
-                            "min_records": self.p.min_records,
-                        },
-                    )
-                )
-                self.train_launches += 1
-                self.phase = TRAINING
-                log.info(
-                    "[ASD] %d labelled design(s) — training round %d",
-                    self.unconsumed,
-                    self.train_launches,
-                )
+        # 3. Judge whatever a trainer has published and the controller has not promoted.
+        #    A HOOK, and the base does nothing in it: `AsdController` designs and labels, and
+        #    the promotion is `SteeringController`'s because the gate and the registry are
+        #    `asteer`'s and this class may not import it at module scope.  Called every cycle
+        #    rather than on an event, because publication happens in another process and this
+        #    campaign has no notification channel from it -- the registry is the channel.
+        self.judge_promotion(res)
 
-        # Ending: the goal, or nothing left to try.  In the second case the
-        # designs and labels already in flight finish first — their records are
-        # what a later campaign would start from.
-        idle = all(pending(t) == 0 for t in (DESIGN, LABEL, TRAIN))
-        res.terminate = self.is_goal_reached() or (
-            self._spent() and idle and not res.launch_requests
-        )
+        # Ending: the goal.  **The only internal end left** (backlog 127): the launch budget
+        # that `_spent()` used to count was the training round's, and there is no round. A
+        # campaign that has promoted what it came to promote stops; otherwise the allocation
+        # or AuCaM's spending limits do it.
+        res.terminate = self.is_goal_reached()
         return res
 
-    def _trial_verdict(self) -> tuple[float | None, float | None, bool]:
-        """`(trial mean, the bar it had to clear, whether it cleared it)`.
+    def judge_promotion(self, res: PolicyResult) -> None:
+        """Promote what a trainer published, if anything qualifies. The base does nothing.
 
-        **In the score's own direction.** Every objective in both label specs is
-        `direction: minimize`, and this compared `got >= bar` unconditionally, so a
-        candidate that made designs worse promoted (backlog 112). The margin has the same
-        sense: it is a DEMAND, so for a minimize score it subtracts from the baseline
-        rather than adding to it - otherwise `target_score: null` promotes anything that is
-        worse by less than the margin.
-
-        **Lifted out of `_judge` by EIII.2 with its arithmetic untouched**, because the
-        promotion handler needs this verdict and must not inherit the application below:
-        `_judge` announces a promotion by handing a design workflow a filesystem path, which
-        is the thing CON-6 says is not a promotion. `SteeringController._judge` reuses the
-        verdict and applies a `PromotionDecision` instead.
+        Here rather than in `decide` so that `SteeringController` overrides a hook instead of
+        the phase machine: EIII.1's pinned equality is that the seam decides what the phase
+        machine decides, and a subclass that rewrote `decide` would make that claim untestable
+        rather than false.
         """
-        lower_is_better = self.p.score_direction == "minimize"
-        got = mean(self.trial_scores) if self.trial_scores else None
-        bar = self.p.target_score
-        if bar is None and self.baseline is not None:
-            margin = -self.p.promote_margin if lower_is_better else self.p.promote_margin
-            bar = self.baseline + margin
-        clears = got is not None and (
-            bar is None or (got <= bar if lower_is_better else got >= bar))
-        return got, bar, clears
+        return None
 
-    def _judge(self, res: PolicyResult) -> None:
-        """Promote the candidate, or discard it, on what the trial designs scored.
-
-        **This is the phase machine's own rule and it cannot pass CON-6**, which is why
-        `SteeringController` overrides it (EIII.2): "promoted" here means a sticky message
-        carrying a checkpoint PATH, so nothing consulted the promotion gate and no registry
-        pointer moved. Kept as it is because this is the class the M1 prototype and the
-        laptop path drive; retiring it is backlog 117's decision 1 and its own change.
-        """
-        got, bar, promote = self._trial_verdict()
-
-        if promote:
-            # Sticky: the running designs get it through reporter.messages(), and
-            # every design launched afterwards finds it in context["messages"].
-            res.messages.append(
-                WorkflowMessage(to=DESIGN, name="model", payload=self.candidate, sticky=True)
-            )
-            self.current_model = self.candidate
-            self.baseline = got
-            self.scores = list(self.trial_scores)
-            self.promotions += 1
-            log.info(
-                "[ASD] PROMOTED model v%s — trial mean %.4f beats bar %s (%s; "
-                "%d promotion(s))",
-                self.candidate.get("version"),
-                got,
-                f"{bar:.4f}" if bar is not None else "none (first candidate)",
-                self.p.score_direction,
-                self.promotions,
-            )
-        else:
-            self.rejected += 1
-            log.info(
-                "[ASD] candidate v%s rejected — trial mean %s does not beat bar %s (%s)",
-                (self.candidate or {}).get("version"),
-                f"{got:.4f}" if got is not None else "none",
-                f"{bar:.4f}" if bar is not None else "none",
-                self.p.score_direction,
-            )
-
-        self.candidate = None
-        self.trial_scores, self.trial_launched, self.trial_resolved = [], 0, 0
-        self.phase = COLLECT
-
-    def _spent(self) -> bool:
-        """No round left to try, so collecting more records would buy nothing.
-
-        The count of launches, not the corpus: records cannot be trained on once
-        the launches are gone, and designs that went on being launched would hold
-        the allocation for a campaign that can no longer promote anything.
-        """
-        return self.train_launches >= self.p.max_train_launches and self.phase == COLLECT
+    # ~~_trial_verdict / _judge / _spent~~ -- REMOVED 2026-12-02 by backlog 127.
+    #
+    # `_judge` promoted by appending `WorkflowMessage(to=DESIGN, name="model",
+    # payload={"path", "version"})`, which is the thing CON-6 says is not a promotion: no gate
+    # was consulted and no registry pointer moved. EIII.2 overrode it in `SteeringController`
+    # and 117's decision 1 said to retire it rather than keep it beside the real one, and this
+    # is that -- a second promotion rule in the base class is a second answer to "what is
+    # promoted", which is exactly the ambiguity CON-6 removes.
+    #
+    # `_trial_verdict` went with it because there is nothing left to compare. It averaged the
+    # label scores of designs run WITH the candidate, and an unpromoted candidate cannot reach
+    # a design (`streams.load_promoted`). Its arithmetic -- 112's direction and its margin as a
+    # DEMAND rather than a concession -- is not lost: it is what `asteer.promotion`'s
+    # effect-size rule asks of a manifest, against the parent, before any GPU is spent.
+    #
+    # `_spent` counted training launches, and there are none.
 
     def is_goal_reached(self) -> bool:
         return self.promotions >= self.p.goal_promotions
 
     def get_summary(self) -> dict:
+        # ~~phase, train_launches, unconsumed_records~~ -- gone with the training round
+        # (backlog 127). `phase` had one value left; `train_launches` counted a workflow this
+        # campaign does not declare; and "unconsumed" is three numbers now, one per ROME
+        # corpus, and none of them is the campaign's to report. `labels_written` is what the
+        # campaign can state about the corpus: what it put in.
         return {
-            "phase": self.phase,
             "promotions": self.promotions,
             "rejected_candidates": self.rejected,
-            "train_launches": self.train_launches,
             "labelled_designs": len(self.scores),
-            "unconsumed_records": self.unconsumed,
+            "labels_written": self.labels_written,
             "baseline_score": self.baseline,
             "current_model": self.current_model,
         }

@@ -84,28 +84,19 @@ score_composite:
 # The controller (controller.AsdPolicy).
 policy:
   design_in_flight: 3
-  min_records: 8
-  trial_n: 3
-  # null: a candidate has to beat the current model's own mean by promote_margin.
-  # A number: it has to clear that absolute score.
-  target_score: null
-  promote_margin: 0.0
   goal_promotions: 1
-  max_train_launches: 4
-
-# ROME's DummyTrainer stands in for the real fine-tune for now.
-rome:
-  train_seconds: 5.0
-  gpus: 1
+# ~~min_records, trial_n, target_score, promote_margin, max_train_launches~~ and the whole
+# ~~rome:~~ block -- removed 2026-12-02 by backlog 127. They sized a training round and a
+# trial this campaign no longer runs, and `AsdPolicy` no longer declares them, so a config
+# that kept one would be refused with a TypeError naming it. Where those numbers live now:
+# `$ASD_MIN_SAMPLES_{A,B,C}` and `$ASD_TRAIN_GPUS_{A,B,C}`, read by the program that trains.
 
 # WHICH MODEL THIS CAMPAIGN MAY PROMOTE, and where its registry is (EIII.2).
 #
-# **Commented out on purpose, and the comment is the state of the system.** With this block
-# absent the handler records `handler_not_configured` on every trial and promotes nothing,
-# which is the truth: the `train` block above publishes a ROME checkpoint directory, not a
-# `ModelManifest` (`workflows.py:537`-`:539`), so there is nothing for the gate to read.
-# Backlog 127 is the train block publishing through `asteer.registry`; uncomment this the day
-# it lands, or now if the ROME side is publishing into the same root.
+# ~~**Commented out on purpose**: with this block absent the handler records
+# `handler_not_configured` on every trial, because the `train` block published a checkpoint
+# directory and not a `ModelManifest`.~~ -- struck 2026-12-02: there is no `train` block. The
+# publisher is `run_asd_surrogates_rome.py` and this campaign feeds it through `--label-store`.
 #
 # `registry_root` defaults to `<run_root>/registry`. Point it at `$ASD_REGISTRY_ROOT` to share
 # one registry with `run_asd_surrogates_rome.py`, which is where the real manifests come from.
@@ -113,6 +104,10 @@ rome:
 # LOAD -- a campaign that discovers it cannot promote after an allocation exists is backlog
 # 112's failure in a new place.
 #
-# promotion:
-#   model_id: pocket_preorg   # lig_anchor | pocket_preorg | aff_delta
-#   registry_root: ""         # empty: <run_root>/registry
+# UNCOMMENTED 2026-12-02 by backlog 127: the block is now REQUIRED, because promoting is the
+# only thing this controller does with a model -- it declares no train workflow at all.
+promotion:
+  model_id: pocket_preorg     # lig_anchor | pocket_preorg | aff_delta
+  registry_root: ""           # empty: <run_root>/registry; set it to $ASD_REGISTRY_ROOT to
+                              # share one registry with run_asd_surrogates_rome.py, which is
+                              # where the manifests come from

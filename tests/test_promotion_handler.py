@@ -81,24 +81,24 @@ def _registry(tmp_path: Path, *manifests: ModelManifest) -> tuple[ModelRegistry,
 
 
 def _ctrl(root: str, *, scores: list[float], model_id: str = MODEL, **policy):
-    """A controller mid-trial: the scores are in, the trial is resolved, nothing judged yet.
+    """A controller with labels behind it and a registry in front of it.
 
-    `score_direction` is `minimize`, which is what both label specs declare for every
-    objective they report -- and the direction backlog 112 found `_judge` ignoring.
+    `scores` are the label scores of designs run under the currently promoted model. **They do
+    not bear on the judgement** since backlog 127 -- there is no trial, so the gate decides
+    alone -- and they are set because they are what the record carries as context, and because
+    the baseline a promotion resets has to have come from somewhere.
     """
-    kw = {"score_direction": "minimize", "trial_n": len(scores),
-          "registry_root": root, "model_id": model_id}
+    kw = {"score_direction": "minimize", "registry_root": root, "model_id": model_id}
     kw.update(policy)
     ctrl = SteeringController(AsdPolicy(**kw))
-    ctrl.trial_scores = list(scores)
-    ctrl.trial_resolved = len(scores)
-    ctrl.candidate = {"path": "/nowhere/checkpoint.json", "version": 1}
+    ctrl.scores = list(scores)
+    ctrl.labels_written = len(scores)
     return ctrl
 
 
 def _judged(ctrl) -> tuple[PolicyResult, dict]:
     res = PolicyResult()
-    ctrl._judge(res)
+    ctrl.judge_promotion(res)
     return res, ctrl.promotion_decisions[-1]
 
 
@@ -120,7 +120,11 @@ def test_a_version_that_passes_everything_is_promoted_and_the_pointer_is_the_pro
     # directory name with no account of why, which is the half of a crash that is not
     # recoverable (`ModelRegistry.promote`'s own docstring).
     assert reg.read_manifest(MODEL, 1).promoting_decision_id == record["decision_id"]
+    # The baseline is the mean the OUTGOING model earned, and the window resets: mixing
+    # designs from two models into one mean is how a campaign reports an improvement nobody
+    # made.
     assert ctrl.baseline == pytest.approx(0.45)
+    assert ctrl.scores == []
 
 
 def test_a_version_the_gate_holds_is_not_promoted_and_is_counted_against_the_trainer(tmp_path):
@@ -169,40 +173,51 @@ def test_a_thin_holdout_is_insufficient_evidence_and_is_not_counted_as_a_failure
 # ---------------------------------------------------------------------------
 
 
-def test_a_passing_version_whose_trial_got_worse_is_declined_with_both_numbers(tmp_path):
-    """"The agent may decline a version that passes and must record why" -- EIII.2's plan.
+# ~~test_a_passing_version_whose_trial_got_worse_is_declined_with_both_numbers~~
+# ~~test_the_gate_runs_even_when_the_trial_already_fell_short~~
+#
+# **Retired 2026-12-02 by backlog 127**, one episode after they were written, and it is worth
+# saying why rather than quietly dropping them. They pinned the decline -- the gate passes on
+# held-out metrics, this campaign's own designs do not improve, so the controller holds a
+# version that passes. That required a TRIAL: designs run with the candidate before it is
+# promoted. `streams.load_promoted` serves the version the pointer names and refuses to serve
+# the newest published instead, so an unpromoted candidate cannot reach a design at all, and
+# the trial could not exist. The held-out evidence is the whole pre-promotion judgement, which
+# is what CON-13 says it is.
+#
+# The mean score under the PROMOTED model is still recorded beside every judgement, and is
+# deliberately not a bar: it says how the model being replaced has been doing, so declining a
+# candidate on it would be scoring the incumbent's designs against the challenger.
 
-    `score_direction` is minimize and the incumbent's baseline is 0.30, so a trial mean of
-    0.80 is worse. The gate never sees this: it reads held-out metrics, and whether THIS
-    campaign's designs improved is evidence it has no access to.
+
+def test_the_gate_decides_alone_with_no_in_vivo_evidence_at_all(tmp_path):
+    """A controller that has labelled nothing still promotes what the gate passes.
+
+    Which is the whole of backlog 127's half of this: the manifest is the evidence, and a
+    campaign with an empty corpus is not a reason to hold a version somebody else trained.
     """
-    _reg, root = _registry(tmp_path)
-    ctrl = _ctrl(root, scores=[0.8, 0.8], promote_margin=0.0)
-    ctrl.baseline = 0.30
-    res, record = _judged(ctrl)
-
-    assert record["outcome"] == "hold"
-    assert record["rule"] == "trial_does_not_clear"
-    assert record["gate_outcome"] == "promote", "the gate passed it; the campaign declined it"
-    assert record["trial_mean"] == pytest.approx(0.80)
-    assert record["trial_bar"] == pytest.approx(0.30)
-    assert ModelRegistry(root).promoted(MODEL) is None
-    assert ctrl.promotions == 0 and ctrl.rejected == 1
-    assert not res.messages
-
-
-def test_the_gate_runs_even_when_the_trial_already_fell_short(tmp_path):
-    """So its refusals are in the record exactly when a candidate looked good, and so that a
-    campaign cannot hide a bad version behind a bad trial."""
-    _reg, root = _registry(tmp_path, _manifest(logo_r2=-0.19))
-    ctrl = _ctrl(root, scores=[0.9, 0.9])
-    ctrl.baseline = 0.10
+    reg, root = _registry(tmp_path)
+    ctrl = _ctrl(root, scores=[])
     _res, record = _judged(ctrl)
-    assert record["gate_rule"] == "logo_r2_not_positive"
-    assert record["rule"] == "logo_r2_not_positive", (
-        "the gate's reason wins over the trial's, because it is about the version rather than "
-        "about one campaign's designs"
-    )
+    assert record["outcome"] == "promote"
+    assert record["mean_score_under_promoted"] is None
+    assert record["labels_written"] == 0
+    assert reg.promoted(MODEL).version == 1
+
+
+def test_a_campaign_whose_own_designs_got_worse_still_promotes(tmp_path):
+    """The decline's absence, asserted rather than left as a gap in the suite.
+
+    `score_direction` is minimize and the baseline is 0.30, so a mean of 0.80 is worse -- and
+    it changes nothing, because those designs were made by the model being replaced.
+    """
+    reg, root = _registry(tmp_path)
+    ctrl = _ctrl(root, scores=[0.8, 0.8])
+    ctrl.baseline = 0.30
+    _res, record = _judged(ctrl)
+    assert record["outcome"] == "promote"
+    assert record["mean_score_under_promoted"] == pytest.approx(0.80)
+    assert reg.promoted(MODEL).version == 1
 
 
 # ---------------------------------------------------------------------------
@@ -341,43 +356,56 @@ def test_a_declared_effect_floor_against_a_parent_promotes(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_the_phase_machine_still_promotes_by_its_own_rule(tmp_path):
-    """`AsdController` is what the M1 prototype and the laptop path drive, and retiring its
-    path-payload promotion is backlog 117's decision 1 rather than this episode. So it still
-    does the thing CON-6 says is not a promotion, and a test says which class does what."""
-    ctrl = AsdController(AsdPolicy(score_direction="minimize", trial_n=1))
-    ctrl.trial_scores, ctrl.trial_resolved = [0.4], 1
-    ctrl.candidate = {"path": "/c.json", "version": 7}
+# ~~test_the_phase_machine_still_promotes_by_its_own_rule~~
+# ~~test_the_trial_verdict_moved_without_changing_what_it_computes~~
+#
+# **Retired 2026-12-02 by backlog 127.** The first pinned that `AsdController._judge` still
+# handed a design a checkpoint path -- the thing CON-6 says is not a promotion -- as the way to
+# keep the two classes distinguishable while 117's decision 1 was outstanding. That decision is
+# now carried out: `_judge` and `_trial_verdict` are gone, and the base class promotes nothing
+# at all. The second pinned 112's direction arithmetic, which moved into the gate's effect-size
+# rule; see the note in `test_asd_campaign.py`.
+
+
+def test_the_base_class_promotes_nothing_and_the_subclass_is_the_only_one_that_does(tmp_path):
+    """What is left of the distinction, and it is cleaner than it was: one promotion rule.
+
+    A second rule in the base was a second answer to "what is promoted", which is the exact
+    ambiguity CON-6 removes -- so the hook is empty there rather than wrong there.
+    """
+    base = AsdController(AsdPolicy(score_direction="minimize"))
     res = PolicyResult()
-    ctrl._judge(res)
+    base.judge_promotion(res)
+    assert not res.messages and base.promotions == 0
+    assert not hasattr(base, "promotion_decisions")
+
+    _reg, root = _registry(tmp_path)
+    ctrl = _ctrl(root, scores=[0.4])
+    promoted, _record = _judged(ctrl)
+    assert len(promoted.messages) == 1
+
+
+def test_a_retired_policy_knob_is_refused_rather_than_ignored():
+    """A declared knob that decides nothing is the defect this project refuses, so the five
+    the trial needed are removed from `AsdPolicy` and a config keeping one fails loudly."""
+    for knob in ("trial_n", "min_records", "max_train_launches", "target_score",
+                 "promote_margin"):
+        with pytest.raises(TypeError, match=knob):
+            AsdPolicy(**{knob: 1})
+
+
+def test_the_handler_judges_a_state_once_and_not_once_per_cycle(tmp_path):
+    """It runs every policy cycle, because publication happens in another process and the
+    registry is the only channel. So the record would be a log without this."""
+    _reg, root = _registry(tmp_path)
+    ctrl = _ctrl(root, scores=[0.4])
+    res = PolicyResult()
+    for _ in range(5):
+        ctrl.judge_promotion(res)
+    outcomes = [r["outcome"] for r in ctrl.promotion_decisions]
+    assert outcomes == ["promote", "insufficient_evidence"], outcomes
+    assert ctrl.promotion_decisions[-1]["rule"] == "already_promoted"
     assert ctrl.promotions == 1
-    assert res.messages[0].name == "model"
-    assert res.messages[0].payload["path"] == "/c.json", (
-        "the base machine promotes by handing over a path; that is the defect EIII.2 does not "
-        "fix here, and pinning it is how the two classes stay distinguishable"
-    )
-    assert not hasattr(ctrl, "promotion_decisions")
-
-
-def test_the_trial_verdict_moved_without_changing_what_it_computes(tmp_path):
-    """`_trial_verdict` was lifted out of `_judge` so the subclass could reuse it. The
-    arithmetic is backlog 112's fix and must not have moved with it: a DEMAND subtracts for a
-    minimize score, so `target_score: null` cannot promote something worse by less than the
-    margin."""
-    ctrl = AsdController(AsdPolicy(score_direction="minimize", promote_margin=0.05))
-    ctrl.baseline = 0.50
-    ctrl.trial_scores = [0.46]
-    got, bar, clears = ctrl._trial_verdict()
-    assert (got, bar) == (pytest.approx(0.46), pytest.approx(0.45))
-    assert clears is False, "0.46 is worse than 0.50 - 0.05 and must not clear"
-
-    ctrl.trial_scores = [0.44]
-    assert ctrl._trial_verdict()[2] is True
-
-    up = AsdController(AsdPolicy(score_direction="maximize", promote_margin=0.05))
-    up.baseline, up.trial_scores = 0.50, [0.54]
-    assert up._trial_verdict()[1] == pytest.approx(0.55)
-    assert up._trial_verdict()[2] is False
 
 
 # ---------------------------------------------------------------------------
@@ -401,9 +429,16 @@ def _promotion_policy(cfg: dict, run_root: str = "/run") -> dict:
     return mod._promotion_policy(cfg, run_root)
 
 
-def test_no_promotion_block_means_promote_nothing_and_is_allowed():
-    """The honest default for a campaign whose training round publishes no manifest."""
-    assert _promotion_policy({}) == {}
+def test_a_config_with_no_promotion_block_is_refused():
+    """~~The honest default for a campaign whose training round publishes no manifest.~~
+
+    Struck 2026-12-02: the block was optional for one episode, while the campaign still had a
+    training round that published checkpoints. Backlog 127 removed the round, so promoting is
+    the only thing this controller does with a model and a config that cannot name one is a
+    campaign that will design, label and promote nothing -- 112's failure wearing a hat.
+    """
+    with pytest.raises(ValueError, match="no `promotion` block"):
+        _promotion_policy({})
 
 
 def test_a_promotion_block_without_a_model_id_is_refused():

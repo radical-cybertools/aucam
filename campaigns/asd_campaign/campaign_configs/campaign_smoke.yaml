@@ -21,10 +21,6 @@ label_input_param: ""
 score_key: progress
 policy:
   design_in_flight: 2
-  min_records: 2
-  trial_n: 1
-  target_score: null
-  promote_margin: 0.0
   goal_promotions: 1
-  max_train_launches: 2
-rome: {train_seconds: 0.0, gpus: 0}
+# The retired keys and the `rome:` block are gone with the training round (backlog 127).
+promotion: {model_id: pocket_preorg}
