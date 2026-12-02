@@ -450,13 +450,91 @@ def _policy(**over):
     return AsdPolicy(**kw)
 
 
-def test_the_campaign_dispatches_the_seam_and_still_promotes(tmp_path):
-    ctrl = SteeringController(_policy())
+def _promotable_registry(tmp_path: Path, model_id: str = "pocket_preorg") -> str:
+    """A registry holding one published, unpromoted version the gate will pass.
+
+    **The test publishes it because the campaign cannot** (EIII.2's `#premise`). The train
+    block reports a checkpoint path and never builds a `ModelManifest`; the manifests the gate
+    reads come from `ROME/examples/impress/small_molecule_binding/run_asd_surrogates_rome.py`,
+    a different program. So this stands in for that trainer -- and nothing here stands in for
+    the gate or the registry, both of which are the real ones.
+
+    The numbers are the ones `DEFAULT_BARS` passes: 12 held-out points over 5 groups clears
+    `min_holdout_n` 8 and `min_holdout_groups` 4, a calibration of 1.0 sits inside (0.1, 5.0),
+    and `logo_r2` 0.42 is positive. `featuriser` and `trained_on` are Model B's own, because
+    the gate refuses a stand-in featuriser and a substitute target before it looks at accuracy.
+    """
+    from asteer.contracts import ModelManifest
+    from asteer.registry import ModelRegistry
+
+    root = tmp_path / "registry"
+    ModelRegistry(root).publish(ModelManifest(
+        model_id=model_id,
+        version=1,
+        trained_at="2026-12-02T00:00:00Z",
+        git_sha="0" * 40,
+        corpus_size=40,
+        featuriser="pocket-geom-1",
+        trained_on="preorg_rmsd",
+        holdout_n=12,
+        n_holdout_groups=5,
+        nll=-1.2,
+        calibration=1.0,
+        logo_r2=0.42,
+        min_holdout_n=8,
+        min_effect_size=0.0,
+    ))
+    return str(root)
+
+
+def test_the_campaign_dispatches_the_seam_and_promotes_through_the_registry(tmp_path):
+    """EIII.1's `..._and_still_promotes`, re-pointed by EIII.2 at what promoting now means.
+
+    ~~`ctrl.promotions == 1` once meant a sticky message had carried a checkpoint path.~~
+    Struck 2026-12-02: it now means `asteer.registry` moved `models/pocket_preorg/promoted`
+    from a `PromotionDecision` whose id the promoted manifest records. The assertion reads
+    the same and the claim underneath it is a different and much stronger one, which is why
+    the test's name changed with it.
+    """
+    from asteer.registry import ModelRegistry
+
+    root = _promotable_registry(tmp_path)
+    ctrl = SteeringController(_policy(registry_root=root, model_id="pocket_preorg"))
     outcome, seen = _campaign(tmp_path, ctrl)
     assert ctrl.async_cycles > 0, "the campaign never reached decide_async"
     assert ctrl.promotions == 1, outcome.summary
     assert outcome.summary["async_cycles"] == ctrl.async_cycles
     assert any(d["tag"] == "trial" for d in seen)
+
+    registry = ModelRegistry(root)
+    promoted = registry.promoted("pocket_preorg")
+    assert promoted is not None and promoted.version == 1, "the pointer did not move"
+    manifest = registry.read_manifest("pocket_preorg", 1)
+    assert manifest.promoted is True
+    assert manifest.promoting_decision_id, (
+        "a promoted manifest has to name the decision that promoted it (CON-6)"
+    )
+    record = outcome.summary["promotion_decisions"][-1]
+    assert record["outcome"] == "promote"
+    assert record["decision_id"] == manifest.promoting_decision_id
+
+
+def test_without_a_registry_the_seam_promotes_nothing_and_says_why(tmp_path):
+    """The state the shipped campaign is in until backlog 127 lands, asserted not implied.
+
+    It is not a failure and not a crash: the campaign runs its rounds, the handler records
+    `handler_not_configured`, and `rejected_candidates` does not move -- because a version
+    nobody could judge is not a trainer producing bad models (CON-13).
+    """
+    ctrl = SteeringController(_policy())
+    outcome, _seen = _campaign(tmp_path, ctrl)
+    assert ctrl.async_cycles > 0
+    assert ctrl.promotions == 0
+    assert ctrl.rejected == 0, "insufficient evidence is not counted against the trainer"
+    assert outcome.exit_reason != "controller_failed"
+    assert set(outcome.summary["promotion_outcomes"]) == {"insufficient_evidence"}
+    assert all(r["rule"] == "handler_not_configured"
+               for r in outcome.summary["promotion_decisions"])
 
 
 def test_a_raising_observe_costs_the_four_keys_and_not_the_campaign(tmp_path):
@@ -473,7 +551,8 @@ def test_a_raising_observe_costs_the_four_keys_and_not_the_campaign(tmp_path):
                 raise ImportError("asteer is not installed in this checkout")
             return super().observe(**kwargs)
 
-    ctrl = _BreaksEarly(_policy())
+    ctrl = _BreaksEarly(_policy(registry_root=_promotable_registry(tmp_path),
+                                model_id="pocket_preorg"))
     outcome, _ = _campaign(tmp_path, ctrl)
     assert _BreaksEarly.calls > 3
     assert ctrl.promotions == 1

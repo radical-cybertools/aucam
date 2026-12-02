@@ -25,6 +25,7 @@ import asyncio
 import json
 import logging
 import math
+import os
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -259,8 +260,33 @@ def _tagged_sink(base_cls, reporter: Any, extra: dict[str, Any]):
     return _Sink(reporter)
 
 
+def is_model_message(name: str) -> bool:
+    """Whether a message name announces a model.
+
+    **Two spellings, because stickiness is per name** (EIII.2). The phase machine sends the
+    bare `"model"`; `SteeringController` sends `model.<model_id>`, so three models promoted in
+    one campaign do not overwrite each other's sticky announcement. A consumer that matched
+    only the bare name would silently receive nothing from the controller that passes CON-6,
+    which is the quietest way to ship a message.
+    """
+    return name == "model" or name.startswith("model.")
+
+
+def promoted_message(messages: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The model announcement out of a launch context's sticky messages, if there is one.
+
+    Sorted by name so a context carrying two is resolved the same way twice; a campaign that
+    promotes two models into one design is not a thing this controller does, and picking by
+    dict order would make the day it happens unreproducible.
+    """
+    for name in sorted(messages or {}):
+        if is_model_message(name) and isinstance(payload := (messages or {})[name], dict):
+            return payload
+    return None
+
+
 def apply_model(spec: Any, model: dict[str, Any] | None) -> str | None:
-    """Point the design chain at a checkpoint.  Returns the version it applied.
+    """Point the design chain at a model.  Returns the version it applied.
 
     **The one place the real weight swap goes.**  With ROME's `DummyTrainer` there
     is nothing to load, so the prototype records the version and leaves the
@@ -268,12 +294,52 @@ def apply_model(spec: Any, model: dict[str, Any] | None) -> str | None:
     deliberately not enough to pretend the science changed.  With a real
     LigandMPNN trainer this sets the weights parameter of the sequence-design
     stage and nothing else in the campaign changes.
+
+    **TWO PAYLOAD SHAPES, and the asymmetry is real rather than legacy** (EIII.2).  A *trial*
+    candidate arrives as `{"path", "version"}`, because a trial runs designs with a checkpoint
+    BEFORE anything is promoted — there is no promoted version to resolve and the path is the
+    only handle that exists.  A *promotion* arrives as `{"model_id", "version"}` and carries no
+    path, because CON-6 makes the registry pointer the thing that means promoted: this resolves
+    the version through `asteer.registry` and so reads what the pointer names rather than what
+    a message asserted.
+
+    **A promotion payload carrying a path is refused**, not merged.  A consumer that accepted
+    both at once would let a message smuggle weights past the gate, which is what the
+    `(model_id, version)` rule exists to stop.
     """
     if not model:
         return None
     version = str(model.get("version", "?"))
-    log.info("design: running with model v%s (%s)", version, model.get("path"))
-    # TODO(real trainer): spec.params["ligandmpnn_design"]["<weights key>"] = model["path"]
+    model_id = str(model.get("model_id") or "").strip()
+    if not model_id:
+        log.info("design: running with trial candidate v%s (%s)", version, model.get("path"))
+        # TODO(real trainer): spec.params["ligandmpnn_design"]["<weights key>"] = model["path"]
+        return version
+    if model.get("path"):
+        raise ValueError(
+            f"a promotion payload for {model_id} carries a 'path' as well as a version; a "
+            "promoted version is resolved through asteer.registry and never handed over as a "
+            "filesystem path (CON-6)"
+        )
+    root = str(model.get("registry_root") or os.environ.get("ASD_REGISTRY_ROOT") or "")
+    where = " (no registry root to resolve it against)"
+    if root:
+        from asteer.registry import ModelRegistry  # noqa: PLC0415
+
+        # Resolved, not trusted: `promoted()` reads the pointer, so this is the version the
+        # controller actually promoted rather than the one the message claimed.
+        registry = ModelRegistry(root)
+        promoted = registry.promoted(model_id)
+        if promoted is None or str(promoted.version) != version:
+            log.warning(
+                "design: the message says %s v%s is promoted and the pointer at %s says %s — "
+                "the pointer is the authority",
+                model_id, version, root, promoted,
+            )
+        if promoted is not None:
+            version = str(promoted.version)
+            where = f" ({registry.version_dir(model_id, promoted.version)})"
+    log.info("design: running with promoted %s v%s%s", model_id, version, where)
     return version
 
 
@@ -300,9 +366,9 @@ def make_design_block(
             log.info("design: caller's limit is now the budget: %s", "; ".join(narrowed))
         imp.fit_resources(spec, ctx.get("resources"))
 
-        # A trial candidate arrives per launch in context["model"]; a promoted one
-        # in context["messages"]["model"], which AuCaM fills from the sticky value.
-        chosen = ctx.get("model") or (ctx.get("messages") or {}).get("model")
+        # A trial candidate arrives per launch in context["model"]; a promoted one in
+        # context["messages"], which AuCaM fills from the sticky value.
+        chosen = ctx.get("model") or promoted_message(ctx.get("messages"))
         version = apply_model(spec, chosen)
 
         extra = {
@@ -318,7 +384,7 @@ def make_design_block(
 
         def on_message(manager: Any, name: str, payload: Any) -> None:
             """A model promoted while this design runs."""
-            if name == "model":
+            if is_model_message(name):
                 extra["model_version"] = apply_model(manager.spec, payload)
 
         result = await imp.run_with_sink(

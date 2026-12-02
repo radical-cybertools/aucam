@@ -107,6 +107,49 @@ def load_config(path: str | Path) -> dict[str, Any]:
         return yaml.safe_load(fh) or {}
 
 
+def _promotion_policy(cfg: dict[str, Any], run_root: str) -> dict[str, str]:
+    """`registry_root` and `model_id` for the promotion handler, refused here or nowhere.
+
+    **At load, for backlog 112's reason.** A campaign that discovers it cannot promote once an
+    allocation exists is a campaign that designs, labels and trains to the wall and promotes
+    nothing, which is what 112 was: the label wiring was wrong in four ways and every one of
+    them surfaced as a per-label warning. So a `promotion` block that cannot name a model the
+    gate knows is a startup error with both lists in the message.
+
+    **`model_id` has no default and `registry_root` has one.** The root is a directory this
+    campaign owns -- `<run_root>/registry` unless the config says otherwise, and the same
+    directory `$ASD_REGISTRY_ROOT` names for the ROME side -- while the model is a scientific
+    choice: the gate refuses a version trained on a property its model may not be promoted
+    for, so a wrong `model_id` refuses every candidate with a message about data.
+
+    **Omitting the block entirely is allowed and means "promote nothing".** That is the honest
+    default for a campaign whose own training round publishes a checkpoint path rather than a
+    manifest (backlog 127): the handler then records `handler_not_configured` every trial
+    instead of a promotion nobody could justify.
+    """
+    block = cfg.get("promotion")
+    if not block:
+        return {}
+    if not isinstance(block, dict):
+        raise ValueError("`promotion` in the campaign config has to be a mapping")
+    model_id = str(block.get("model_id") or "").strip()
+    if not model_id:
+        raise ValueError(
+            "`promotion.model_id` is not set; there is no default that could be right, "
+            "because the gate refuses a version trained on a property its model may not be "
+            "promoted for and a wrong id would refuse every candidate for the wrong reason"
+        )
+    from asteer.promotion import PROPERTIES_FOR_MODEL  # noqa: PLC0415
+
+    if model_id not in PROPERTIES_FOR_MODEL:
+        raise ValueError(
+            f"`promotion.model_id` is {model_id!r}, which `asteer.promotion` does not know; "
+            f"it knows {sorted(PROPERTIES_FOR_MODEL)}"
+        )
+    root = str(block.get("registry_root") or "").strip()
+    return {"registry_root": root or str(Path(run_root) / "registry"), "model_id": model_id}
+
+
 def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
     wf = cfg.get("workflows") or {}
     interval = float(cfg.get("report_interval_s", 30.0))
@@ -204,11 +247,13 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
             spending=cfg.get("spending") or {},
         ),
         # The seam, not the bare phase machine: `SteeringController.decide_async` awaits
-        # `advise()` and then delegates to `AsdController.decide` unchanged, so this
-        # campaign decides exactly what it decided before and EIII.2-EIII.4 have somewhere
-        # to land.  A test pins the equality.
+        # `advise()` and then delegates to `AsdController.decide` unchanged, and since EIII.2
+        # its `_judge` promotes through `asteer.registry` instead of handing a design a
+        # checkpoint path.  A test pins both.
         controller=SteeringController(
-            AsdPolicy(**{**(cfg.get("policy") or {}), "score_direction": score_direction})
+            AsdPolicy(**{**(cfg.get("policy") or {}),
+                         "score_direction": score_direction,
+                         **_promotion_policy(cfg, args.run_root)})
         ),
         workflows=[workflow("design", design), workflow("label", label), workflow("train", train)],
         policy_interval_s=float(cfg.get("policy_interval_s", 5.0)),

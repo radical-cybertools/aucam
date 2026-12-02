@@ -111,6 +111,26 @@ class AsdPolicy:
     #: falls back to the base rules, and this controller declares none.
     reason_timeout_s: float | None = 10.0
 
+    # -- What the PROMOTION HANDLER needs (EIII.2).  Both empty by default, and the default
+    #    is what keeps this phase machine exactly as it was: `AsdController` reads neither,
+    #    and `SteeringController._judge` is where they decide anything.
+    #: The `asteer.registry` root this campaign promotes within -- the same directory the ROME
+    #: trainers publish into (`$ASD_REGISTRY_ROOT`, `run_asd_surrogates_rome.py:181`).
+    #:
+    #: **A pointer under this root is the only thing that means "promoted"** (CON-6). Empty
+    #: means the handler has no registry to read, which `run_campaign.build_spec` refuses at
+    #: load rather than leaving for promotion time: a campaign that discovers it cannot promote
+    #: after an allocation exists is a campaign that runs to the wall (backlog 112's shape).
+    registry_root: str = ""
+    #: WHICH model this campaign promotes, as `asteer.promotion.PROPERTIES_FOR_MODEL` keys it
+    #: (`lig_anchor` / `pocket_preorg` / `aff_delta`).
+    #:
+    #: There is no defensible default. The gate refuses a version trained on a property this
+    #: model may not be promoted for (`substitute_target`), so a wrong `model_id` does not
+    #: promote the wrong model -- it refuses every candidate for a reason that reads like a
+    #: data problem. Named in the config, checked against the map at load.
+    model_id: str = ""
+
 
 class AsdController(CampaignController):
     def __init__(self, policy: AsdPolicy | None = None) -> None:
@@ -267,8 +287,8 @@ class AsdController(CampaignController):
         )
         return res
 
-    def _judge(self, res: PolicyResult) -> None:
-        """Promote the candidate, or discard it, on what the trial designs scored.
+    def _trial_verdict(self) -> tuple[float | None, float | None, bool]:
+        """`(trial mean, the bar it had to clear, whether it cleared it)`.
 
         **In the score's own direction.** Every objective in both label specs is
         `direction: minimize`, and this compared `got >= bar` unconditionally, so a
@@ -276,6 +296,12 @@ class AsdController(CampaignController):
         sense: it is a DEMAND, so for a minimize score it subtracts from the baseline
         rather than adding to it - otherwise `target_score: null` promotes anything that is
         worse by less than the margin.
+
+        **Lifted out of `_judge` by EIII.2 with its arithmetic untouched**, because the
+        promotion handler needs this verdict and must not inherit the application below:
+        `_judge` announces a promotion by handing a design workflow a filesystem path, which
+        is the thing CON-6 says is not a promotion. `SteeringController._judge` reuses the
+        verdict and applies a `PromotionDecision` instead.
         """
         lower_is_better = self.p.score_direction == "minimize"
         got = mean(self.trial_scores) if self.trial_scores else None
@@ -283,8 +309,20 @@ class AsdController(CampaignController):
         if bar is None and self.baseline is not None:
             margin = -self.p.promote_margin if lower_is_better else self.p.promote_margin
             bar = self.baseline + margin
-        promote = got is not None and (
+        clears = got is not None and (
             bar is None or (got <= bar if lower_is_better else got >= bar))
+        return got, bar, clears
+
+    def _judge(self, res: PolicyResult) -> None:
+        """Promote the candidate, or discard it, on what the trial designs scored.
+
+        **This is the phase machine's own rule and it cannot pass CON-6**, which is why
+        `SteeringController` overrides it (EIII.2): "promoted" here means a sticky message
+        carrying a checkpoint PATH, so nothing consulted the promotion gate and no registry
+        pointer moved. Kept as it is because this is the class the M1 prototype and the
+        laptop path drive; retiring it is backlog 117's decision 1 and its own change.
+        """
+        got, bar, promote = self._trial_verdict()
 
         if promote:
             # Sticky: the running designs get it through reporter.messages(), and

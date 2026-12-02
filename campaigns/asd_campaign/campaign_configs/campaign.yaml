@@ -97,3 +97,22 @@ policy:
 rome:
   train_seconds: 5.0
   gpus: 1
+
+# WHICH MODEL THIS CAMPAIGN MAY PROMOTE, and where its registry is (EIII.2).
+#
+# **Commented out on purpose, and the comment is the state of the system.** With this block
+# absent the handler records `handler_not_configured` on every trial and promotes nothing,
+# which is the truth: the `train` block above publishes a ROME checkpoint directory, not a
+# `ModelManifest` (`workflows.py:537`-`:539`), so there is nothing for the gate to read.
+# Backlog 127 is the train block publishing through `asteer.registry`; uncomment this the day
+# it lands, or now if the ROME side is publishing into the same root.
+#
+# `registry_root` defaults to `<run_root>/registry`. Point it at `$ASD_REGISTRY_ROOT` to share
+# one registry with `run_asd_surrogates_rome.py`, which is where the real manifests come from.
+# `model_id` has no default and is checked against `asteer.promotion.PROPERTIES_FOR_MODEL` at
+# LOAD -- a campaign that discovers it cannot promote after an allocation exists is backlog
+# 112's failure in a new place.
+#
+# promotion:
+#   model_id: pocket_preorg   # lig_anchor | pocket_preorg | aff_delta
+#   registry_root: ""         # empty: <run_root>/registry
