@@ -77,6 +77,9 @@ def format_campaign_summary(outcome: CampaignOutcome) -> str:
     }
     n_run = sum(run.values())
     n_ok = sum(outcome.completed.values())
+    # Completions the controller ended with FINISH: without this a quality-led
+    # campaign looks as though nothing was steered at all.
+    n_finished = sum(outcome.finished.values())
     n_cancel = sum(outcome.cancelled.values())
     n_fail = sum(outcome.failed.values())
 
@@ -89,7 +92,7 @@ def format_campaign_summary(outcome: CampaignOutcome) -> str:
         f"  elapsed          : {outcome.elapsed_s:.1f}s",
         "",
         f"  workflows run    : {n_run}",
-        f"    completed      : {n_ok}",
+        f"    completed      : {n_ok}" + (f"  ({n_finished} finished early)" if n_finished else ""),
         f"    cancelled      : {n_cancel}"
         + (f"  (cancel rate {100 * n_cancel / n_run:.0f}%)" if n_run else ""),
         f"    failed         : {n_fail}",
@@ -105,8 +108,14 @@ def format_campaign_summary(outcome: CampaignOutcome) -> str:
             lines,
             "by workflow type:",
             [
-                f"    {t:<20}: {outcome.completed.get(t, 0)} ok,"
-                f" {outcome.cancelled.get(t, 0)} cancelled, {outcome.failed.get(t, 0)} failed"
+                f"    {t:<20}: {outcome.completed.get(t, 0)} ok"
+                + (
+                    f" ({outcome.finished.get(t, 0)} finished early)"
+                    if outcome.finished.get(t)
+                    else ""
+                )
+                + f", {outcome.cancelled.get(t, 0)} cancelled,"
+                f" {outcome.failed.get(t, 0)} failed"
                 for t in sorted(run)
             ],
         )

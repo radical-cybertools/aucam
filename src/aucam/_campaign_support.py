@@ -306,6 +306,8 @@ class _WorkflowInstance:
         "run_start_mono",
         "run_start_known",
         "awaits_real_start",
+        "finish",
+        "reason",
     )
 
     def __init__(
@@ -366,6 +368,9 @@ class _WorkflowInstance:
         self.block_start_mono: float | None = None
         self.run_start_mono: float | None = None
         self.run_start_known = False
+        # Ended by the controller with FINISH (counted as completed), and why.
+        self.finish = False
+        self.reason: str | None = None
         # A command-line workflow's block only submits its task, so the block
         # starting says nothing about when its program did.
         self.awaits_real_start = False
