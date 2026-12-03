@@ -6,6 +6,7 @@ campaign_hpc.yaml (Delta) hold the budget, goal and ROSE settings.
 
 from __future__ import annotations
 
+import logging
 import os
 import shlex
 import sys
@@ -14,6 +15,8 @@ from pathlib import Path
 from typing import Any, get_type_hints
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 HERE = Path(__file__).resolve().parent
 
@@ -244,12 +247,18 @@ class CampaignConfig:
     policy_interval_s: float = 1.0
     shutdown_timeout_s: float = 30.0
     checkpoint_dir: str | None = None
+    # Where AuCaM writes the end-of-campaign summary: a directory (the working
+    # directory by default) gets "<campaign>_summary.txt", any other path is
+    # the file, ~ writes nothing.  The log line alone can be lost -- under
+    # Dragon a workflow that reconfigures root logging takes AuCaM's records
+    # with it -- so the summary is kept as a file too.
+    summary_path: str | None = "."
 
 
 # ── loading ──────────────────────────────────────────────────────────────────
 
 
-def _build(cls, data: Any):
+def _build(cls, data: Any, path: str = ""):
     """Construct a (possibly nested) dataclass from plain YAML data.
 
     Field types are read with get_type_hints, not field.type: this module uses
@@ -263,9 +272,15 @@ def _build(cls, data: Any):
     kwargs = {}
     for key, value in data.items():
         if key not in known:
-            continue  # an unknown key is ignored rather than fatal
+            # Warned about, not fatal: a misspelt setting would otherwise
+            # change nothing and say nothing, while an old config with a
+            # setting that has since gone should still run.
+            logger.warning(
+                "[CONFIG] %s%s is not a setting this campaign reads — ignored", path, key
+            )
+            continue
         target = hints.get(key)
-        kwargs[key] = _build(target, value) if is_dataclass(target) else value
+        kwargs[key] = _build(target, value, f"{path}{key}.") if is_dataclass(target) else value
     return cls(**kwargs)
 
 

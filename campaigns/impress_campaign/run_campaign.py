@@ -19,7 +19,7 @@ Usage
     # HPC with Dragon and telemetry:
     python run_campaign.py \\
         --spec path/to/spec.yaml \\
-        --global-config campaign_configs/global_hpc.yaml \\
+        --global-config campaign_configs/global.yaml \\
         --engine dragon --verbose \\
         --telemetry-dir /path/to/tel
 
@@ -32,7 +32,6 @@ import argparse
 import asyncio
 import logging
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
@@ -46,7 +45,12 @@ from aucam import (
     CampaignManager,
     CampaignSpec,
     WorkflowConfig,
+    format_campaign_summary,
 )
+
+# Our own logger, not root's: the IMPRESS path under Dragon reconfigures root
+# logging, and root's records go with it (see _setup_logging).
+logger = logging.getLogger("impress_campaign")
 
 # ── Campaign spec ──────────────────────────────────────────────────────────────
 
@@ -60,6 +64,7 @@ def build_spec(
     model: str = "D",
     report_interval_s: float = 30.0,
     guard: bool = True,
+    summary_path: str | None = None,
 ) -> CampaignSpec:
     """Describe one IMPRESS campaign: one workflow type, budget, and controller.
 
@@ -82,7 +87,7 @@ def build_spec(
         reward_fn = impress_reward_fn
     except ImportError:
         # IMPRESS not installed: fall back to manual config (useful for testing)
-        logging.warning(
+        logger.warning(
             "impress_a not importable — falling back to manually configured WorkflowConfig. "
             "Install IMPRESS-A (`pip install -e /path/to/IMPRESS/agent`) for full integration."
         )
@@ -132,6 +137,7 @@ def build_spec(
         workflows=[wf_config],
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
+        summary_path=summary_path,
         checkpoint_dir=ccfg.checkpoint_dir,
         max_consecutive_failures=ccfg.max_consecutive_failures,
         scheduling_policy=scheduling_policy,
@@ -157,7 +163,7 @@ async def _make_backends(gcfg: GlobalConfig, spec_path: str):
         impress_backends = None
     if impress_backends is not None:
         backends = await impress_backends(spec_path)
-        logging.info(
+        logger.info(
             "Execution backends from the IMPRESS spec (its `backend` setting; "
             "--engine=%s only picks the launcher): %s",
             gcfg.engine,
@@ -191,6 +197,7 @@ async def run(
         model=args.model,
         report_interval_s=args.report_interval_s,
         guard=not args.no_guard,
+        summary_path=(args.summary or None),
     )
 
     cm = CampaignManager(
@@ -199,7 +206,6 @@ async def run(
         telemetry_checkpoint_dir=gcfg.telemetry.dir or None,
     )
 
-    t0 = time.monotonic()
     try:
         outcome = await cm.run(spec)
     finally:
@@ -207,98 +213,48 @@ async def run(
         for b in backend if isinstance(backend, list) else [backend]:
             if b is not None and hasattr(b, "shutdown"):
                 await b.shutdown()
-    elapsed = time.monotonic() - t0
-
-    _log_outcome(name, outcome, elapsed, gcfg.telemetry.dir or None)
+    _log_outcome(outcome)
 
 
-def _log_outcome(name: str, outcome, elapsed: float, out_dir=None) -> None:
-    n_ok = outcome.completed.get("impress", 0)
-    n_cancel = outcome.cancelled.get("impress", 0)
-    n_fail = outcome.failed.get("impress", 0)
-    n_run = n_ok + n_cancel + n_fail
-    cancel_rate = n_cancel / max(1, n_run)
+def _log_outcome(outcome) -> None:
+    """Log the campaign summary: the same text AuCaM writes to --summary.
 
-    lines = [
-        "",
-        "=" * 72,
-        f"  CAMPAIGN SUMMARY  {name}",
-        "=" * 72,
-        f"  exit            : {outcome.exit_reason}",
-        f"  goal reached    : {outcome.goal_reached}",
-        f"  elapsed         : {elapsed:.1f}s",
-        "",
-        f"  workflows run   : {n_run}",
-        f"    completed     : {n_ok}",
-        f"    cancelled     : {n_cancel}  (cancel rate {100 * cancel_rate:.0f}%)",
-        f"    failed        : {n_fail}",
-        f"    budget_cancels: {outcome.budget_cancels}",
-        f"    resource_cancels: {outcome.resource_cancels}",
-        f"    unfit_dropped : {outcome.unfit_dropped}",
-        f"  controller_errors: {outcome.controller_errors}",
-    ]
-
-    if outcome.spent:
-        lines.append("")
-        lines.append("  spent:")
-        for k, v in sorted(outcome.spent.items()):
-            lines.append(f"    {k:<20}: {v:.6f}")
-
-    if outcome.model_usage:
-        lines.append("")
-        lines.append("  model_usage:")
-        for k, v in sorted(outcome.model_usage.items()):
-            lines.append(f"    {k:<20}: {v}")
-
-    # Problems a user would otherwise only find by reading the job log, which
-    # Dragon can swallow: a workflow misreporting, a goal that can never be
-    # reached, and why runs failed.
-    if outcome.failure_examples:
-        lines.append("")
-        lines.append("  failures:")
-        for wf_type, error in sorted(outcome.failure_examples.items()):
-            lines.append(f"    {wf_type:<20}: {error}")
-
-    if outcome.goals_without_data:
-        lines.append("")
-        lines.append("  goals without data:")
-        for metric, why in sorted(outcome.goals_without_data.items()):
-            lines.append(f"    {metric:<20}: {why}")
-
-    if outcome.report_issues:
-        lines.append("")
-        lines.append("  report issues (values dropped or replaced):")
-        for wf_type, fields_ in sorted(outcome.report_issues.items()):
-            counts = ", ".join(f"{k} x{v}" for k, v in sorted(fields_.items()))
-            lines.append(f"    {wf_type:<20}: {counts}")
-
-    s = (outcome.summary or {}).get("impress", {})
-    if s:
-        lines.append("")
-        lines.append("  impress scores:")
-        lines.append(f"    n               : {s.get('n', 0)}")
-        if s.get("best_progress") is not None:
-            lines.append(f"    best_progress   : {s['best_progress']:.3f}")
-            lines.append(f"    avg_progress    : {s.get('avg_progress', 0):.3f}")
-
-    lines.append("=" * 72)
-    for line in lines:
-        logging.info(line)
-
-    # Also write the summary to a file. Under Dragon the IMPRESS path
-    # reconfigures root logging, so these records never reach the job log and
-    # the exit reason is otherwise lost for the whole run.
-    if out_dir:
-        try:
-            path = Path(out_dir) / "campaign_summary.txt"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("\n".join(lines) + "\n")
-            print(f"Campaign summary written to {path}", flush=True)
-        except OSError as e:
-            logging.warning("could not write campaign summary: %s", e)
+    One renderer for both, so the console and the file cannot drift apart.
+    The IMPRESS scores come through as the controller's summary, which
+    `ImpressController.get_summary` fills.
+    """
+    logger.info("")
+    for line in format_campaign_summary(outcome).rstrip("\n").split("\n"):
+        logger.info(line)
 
 
-# ── CLI ────────────────────────────────────────────────────────────────────────
+def _setup_logging(level: int) -> None:
+    """Send every log line to stderr, and keep it there.
+
+    stderr is what Slurm writes to the job's output file (delta_sbatch.sh asks
+    for one file, so stdout and stderr land together).  The catch is that the
+    IMPRESS path under Dragon calls ``logging.basicConfig(force=True)`` of its
+    own, which closes root's handlers and takes AuCaM's lines and ours with
+    them -- the run then ends with no record of what the campaign did.  A
+    handler on a named logger is not root's to close, so these three keep
+    their own and stop propagating; root is still configured for everyone
+    else (asyncflow, rhapsody), and loses nothing of ours when it is reset.
+    """
+    fmt = logging.Formatter(
+        "%(asctime)s  %(levelname)-7s  %(name)-30s  %(message)s", datefmt="%H:%M:%S"
+    )
+    root = logging.StreamHandler(sys.stderr)
+    root.setFormatter(fmt)
+    logging.basicConfig(level=level, handlers=[root], force=True)
+
+    for name in ("aucam", "impress_a", "impress_campaign"):
+        own = logging.getLogger(name)
+        own.setLevel(level)
+        if not own.handlers:
+            handler = logging.StreamHandler(sys.stderr)
+            handler.setFormatter(fmt)
+            own.addHandler(handler)
+        own.propagate = False  # it has its own handler: root would duplicate it
 
 
 def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.ArgumentParser:
@@ -307,6 +263,12 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--spec", required=True, help="path to IMPRESS campaign spec YAML")
+    p.add_argument(
+        "--summary",
+        default=ccfg.summary_path,
+        help="where to write the campaign summary: a directory, a file, or '' to skip "
+        "(a log line can be lost; the file cannot)",
+    )
     p.add_argument("--global-config", default=None)
     p.add_argument("--campaign-config", default=None)
     p.add_argument("-v", "--verbose", action="store_true", default=gcfg.verbose)
@@ -397,6 +359,7 @@ def main() -> None:
         gcfg.telemetry.enabled = True
 
     ccfg.controller.goal_n = args.goal_n
+    ccfg.summary_path = args.summary
     ccfg.workflows.impress.score_floor = args.score_floor
     ccfg.budget.max_concurrent = args.max_concurrent
     ccfg.checkpoint_dir = args.checkpoint_dir
@@ -405,14 +368,7 @@ def main() -> None:
     if args.spending_gpu_hours is not None:
         ccfg.budget.spending["gpu_hours"] = args.spending_gpu_hours
 
-    log_level = logging.DEBUG if gcfg.verbose else logging.INFO
-    logging.basicConfig(
-        level=log_level,
-        format="%(asctime)s  %(levelname)-7s  %(name)-30s  %(message)s",
-        datefmt="%H:%M:%S",
-    )
-    logging.getLogger("aucam").setLevel(log_level)
-    logging.getLogger("impress_a").setLevel(log_level)
+    _setup_logging(logging.DEBUG if gcfg.verbose else logging.INFO)
 
     asyncio.run(run(gcfg, ccfg, args.spec, args))
 

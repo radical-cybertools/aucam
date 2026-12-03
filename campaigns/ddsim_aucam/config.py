@@ -20,9 +20,11 @@ Usage::
 
 from __future__ import annotations
 
+import logging
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
+from typing import Any
 
 # ── Global config ─────────────────────────────────────────────────────────────
 
@@ -154,14 +156,57 @@ class CampaignConfig:
     policy_interval_s: float = 2.0
     shutdown_timeout_s: float = 60.0
     checkpoint_dir: str | None = None
+    # Where AuCaM writes the end-of-campaign summary: a directory (the working
+    # directory by default) gets "<campaign>_summary.txt", any other path is
+    # the file, ~ writes nothing.  The log line alone can be lost -- under
+    # Dragon a workflow that reconfigures root logging takes AuCaM's records
+    # with it -- so the summary is kept as a file too.
+    summary_path: str | None = "."
     max_consecutive_failures: int | None = None
 
 
 # ── Loaders ───────────────────────────────────────────────────────────────────
 
 
+logger = logging.getLogger(__name__)
+
+# YAML keys the loader reads into differently named or differently placed
+# fields, so the check below does not call them unknown: budget.spending holds
+# cpu_hours / gpu_hours, and miniapps / slow_step_multiplier are written at the
+# top level but belong to WorkflowsConfig.
+_ALIASES = {
+    "": {"miniapps", "slow_step_multiplier"},
+    "budget": {"spending"},
+}
+
+
+def _warn_unknown(data: Any, cfg: Any, where: str, path: str = "") -> None:
+    """Warn about a key in the YAML that this campaign does not read.
+
+    The loaders below take the keys they know by name, so a misspelt one --
+    ``max_concurent`` for ``max_concurrent`` -- changes nothing and says
+    nothing, and the campaign runs with the default while its config looks
+    like it set something.  A warning, not an error: an old config with a
+    setting that has since gone should still run.
+    """
+    if not is_dataclass(cfg) or not isinstance(data, dict):
+        return
+    known = {f.name for f in fields(cfg)} | _ALIASES.get(path.rstrip(".").split(".")[-1], set())
+    for key, value in data.items():
+        if key not in known:
+            logger.warning(
+                "[CONFIG] %s: %s%s is not a setting this campaign reads — ignored",
+                where,
+                path,
+                key,
+            )
+            continue
+        _warn_unknown(value, getattr(cfg, key, None), where, f"{path}{key}.")
+
+
 def load_global(path: str | Path) -> GlobalConfig:
     d = _load_yaml(path)
+    _warn_unknown(d, GlobalConfig(), str(path))
     sched = d.get("scheduling") or {}
     tel = d.get("telemetry") or {}
     return GlobalConfig(
@@ -177,6 +222,7 @@ def load_global(path: str | Path) -> GlobalConfig:
 
 def load_campaign(path: str | Path) -> CampaignConfig:
     d = _load_yaml(path)
+    _warn_unknown(d, CampaignConfig(), str(path))
     ctrl = d.get("controller") or {}
     bud = d.get("budget") or {}
     sp = bud.get("spending") or {}
@@ -228,6 +274,7 @@ def load_campaign(path: str | Path) -> CampaignConfig:
         policy_interval_s=float(d.get("policy_interval_s", 2.0)),
         shutdown_timeout_s=float(d.get("shutdown_timeout_s", 60.0)),
         checkpoint_dir=d.get("checkpoint_dir"),
+        summary_path=d.get("summary_path", "."),
         max_consecutive_failures=d.get("max_consecutive_failures"),
     )
 

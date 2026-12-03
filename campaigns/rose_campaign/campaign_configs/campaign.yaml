@@ -108,3 +108,4 @@ workflows:
 policy_interval_s: 1.0
 shutdown_timeout_s: 30.0
 checkpoint_dir: ~
+summary_path: "."   # the campaign summary is written here as <campaign>_summary.txt (~ = nowhere)

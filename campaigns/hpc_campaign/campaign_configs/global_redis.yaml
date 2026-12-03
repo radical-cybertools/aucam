@@ -8,8 +8,10 @@
 
 engine: concurrent
 data_backend: redis
-redis_server_path: /sw/external/python/anaconda3_4.2.0/bin/redis-server
-asyncflow_blocks: false
+# ~ : RHAPSODY starts `redis-server` from PATH.  Give a full path where the
+# binary is not on it, e.g. on Delta:
+#   /sw/external/python/anaconda3_4.2.0/bin/redis-server
+redis_server_path: ~
 verbose: false
 
 scheduling:

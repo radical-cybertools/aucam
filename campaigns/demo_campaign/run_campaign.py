@@ -363,6 +363,7 @@ class ShowcaseController(CampaignController):
 def build_spec(
     name: str,
     *,
+    summary_path: str | None = None,
     goal_analyses: int = 4,
     max_concurrent: int = 4,
     cancel_threshold: float = 0.3,
@@ -447,6 +448,7 @@ def build_spec(
         scheduling_policy=policy,  # None → new BanditSchedulingPolicy per campaign
         policy_interval_s=0.5,
         shutdown_timeout_s=10.0,
+        summary_path=summary_path,
     )
 
 
@@ -458,6 +460,7 @@ async def run(args: argparse.Namespace) -> None:
     policy = make_policy(args.policy)
     spec = build_spec(
         "demo",
+        summary_path=args.summary or None,
         goal_analyses=args.goal_analyses,
         max_concurrent=args.max_concurrent,
         cancel_threshold=0.3,
@@ -537,6 +540,12 @@ def main() -> None:
         action="store_true",
         help="fast_sim reports the goal metric as text, so the goal can never be "
         "reached; AuCaM reports it as a goal without data instead of running on silently",
+    )
+    p.add_argument(
+        "--summary",
+        default=".",
+        help="where to write the campaign summary: a directory, a file, or '' to skip "
+        "(a log line can be lost; the file cannot)",
     )
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args()

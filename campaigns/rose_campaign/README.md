@@ -223,6 +223,11 @@ thing to know before enabling them on a campaign of your own.
 
 ## Reading the summary
 
+The campaign writes its summary to a file as well as the log (`summary_path`
+in the campaign YAML, or `--summary`): a directory gets
+`<campaign>_summary.txt`. On a cluster that file is what a run has left when
+its log is gone.
+
 `get_summary()` reports `succeeded` (learners that finished with rc 0),
 `completed` / `cancelled` / `failed` per type, and `converged` (learners whose
 surrogate reached the threshold).

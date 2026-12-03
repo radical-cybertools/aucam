@@ -46,6 +46,19 @@ intermediate state.
 3. Merge the `Changed — ...` subsections into `Added` / `Changed` / `Fixed` /
    `Removed`.
 4. Run the checks that CI cannot (below) before tagging.
+5. Tag it and publish the tag as a GitHub release, with that changelog
+   section as the release notes:
+
+   ```bash
+   git tag -a v<version> -m "AuCaM v<version>"
+   git push origin v<version>
+   ```
+
+Releases are GitHub tags, not PyPI packages: the `[adr]` extra installs
+radical.adr from a git URL, and PyPI accepts no dependency given as a URL,
+even inside an extra (the upload fails with
+`Can't have direct dependency`, and `twine check` does not catch it).
+Installing from a tag is in the README.
 
 A changelog records what changed between releases. `git log` has the
 development history; the changelog does not need to repeat it.
@@ -81,6 +94,9 @@ Dragon, not Redis.
 
 - `docs/known-gaps.md` is committed: what is not implemented yet, and
   problems to raise with the AsyncFlow / RHAPSODY teams.
-- `docs/internal-issues.md` is local to a working copy (excluded in
-  `.git/info/exclude`, not `.gitignore`) and holds problems in AuCaM's own
-  code that are not public yet.
+- Problems in AuCaM's own code that are not public yet are tracked in a file
+  the maintainers keep in their working copy only (`docs/internal-issues.md`,
+  excluded in `.git/info/exclude` rather than `.gitignore`). It is not part
+  of the repository, so nothing a contributor needs lives there: anything
+  that affects the code you can see is in `known-gaps.md`, the changelog, or
+  an issue.

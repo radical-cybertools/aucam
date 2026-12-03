@@ -1,6 +1,10 @@
 # Global CampaignManager configuration.
 # verbose and telemetry.enabled can be overridden via --verbose and --telemetry-dir CLI flags.
 
+# With IMPRESS-A installed, the execution backends come from the IMPRESS
+# spec's own `backend` setting and this only picks the launcher; it is the
+# backend for an IMPRESS-A too old to provide them.  delta_sbatch.sh runs the
+# Dragon launcher itself (ENGINE=dragon), so this file serves both.
 engine: concurrent
 verbose: false
 

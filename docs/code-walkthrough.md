@@ -11,6 +11,7 @@ planned work in [known gaps](known-gaps.md), and budget internals in
 
 | Module | Holds |
 |---|---|
+| `src/aucam/__init__.py` | What AuCaM promises its users: every public name, and `__all__` (the API snapshot guards it — see CONTRIBUTING.md) |
 | `src/aucam/manager.py` | `CampaignManager`: `run(spec)` (engine set-up, one campaign, its outcome), `stop()`, signal handling |
 | `src/aucam/campaign.py` | `_CampaignInstance`: runs one campaign — state, scheduler loop, policy cycle, goals, shutdown; the rest comes from the mixins below |
 | `src/aucam/_launching.py` | `LaunchMixin`: futures, the command-line wrapper, sizing, free capacity |
@@ -27,6 +28,7 @@ planned work in [known gaps](known-gaps.md), and budget internals in
 | `src/aucam/budget.py` | `BudgetAllocator`: the campaign's spending ledger |
 | `src/aucam/spec.py` | `CampaignSpec`, `CampaignBudget`, `WorkflowConfig`, `WorkflowDependency` |
 | `src/aucam/types.py` | `WorkflowResult`, `LaunchRequest`, `Allocation`, `AllocationRecord`, `CampaignOutcome`, snapshots and enums |
+| `src/aucam/summary.py` | `format_campaign_summary`: the end-of-campaign summary as text, which `CampaignSpec.summary_path` writes to a file |
 | `src/aucam/reporter.py` | `WorkflowReport`, `WorkflowReporter` (interface), `LocalDictReporter` |
 | `src/aucam/data_backend.py` | `DataBackend` protocol; `LocalDictBackend`, `RadexDragonBackend`, `RhapsodyRedisBackend` and their reporters |
 | `src/aucam/checkpoint.py` | `CampaignCheckpoint` and its JSON read/write |

@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import signal
 import time
 from contextlib import suppress
+from pathlib import Path
 from typing import Any
 
 from .budget import BudgetAllocator
 from .campaign import _CampaignInstance
 from .spec import CampaignSpec
+from .summary import format_campaign_summary
 from .types import CampaignOutcome
 
 logger = logging.getLogger(__name__)
@@ -30,6 +33,26 @@ def _registered_handler(loop: asyncio.AbstractEventLoop, sig: signal.Signals):
     if callback is None:
         return None
     return callback, tuple(getattr(handle, "_args", ()) or ())
+
+
+def _write_summary(spec: CampaignSpec, outcome: CampaignOutcome) -> None:
+    """Write the campaign's summary to ``spec.summary_path``, if it has one.
+
+    Never raises: a campaign that did its work is not failed by a full disk
+    or a read-only directory at the very end, so a problem here is a warning.
+    """
+    if not spec.summary_path:
+        return
+    path = Path(spec.summary_path)
+    if path.is_dir() or str(spec.summary_path).endswith(("/", os.sep)):
+        path = path / f"{spec.name}_summary.txt"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(format_campaign_summary(outcome))
+    except OSError as exc:
+        logger.warning("[CM] %s: could not write the summary to %s: %s", spec.name, path, exc)
+        return
+    logger.info("[CM] %s: summary written to %s", spec.name, path)
 
 
 class CampaignManager:
@@ -131,6 +154,7 @@ class CampaignManager:
             outcome = self._outcome(
                 spec, inst, time.monotonic() - start, allocator.close(spec.name)
             )
+            _write_summary(spec, outcome)
             logger.info("[CM] %s: complete (exit=%s)", spec.name, outcome.exit_reason)
             return outcome
         finally:

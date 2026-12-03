@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 # ── Global (engine / telemetry / scheduling) ──────────────────────────────────
 
@@ -71,30 +74,49 @@ class CampaignConfig:
     policy_interval_s: float = 5.0
     shutdown_timeout_s: float = 60.0
     checkpoint_dir: str | None = None
+    # Where AuCaM writes the end-of-campaign summary: a directory (the working
+    # directory by default) gets "<campaign>_summary.txt", any other path is
+    # the file, ~ writes nothing.  The log line alone can be lost -- under
+    # Dragon a workflow that reconfigures root logging takes AuCaM's records
+    # with it -- so the summary is kept as a file too.
+    summary_path: str | None = "."
     max_consecutive_failures: int | None = None
 
 
 # ── Loaders ───────────────────────────────────────────────────────────────────
 
 
-def _merge(base, overrides: dict) -> None:
-    """Shallow-merge overrides into base dataclass."""
+def _merge(base, overrides: dict, where: str = "", path: str = "") -> None:
+    """Shallow-merge overrides into base dataclass.
+
+    A key the dataclass does not have is warned about rather than dropped in
+    silence: a misspelt setting would otherwise change nothing and say
+    nothing, and the campaign would run with the default while its config
+    looked like it set something.
+    """
     for k, v in overrides.items():
-        if hasattr(base, k):
-            attr = getattr(base, k)
-            if hasattr(attr, "__dataclass_fields__") and isinstance(v, dict):
-                _merge(attr, v)
-            else:
-                setattr(base, k, v)
+        if not hasattr(base, k):
+            logger.warning(
+                "[CONFIG] %s: %s%s is not a setting this campaign reads — ignored",
+                where or "config",
+                path,
+                k,
+            )
+            continue
+        attr = getattr(base, k)
+        if hasattr(attr, "__dataclass_fields__") and isinstance(v, dict):
+            _merge(attr, v, where, f"{path}{k}.")
+        else:
+            setattr(base, k, v)
 
 
 def load_global(path: str) -> GlobalConfig:
     cfg = GlobalConfig()
     with open(path) as f:
         raw = yaml.safe_load(f) or {}
-    _merge(cfg, raw)
+    _merge(cfg, raw, str(path))
     if raw.get("telemetry") and isinstance(raw["telemetry"], dict):
-        _merge(cfg.telemetry, raw["telemetry"])
+        _merge(cfg.telemetry, raw["telemetry"], str(path), "telemetry.")
     return cfg
 
 
@@ -102,5 +124,5 @@ def load_campaign(path: str) -> CampaignConfig:
     cfg = CampaignConfig()
     with open(path) as f:
         raw = yaml.safe_load(f) or {}
-    _merge(cfg, raw)
+    _merge(cfg, raw, str(path))
     return cfg

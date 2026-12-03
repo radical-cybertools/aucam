@@ -1166,7 +1166,8 @@
    "scheduling_policy",
    "idle_exit_s",
    "learn_from_last_run",
-   "max_consecutive_failures"
+   "max_consecutive_failures",
+   "summary_path"
   ],
   "fields": {
    "age_threshold_s": "300.0",
@@ -1186,6 +1187,7 @@
    "policy_interval_s": "60.0",
    "scheduling_policy": "None",
    "shutdown_timeout_s": "120.0",
+   "summary_path": "None",
    "workflows": "<required>"
   },
   "kind": "class",
@@ -3205,6 +3207,17 @@
     "default": null,
     "kind": "POSITIONAL_OR_KEYWORD",
     "name": "campaign_name"
+   }
+  ]
+ },
+ "aucam.format_campaign_summary": {
+  "kind": "function",
+  "params": [
+   {
+    "annotation": "CampaignOutcome",
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "outcome"
    }
   ]
  },

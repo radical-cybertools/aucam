@@ -38,6 +38,13 @@ tests/*.json
 
 # SLURM logs
 slurm-*.out
+
+# Redis dump written where a campaign or test runs
+dump.rdb
+logs/
+
+# Campaign summaries (summary_path defaults to the working directory)
+*_summary.txt
 slurm-*.err
 
 # OS / local tooling

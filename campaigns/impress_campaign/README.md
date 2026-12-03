@@ -29,8 +29,9 @@ sbatch delta_sbatch.sh
 | `run_campaign.py` | Entry point — builds the AuCaM `CampaignSpec` and runs it |
 | `controller.py` | `ImpressController` — goal tracking, live score logging, budget monitor |
 | `config.py` | Dataclasses + YAML loaders for `GlobalConfig` / `CampaignConfig` |
-| `campaign_configs/campaign.yaml` | Campaign defaults (goal, budget, spending limits) |
-| `campaign_configs/global.yaml` | Engine / telemetry defaults |
+| `campaign_configs/campaign.yaml` | Campaign defaults (goal, budget, spending limits), used for a local run |
+| `campaign_configs/campaign_hpc.yaml` | The same for a Delta node — `delta_sbatch.sh` picks it when `SLURM_JOB_ID` is set |
+| `campaign_configs/global.yaml` | Engine / telemetry defaults (the engine picks the launcher; the backends come from the IMPRESS spec) |
 | `delta_env_setup.sh` | Create the VE on Delta (run once) |
 | `delta_sbatch.sh` | Slurm job script |
 
@@ -179,29 +180,35 @@ After the drop the queue is empty and nothing can run, so the campaign shuts dow
 ========================================================================
   CAMPAIGN SUMMARY  impress-mock-small-molecule-binding
 ========================================================================
-  exit            : spending_limit
-  goal reached    : False
-  elapsed         : 6.9s
+  exit             : spending_limit
+  goal reached     : False
+  elapsed          : 6.9s
 
-  workflows run   : 3
-    completed     : 3
-    cancelled     : 0  (cancel rate 0%)
-    failed        : 0
-    budget_cancels: 0
-    resource_cancels: 0
-    unfit_dropped : 1
-  controller_errors: 0
+  workflows run    : 3
+    completed      : 3
+    cancelled      : 0  (cancel rate 0%)
+    failed         : 0
+    at its limit   : 0 budget, 0 resources
+    unfit dropped  : 1
+  controller errors: 0
 
   spent:
     cpu_hours           : 0.000012
     gpu_hours           : 0.000000
 
-  impress scores:
-    n               : 3
-    best_progress   : 1.000
-    avg_progress    : 1.000
+  controller summary:
+    impress:
+      avg_progress        : 1.0
+      best_progress       : 1.0
+      n                   : 3
 ========================================================================
 ```
+
+The same block is written to a file when `--summary` is given (a directory
+gets `impress-…_summary.txt`): under Dragon the IMPRESS path reconfigures
+root logging, so these records can be missing from the job log entirely, and
+then the file is all that says how the campaign ended. `summary_path` in
+`campaign_configs/campaign.yaml` sets it for every run.
 
 `unfit_dropped=1` — the one DROP at the scheduler level. All three completed
 workflows scored `progress=1.000`, so `avg_progress=1.000`.

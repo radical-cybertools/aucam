@@ -50,6 +50,9 @@ The log shows launches, cancels and dependency triggers:
 | `--policy learn` | Also learns how much each sim gets (below) |
 | `--overspend` | `precise_sim` runs 3× longer and ignores its limit |
 | `--overcpu` | `precise_sim` uses twice the CPUs it is given |
+| `--bad-reports` | `fast_sim` reports one malformed field per step; AuCaM cleans each one with a `[REPORT]` warning and the campaign still finishes |
+| `--bad-score` | `fast_sim` reports the goal metric as text, so the goal can never be reached; AuCaM reports a goal without data instead of running on silently |
+| `--summary PATH` | Where to write the campaign summary (default: the working directory; `--summary ""` writes nothing) |
 | `-v` | Every launch and policy cycle |
 
 With `--overspend`, AuCaM cancels `precise_sim` once its reported spending
@@ -215,6 +218,11 @@ After the campaign the demo logs the bandit's view of each type,
 outcome = await CampaignManager().run(spec)  # returns when the campaign ends
 print(outcome.exit_reason, outcome.spent, outcome.budget_cancels, outcome.summary)
 ```
+
+The demo also leaves `demo_summary.txt` in the directory it ran in (that is
+`--summary`): the same summary AuCaM logs, in a file, which is what a run on
+a cluster has left when its log is gone. [Budgets and
+spending](budget.md) explains the spending it reports.
 
 ---
 

@@ -391,8 +391,21 @@ class CampaignSpec(BaseModel):
     # limit is used up.  A completed workflow resets the count; a cancelled
     # one leaves it as is.  None (default): never.
     max_consecutive_failures: int | None = None
+    # Where to write the end-of-campaign summary (None: nowhere).  A log line
+    # can be lost -- under Dragon a workflow that reconfigures root logging
+    # takes AuCaM's own records with it -- so the same facts also go to a file.
+    # A directory (existing, or a path ending in a separator) gets
+    # "<campaign>_summary.txt" inside it; any other path is used as the file.
+    summary_path: str | None = None
 
     model_config = {"arbitrary_types_allowed": True}
+
+    @field_validator("summary_path")
+    @classmethod
+    def _check_summary_path(cls, v):
+        if v is not None and not str(v).strip():
+            raise ValueError("summary_path must be a path (or None)")
+        return v
 
     @field_validator("min_cost_samples")
     @classmethod
