@@ -56,8 +56,16 @@ workflows:
     max_wall_time_s: 3600
   # ~~train~~ -- gone with the LigandMPNN round (127, D1). THREE SURROGATE WORKFLOWS take its
   # place, one per model, each resident for the campaign. `gpus: 1` is the trainer's; the stream
-  # it also owns asks for `surrogates.stream_gpus`, which is 0 while Model B's featuriser is a
-  # declared stand-in of width 2 -- a five-member MLP over two inputs does not want a device.
+  # it also owns asks for `surrogates.stream_gpus`, which is 0 because a five-member MLP over
+  # nine inputs does not want a device.
+  #
+  # ~~while Model B's featuriser is a declared stand-in of width 2~~ -- **STRUCK 2026-12-02,
+  # stale since J9**: `FEATURISER_FOR_MODEL["pocket_preorg"]` is `pocket-geom-1`, nine columns
+  # of real pocket geometry, and `asteer.promotion`'s `standin_featuriser` rule is in its own
+  # words *"a rule with nothing to catch"*. Corrected because E6's pre-flight went looking for
+  # a blocker this line named and found it was not there -- the real ones are backlog 141-144
+  # (asteer plans/2026-12-02-e6-preflight-episode.md). The `stream_gpus: 0` decision is
+  # unchanged; only the reason given for it was wrong.
   #
   # No `max_wall_time_s`: a resident workflow ends with the campaign, and a bound here would
   # cancel the stream the design chain is scoring against.
