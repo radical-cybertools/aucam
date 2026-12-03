@@ -26,14 +26,59 @@ sbatch delta_sbatch.sh
 
 | File | Purpose |
 |---|---|
-| `run_campaign.py` | Entry point — builds the AuCaM `CampaignSpec` and runs it |
-| `controller.py` | `ImpressController` — goal tracking, live score logging, budget monitor |
+| `run_campaign.py` | Entry point — builds the AuCaM `CampaignSpec` and runs it (`--spec` for one type, `--multi-arm` for three) |
+| `controller.py` | `ImpressController` (one type) and `MultiArmController` (three): goal tracking, live scores, cancel rules, the plots' telemetry |
+| `quality.py` | Experiment 2: `QualityController`, which keeps a run while it pays and ends a good one with `FINISH`, and the bandit's good-design reward |
+| `scheduler.py` | The policies the experiments compare — `bandit`, `throughput`, `fifo`, `even` — and `RecordingPolicy`, which writes which type was picked and when |
+| `plot_results.py`, `plot_quality.py` | The figures, drawn from a run's telemetry |
+| `run_results_experiment.sh`, `run_quality_experiment.sh` | One experiment each: the steered campaign, its baselines, then the figures |
 | `config.py` | Dataclasses + YAML loaders for `GlobalConfig` / `CampaignConfig` |
 | `campaign_configs/campaign.yaml` | Campaign defaults (goal, budget, spending limits), used for a local run |
-| `campaign_configs/campaign_hpc.yaml` | The same for a Delta node — `delta_sbatch.sh` picks it when `SLURM_JOB_ID` is set |
+| `campaign_configs/campaign_multi_arm.yaml` | The experiments' campaign: three types, a node-sized allocation |
+| `campaign_configs/campaign_hpc.yaml` | The single-type campaign for a Delta node — `delta_sbatch.sh` picks it when `SLURM_JOB_ID` is set |
 | `campaign_configs/global.yaml` | Engine / telemetry defaults (the engine picks the launcher; the backends come from the IMPRESS spec) |
 | `delta_env_setup.sh` | Create the VE on Delta (run once) |
 | `delta_sbatch.sh` | Slurm job script |
+
+---
+
+## The two experiments
+
+The campaign above answers "does it run". These answer "what did AuCaM
+contribute", from a run's own telemetry rather than from an assertion. Both
+take about an hour of mock runs on a laptop, and write their figures beside
+the telemetry they came from.
+
+```bash
+./run_results_experiment.sh          # experiment 1 — 60 results (GOAL_N=30 for a shorter run)
+./run_quality_experiment.sh          # experiment 2 — 60 good designs
+```
+
+**Experiment 1 — the same campaign and goal, steered and not.** Four runs:
+the bandit with a cost-cancel rule, an even split with neither, and each
+alone. `plot_results.py` then draws `figures/`:
+
+| Figure | Question |
+|---|---|
+| `01_steering_vs_baseline.png` | Did steering reach the goal for less? |
+| `02_bandit_learning.png` | Did the scheduler learn which type pays, and stop exploring? |
+| `03_cancellation_savings.png` | What did cancelling in flight save? |
+
+**Experiment 2 — *N* good designs, for the fewest GPU-hours.** A design is
+good once its quality reaches a bar. IMPRESS keeps improving a run for as
+long as it is allowed to, so `QualityController` decides every cycle whether
+each run is worth its next one: a run whose design has reached the bar is
+ended with `FINISH` — stopped early, but counted as a completion, not a
+cancellation — and one that is not paying is cancelled. The bandit is
+rewarded for good designs per GPU-hour. Four runs again (bandit or even
+split, with the controller stopping runs or not), and `plot_quality.py`
+draws `figures/quality/`.
+
+Both scripts run on `campaign_configs/campaign_multi_arm.yaml`;
+`campaign.yaml` stays the single-type local default. The specs come from the
+IMPRESS checkout (`$IMPRESS_DIR/agent/campaigns`, or `--specs-dir`): the
+`mock-binding-*.yaml` set for experiment 1 and `mock-quality-*.yaml` for
+experiment 2.
 
 ---
 
