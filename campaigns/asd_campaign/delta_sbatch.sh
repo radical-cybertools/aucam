@@ -5,18 +5,33 @@
 # Usage:
 #   export WORK_DIR=<your_work_dir>
 #   export SBATCH_ACCOUNT=<project>-delta-gpu
-#   export ASD_DESIGN_SPEC=$WORK_DIR/IMPRESS/agent/campaigns/delta-small-molecule.yaml
+#   export ASD_DESIGN_SPEC=$WORK_DIR/IMPRESS/agent/campaigns/asd-smb-delta.yaml
 #   export ASD_LABEL_SPEC=$WORK_DIR/IMPRESS/agent/campaigns/asd-labels-md.yaml
+#   mkdir -p $WORK_DIR/campaign_manager/campaigns/asd_campaign/logs
+#   sbatch campaigns/asd_campaign/delta_sbatch.sh
+#
+# Optional, and the reason to set them is that they OUTLIVE the job: the labels
+# and the registry below default under $ASD_ROOT, which carries $SLURM_JOB_ID.
+#   export ASD_LABEL_ROOT=$WORK_DIR/asd-runs/labels       # the corpus, across jobs
+#   export ASD_REGISTRY_ROOT=$WORK_DIR/asd-runs/registry  # the manifests, across jobs
+#
+# THE DESIGN SPEC IS `asd-smb-delta.yaml`, AND THIS LINE NAMED
+# `delta-small-molecule.yaml` UNTIL 2026-12-03 (asteer item 144). That one is
+# the CONTROL ARM -- its own header says so: no anchor edge and no surrogate
+# client, so it declares no `preorg_score` stage and MODEL B IS NEVER CONSULTED.
+# A campaign launched from it would design, label, train and promote correctly
+# and still answer nothing about the loop, because the loop's last edge was not
+# in the run. Nothing raises; the run is simply about something else.
 #
 # `delta-label.yaml` was named here, in README.md and in run_campaign.py until
 # 2026-11-25 and has never existed on any branch (asteer item 35). The label
 # campaign is `asd-labels-md.yaml` on IMPRESS `asd-steering`, with
 # `asd-labels-md-mock.yaml` as its laptop twin. Using the real one needs
 # `label_input_param: md_label.design_dir` and a `score_key` among its three
-# objectives; campaign.yaml still carries the design chain's
-# `score_designs.input_dir` / `complex_plddt`, which match neither file.
-#   mkdir -p $WORK_DIR/campaign_manager/campaigns/asd_campaign/logs
-#   sbatch campaigns/asd_campaign/delta_sbatch.sh
+# objectives; ~~campaign.yaml still carries the design chain's
+# `score_designs.input_dir` / `complex_plddt`, which match neither file~~ --
+# struck 2026-12-03: it carries `md_label.design_dir` and `induced_fit_risk`,
+# both set by backlog 141.
 #
 # A CPU smoke run of the same control flow, no GPU and no Dragon:
 #   export SBATCH_ACCOUNT=<project>-delta-cpu
@@ -116,13 +131,32 @@ RUN_ROOT="${ASD_ROOT}/runs"
 CORPUS="${CORPUS:-${ASD_ROOT}/corpus}"          # keep across jobs to carry records over
 CHECKPOINTS="${CHECKPOINTS:-${ASD_ROOT}/checkpoints}"
 AUCAM_CKPT="${ASD_ROOT}/aucam_ckpt"
+# THE TWO ROOTS THE OTHER SIDE READS, exported because that is how it reads them
+# (asteer item 144, fixed 2026-12-03). `run_asd_surrogates_rome.py:180-181` takes
+# the label store from $ASD_LABEL_ROOT and publishes its ModelManifests into
+# $ASD_REGISTRY_ROOT; `run_campaign.py` defaults `--label-store` and (since the
+# same item) `promotion.registry_root` to the same two. This script set neither
+# and passed neither, and NEITHER OMISSION RAISES: with no store the campaign
+# logs "label: no label store configured, so this measurement reaches no
+# trainer" and runs the design and label halves to the wall anyway; with no
+# registry root it promotes inside <run_root>/registry, which nothing publishes
+# into, so the gate is handed no candidate and reports INSUFFICIENT_EVIDENCE for
+# a corpus that was never the problem. Two silences one layer apart.
+#
+# `${ASD_ROOT}` carries $SLURM_JOB_ID, so these default to PER-JOB directories;
+# export either one to a path you keep and the next job starts from the labels
+# this one bought -- the other half of the ddict-lifetime problem ROME's
+# `refresh` closed (asteer item 143). `:-` and not `=`, so an export wins.
+export ASD_LABEL_ROOT="${ASD_LABEL_ROOT:-${ASD_ROOT}/labels}"
+export ASD_REGISTRY_ROOT="${ASD_REGISTRY_ROOT:-${ASD_ROOT}/registry}"
 # The campaign's own log, beside its results rather than in the job's error file.
 # Under `dragon -s` the head process's stderr never reaches `asd_<jobid>.err`, so
 # this is where the campaign's log actually survives — see run_campaign.py's
 # --log-file and asteer row 85.
 CAMPAIGN_LOG="${ASD_ROOT}/campaign.log"
 CONFIG="${CONFIG:-campaign_configs/campaign.yaml}"
-mkdir -p "${RUN_ROOT}" "${CORPUS}" "${CHECKPOINTS}" "${AUCAM_CKPT}"
+mkdir -p "${RUN_ROOT}" "${CORPUS}" "${CHECKPOINTS}" "${AUCAM_CKPT}" \
+         "${ASD_LABEL_ROOT}" "${ASD_REGISTRY_ROOT}"
 
 # ── System libraries ──────────────────────────────────────────────────────────
 # Resolved by asteer, not written down here. These three paths were hardcoded
@@ -227,6 +261,12 @@ ARGS=(
     --config         "${CONFIG}"
     --run-root       "${RUN_ROOT}"
     --corpus         "${CORPUS}"
+    # NOT the corpus above. `--corpus` is this campaign's own provenance of
+    # labelled designs (records.jsonl); `--label-store` is the asteer.labels
+    # queue the three ROME surrogates consume. Passed explicitly rather than
+    # left to the $ASD_LABEL_ROOT default, so the job's own "Running:" line
+    # says which store it used and a reader need not know the default.
+    --label-store    "${ASD_LABEL_ROOT}"
     --checkpoints    "${CHECKPOINTS}"
     --checkpoint-dir "${AUCAM_CKPT}"
     --train-impl     "${TRAIN_IMPL}"
@@ -254,6 +294,12 @@ print(len(json.loads(p.read_text())) if p.exists() else 0)
 " 2>/dev/null || echo '?') already trained on"
 echo "Checkpoints:"
 find "${CHECKPOINTS}" -name 'checkpoint*' -o -name 'train_complete' 2>/dev/null | sort | tail -10
+# The two counts are of DIFFERENT things and the pair is the point: `Records` is
+# AuCaM's own provenance and `Labels` is what a trainer can actually read. Until
+# 2026-12-03 only the first was printed, and it would have reported a number
+# every cycle while the store the surrogates read stayed empty (asteer item 144).
+echo "Labels   : $(ls -1 "${ASD_LABEL_ROOT}"/*.json 2>/dev/null | wc -l) record(s) in ${ASD_LABEL_ROOT}"
+echo "Registry : ${ASD_REGISTRY_ROOT}"
 echo "Runs     : ${RUN_ROOT}"
 echo "Log      : ${CAMPAIGN_LOG} ($(wc -l < "${CAMPAIGN_LOG}" 2>/dev/null || echo 0) lines)"
 # asteer row 63, answered from the job's own output rather than by reading the log

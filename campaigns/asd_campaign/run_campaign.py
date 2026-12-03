@@ -167,8 +167,25 @@ def _promotion_policy(cfg: dict[str, Any], run_root: str) -> dict[str, str]:
             f"`promotion.model_id` is {model_id!r}, which `asteer.promotion` does not know; "
             f"it knows {sorted(PROPERTIES_FOR_MODEL)}"
         )
+    # THREE SOURCES, AND THE MIDDLE ONE WAS MISSING UNTIL 2026-12-03 (asteer item 144).
+    # The docstring above has said since backlog 112 that the root is "the same directory
+    # `$ASD_REGISTRY_ROOT` names for the ROME side", and it was not: this line read the config
+    # or `<run_root>/registry` and consulted no environment, while
+    # `run_asd_surrogates_rome.py:181` publishes every ModelManifest into $ASD_REGISTRY_ROOT.
+    # A campaign would therefore promote inside a registry NOBODY PUBLISHES INTO, and the gate
+    # would be handed no candidate at all -- INSUFFICIENT_EVIDENCE about a corpus that was
+    # never the problem. `workflows.apply_model:352` already read the variable, so the design
+    # half resolved against one registry and the promoting half against another.
+    #
+    # The config wins, because a config that names a root means it; the per-run default is
+    # last, because it is the only one of the three that nothing outside this process can see.
+    # Same order and same reasoning as `--label-store`'s default below.
     root = str(block.get("registry_root") or "").strip()
-    return {"registry_root": root or str(Path(run_root) / "registry"), "model_id": model_id}
+    shared = os.environ.get("ASD_REGISTRY_ROOT", "").strip()
+    return {
+        "registry_root": root or shared or str(Path(run_root) / "registry"),
+        "model_id": model_id,
+    }
 
 
 def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:

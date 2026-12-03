@@ -9,7 +9,15 @@ capacity: {cpus: 64, gpus: 4}
 # TASK admission; this is AuCaM's WORKFLOW admission -- a different level and a different unit,
 # which is the placement determination's whole point.
 max_concurrent_workflows: 8
-max_concurrency_per_workflow: 1
+# ~~1~~ -> 2, by the user's decision 2026-12-03 for E6 (asteer item 144). This caps running
+# instances PER WORKFLOW TYPE, so at 1 the `design_top_k: 4` designs a launch selects are
+# measured one after another: 4 x the measured 0.602-0.793 GPU-h a design (job 24877649) is
+# ~3.2 GPU-h of wall before a round can even be asked, inside a 4 h job that also has to
+# design and train. At 2 it is ~1.6. Two `md_label` tasks want 2 GPUs and 32 of 64 cores
+# (`md_label/spec.yaml:14`), which fits what the one resident trainer below leaves.
+# NOT 4: that wants every GPU on the node for labels alone, so AuCaM would admit fewer anyway
+# and the number would be aspirational rather than a setting.
+max_concurrency_per_workflow: 2
 # The campaign's own budget: what every workflow together may spend.
 spending: {gpu_hours: 40.0, cpu_hours: 200.0}
 policy_interval_s: 5.0
@@ -204,8 +212,20 @@ promotion:
 #
 # `min_samples` is ROME's floor on a round's corpus, per model, and is NOT what decides when a
 # round happens: `auto_train=False`, and the controller asks (`policy.min_labels_per_round`).
+#
+# NARROWED TO ONE 2026-12-03, by the user's decision for E6 (asteer item 144). `AsdPolicy`'s
+# own docstring already named this setting -- *"for a run that should not pay for two idle
+# slots"* -- and the paragraph above is why: the other two have no labels to train on, so they
+# can only report idle, while `lig_anchor` holds a GPU for the whole campaign (`trainer_gpus`)
+# and both hold workflow slots. E6 asks ONE question, whether the loop closes on Model B, and
+# `pocket_preorg` is Model B. What it costs: E6 stops being evidence that three resident
+# streams coexist under Dragon -- which M2 (job 24694184) already showed, so it is not evidence
+# this run has to buy again. `min_samples` and `trainer_gpus` keep all three entries: they are
+# per-model constants, not a selection, and re-widening `models` should not also have to
+# remember them.
 surrogates:
-  models: [lig_anchor, pocket_preorg, aff_delta]
+  # ~~[lig_anchor, pocket_preorg, aff_delta]~~
+  models: [pocket_preorg]
   min_samples: {pocket_preorg: 20, aff_delta: 5, lig_anchor: 8}
   trainer_gpus: {pocket_preorg: 1, aff_delta: 0, lig_anchor: 1}
   stream_gpus: 0

@@ -139,11 +139,29 @@ export WORK_DIR=<your_work_dir>
 bash campaigns/asd_campaign/delta_env_setup.sh          # once: AuCaM + IMPRESS + ROME
 
 export SBATCH_ACCOUNT=<project>-delta-gpu
-export ASD_DESIGN_SPEC=$WORK_DIR/IMPRESS/agent/campaigns/delta-small-molecule.yaml
-export ASD_LABEL_SPEC=$WORK_DIR/IMPRESS/agent/campaigns/delta-label.yaml
+export ASD_DESIGN_SPEC=$WORK_DIR/IMPRESS/agent/campaigns/asd-smb-delta.yaml
+export ASD_LABEL_SPEC=$WORK_DIR/IMPRESS/agent/campaigns/asd-labels-md.yaml
+# Optional. Both default under $ASD_ROOT, which carries $SLURM_JOB_ID; name them
+# and the next job starts from the labels and manifests this one produced.
+export ASD_LABEL_ROOT=$WORK_DIR/asd-runs/labels
+export ASD_REGISTRY_ROOT=$WORK_DIR/asd-runs/registry
 mkdir -p $WORK_DIR/campaign_manager/campaigns/asd_campaign/logs
 sbatch campaigns/asd_campaign/delta_sbatch.sh
 ```
+
+**Both spec lines were wrong until 2026-12-03** (asteer item 144), and neither raised.
+`delta-label.yaml` has never existed on any branch (asteer item 35) — the label campaign is
+`asd-labels-md.yaml`. And `delta-small-molecule.yaml` is the **control arm**: it has no anchor
+edge and no surrogate client, so it declares no `preorg_score` stage and **Model B is never
+consulted**. A campaign launched from it would design, label, train and promote correctly and
+still answer nothing about the loop, because the loop's last edge was not in the run.
+
+`ASD_LABEL_ROOT` and `ASD_REGISTRY_ROOT` are the two directories that make this campaign and
+`run_asd_surrogates_rome.py` one system: the first is the `asteer.labels` queue this side writes
+and that side reads; the second is where ROME publishes its `ModelManifest`s and where this
+campaign's gate looks for a candidate. `delta_sbatch.sh` exports both and passes
+`--label-store`. With them unset the campaign logs its refusal for the store, promotes inside a
+registry nobody publishes into for the other, and runs to the wall either way.
 
 The job runs under `dragon -s` (ROME needs the Dragon runtime) and cleans up
 after itself whether it finishes or not. Everything it writes goes to
