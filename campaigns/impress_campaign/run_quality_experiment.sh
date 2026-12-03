@@ -12,6 +12,14 @@ set -u
 cd "$(dirname "$0")"
 mkdir -p runs logs
 
+# The figures come last, so check now: four campaigns are an hour of work to
+# lose to a missing import.
+python -c "import matplotlib" 2>/dev/null ||
+    { echo "the figures need matplotlib: pip install matplotlib" >&2; exit 1; }
+
+# The three difficulty arms, derived from IMPRESS's mock spec (idempotent).
+[ -d specs ] || python make_specs.py
+
 GOAL_N="${GOAL_N:-60}"
 COMMON=(--campaign-config campaign_configs/campaign_multi_arm.yaml --multi-arm --quality-bar 0.7 --goal-n "$GOAL_N" --max-concurrent 2)
 

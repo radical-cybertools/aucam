@@ -50,9 +50,14 @@ take about an hour of mock runs on a laptop, and write their figures beside
 the telemetry they came from.
 
 ```bash
+pip install matplotlib               # the figures need it; the campaigns do not
+python make_specs.py                 # the three arms, from IMPRESS's mock spec
 ./run_results_experiment.sh          # experiment 1 — 60 results (GOAL_N=30 for a shorter run)
 ./run_quality_experiment.sh          # experiment 2 — 60 good designs
 ```
+
+Each script runs `make_specs.py` itself when `specs/` is missing, so the
+second line is only there to show what happens.
 
 **Experiment 1 — the same campaign and goal, steered and not.** Four runs:
 the bandit with a cost-cancel rule, an even split with neither, and each
@@ -75,10 +80,20 @@ split, with the controller stopping runs or not), and `plot_quality.py`
 draws `figures/quality/`.
 
 Both scripts run on `campaign_configs/campaign_multi_arm.yaml`;
-`campaign.yaml` stays the single-type local default. The specs come from the
-IMPRESS checkout (`$IMPRESS_DIR/agent/campaigns`, or `--specs-dir`): the
-`mock-binding-*.yaml` set for experiment 1 and `mock-quality-*.yaml` for
-experiment 2.
+`campaign.yaml` stays the single-type local default.
+
+**The specs.** The arms differ in one knob of IMPRESS's mock spec,
+`params.mock_rfd3_design.difficulty`, which that spec documents: 0.25 clears
+every bar, 0.5 misses acceptance while keeping the pattern's trust, 0.8 goes
+under the integrity floor. That is what gives the scheduler something to
+learn — one type that pays, one that sometimes does, one that rarely does.
+`make_specs.py` writes the six specs into `specs/` as a three-line edit of
+`mock-small-molecule-binding.yaml` from the IMPRESS checkout (`$IMPRESS_DIR`,
+or `--from`), keeping that file's thresholds, chain and comments; the
+experiment-2 set also raises `target_front` and `max_cycles`, so a run keeps
+improving its design until the controller stops it. They are generated rather
+than committed, because IMPRESS owns the format and a copy here would go
+stale; `--specs-dir` overrides.
 
 ---
 

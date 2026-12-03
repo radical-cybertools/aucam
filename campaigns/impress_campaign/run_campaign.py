@@ -323,13 +323,18 @@ def _resolve_spec(spec: str) -> str:
 
 
 def _impress_specs_dir() -> str:
-    """Where the specs live: `agent/campaigns/` in the IMPRESS checkout.
+    """Where the specs live: `./specs`, else `agent/campaigns/` in IMPRESS.
 
-    They are IMPRESS's file format and IMPRESS owns what the knobs in them mean,
-    so they are kept in that repository rather than copied here.  Found, in
-    order, through `--specs-dir` (handled by the caller), `$IMPRESS_DIR`, and
-    the checkout behind an editable `impress_a` install.
+    The experiments' three difficulty arms are not IMPRESS's own specs, and
+    are not kept here either: `make_specs.py` derives them from IMPRESS's mock
+    spec into `./specs`, which is what this prefers.  Failing that, the
+    IMPRESS checkout -- `--specs-dir` (handled by the caller), `$IMPRESS_DIR`,
+    then the checkout behind an editable `impress_a` install -- since the
+    single-type specs do live there.
     """
+    local = Path(__file__).parent / "specs"
+    if local.is_dir():
+        return str(local)
     if impress_dir := os.environ.get("IMPRESS_DIR"):
         path = Path(impress_dir) / "agent" / "campaigns"
     else:
@@ -344,6 +349,27 @@ def _impress_specs_dir() -> str:
             "directory holding " + ", ".join(_WF_SPECS.values())
         )
     return str(path)
+
+
+def _check_specs(specs_dir: str, wf_specs: dict[str, str]) -> None:
+    """Stop now if a spec is missing, naming every one of them.
+
+    Without this the campaign fails inside the first workflow_config() call,
+    after the engine is up, with one file named -- and an experiment script
+    then runs three more campaigns that fail the same way.
+    """
+    missing = [f for f in wf_specs.values() if not (Path(specs_dir) / f).is_file()]
+    if not missing:
+        return
+    have = sorted(p.name for p in Path(specs_dir).glob("*.y*ml"))
+    raise SystemExit(
+        f"{specs_dir}: no " + ", ".join(missing) + ".\n"
+        "These are the experiment's three difficulty arms. Write them with\n"
+        "    python make_specs.py\n"
+        "which derives them from IMPRESS's own mock spec (it needs IMPRESS_DIR or\n"
+        "--from), or point --specs-dir at a directory that already holds them."
+        + (f"\nWhat is in that directory: {', '.join(have)}" if have else "")
+    )
 
 
 async def _make_backends(gcfg: GlobalConfig, spec_path: str):
@@ -395,6 +421,7 @@ async def run(
         os.environ["IMPRESS_A_RUN_ROOT"] = tempfile.mkdtemp(prefix="impress_multi_arm_")
         specs_dir = args.specs_dir or _impress_specs_dir()
         wf_specs = _QUALITY_SPECS if args.quality_bar else _WF_SPECS
+        _check_specs(specs_dir, wf_specs)
         # All three types use the same backend; build routes from any spec.
         spec_path = str(Path(specs_dir) / next(iter(wf_specs.values())))
         name = "impress-multi-arm"

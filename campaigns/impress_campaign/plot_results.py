@@ -36,7 +36,10 @@ import math
 import time
 from pathlib import Path
 
-import matplotlib.pyplot as plt
+try:
+    import matplotlib.pyplot as plt
+except ModuleNotFoundError:  # the campaign does not need it; the figures do
+    raise SystemExit("the figures need matplotlib: pip install matplotlib") from None
 import numpy as np
 from matplotlib.ticker import MaxNLocator
 

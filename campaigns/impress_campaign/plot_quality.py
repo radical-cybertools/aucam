@@ -17,7 +17,10 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-import matplotlib.pyplot as plt
+try:
+    import matplotlib.pyplot as plt
+except ModuleNotFoundError:  # the campaign does not need it; the figures do
+    raise SystemExit("the figures need matplotlib: pip install matplotlib") from None
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from plot_results import DIM, TYPE_COLOR, TYPE_SHORT, TYPES, completions, load, spent
