@@ -106,7 +106,21 @@ label_input_param: "md_label.design_dir"
 # clears nothing on its own but accumulates against the `label` workflow's `spending_limit`
 # of 20.0 -- about six launches' worth. Nothing about it is frozen: it is the knob that
 # trades corpus growth against GPU-hours, and the measurement that moves it is how many
-# distinct scaffold clusters a launch's front actually spans (backlog 143).
+# distinct scaffold clusters a launch's front actually spans (backlog 143 -- the launch now
+# REPORTS that, as `scaffold_pass` in its metrics, so the next read of this knob is evidence).
+#
+# AND A DESIGN WITH NO SEQUENCE IS NEVER COUNTED AGAINST IT (backlog 143). `assign_scaffolds`
+# runs over the launch's tree before the selection, and `select_designs` skips a node the pass
+# could not read: `holdout_indices` refuses a falsy group, so one ungrouped record makes the
+# WHOLE corpus unsplittable and every label already bought stops counting. The next candidate
+# takes its place, so this stays a cap on what is labelled and not on what is considered.
+#
+# **What a promotable Model B version actually needs, for whoever next raises this.** The gate
+# wants `min_holdout_n: 8` AND `min_holdout_groups: 4` IN THE HOLDOUT at `holdout_fraction:
+# 0.2`, and the split moves WHOLE clusters -- so four clusters must fit inside a fifth of the
+# corpus, which is ~20 x the typical cluster size. At pairs that is 40 designs, 24-32 GPU-h of
+# MD. Measured by `probes/e6_preflight.py`, which splits a 40-design corpus for real and reads
+# 32 train / 8 holdout over 4 clusters.
 design_top_k: 4
 # The objective in the label YAML whose best value is the design's score, or
 # "progress" for the digest's own scalar.  A label whose chain measured neither

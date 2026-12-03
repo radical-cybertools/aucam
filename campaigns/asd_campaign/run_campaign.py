@@ -311,6 +311,11 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
         controller=SteeringController(
             AsdPolicy(**{**(cfg.get("policy") or {}),
                          "score_direction": score_direction,
+                         # The same queue the label workflow writes into. The controller
+                         # re-groups it once before each round-asking pass (backlog 143); it
+                         # is a CLI argument and not a `policy:` key for the same reason
+                         # `make_label_block` takes it as one -- one spelling of the store.
+                         "label_store": args.label_store,
                          # The models with a workflow are the models the gate may promote.
                          "surrogates": chosen,
                          **promotion})

@@ -40,6 +40,7 @@ from impress_a.core.artifacts import (  # noqa: E402
     Property,
     PropertySource,
 )
+from asteer.grouping import SCAFFOLD_PROPERTY, SEQUENCE_PROPERTY  # noqa: E402
 from impress_a.core.pareto import Objective, pareto_front  # noqa: E402
 from impress_a.core.tree import CampaignTree, DesignNode  # noqa: E402
 from impress_a.core.types import ArtifactType  # noqa: E402
@@ -55,8 +56,22 @@ def _objective(name: str = PRIMARY, direction: str = "maximize") -> Objective:
     return Objective(name=name, direction=direction)
 
 
-def _node(nid: str, score: float, *, structure: str = "", cofolded: str = "") -> DesignNode:
+#: What a design carries after its launch's scaffold pass has run. `_node` writes both by
+#: default because since backlog 143 `select_designs` SKIPS a node with no sequence -- one
+#: ungrouped row makes the whole corpus unsplittable -- so a node built without them is
+#: testing the refusal rather than the selection. `sequence=""` asks for that refusal.
+def _node(nid: str, score: float, *, structure: str = "", cofolded: str = "",
+          sequence: str | None = None, scaffold: str | None = None) -> DesignNode:
     node = DesignNode(id=nid)
+    sequence = f"SEQUENCE{nid.upper()}" if sequence is None else sequence
+    if sequence:
+        node.properties[SEQUENCE_PROPERTY] = Property(
+            name=SEQUENCE_PROPERTY, value=sequence,
+            source=PropertySource(name="scaffold-pass", authority=1))
+        node.properties[SCAFFOLD_PROPERTY] = Property(
+            name=SCAFFOLD_PROPERTY,
+            value=f"sl80-{nid}" if scaffold is None else scaffold,
+            source=PropertySource(name="scaffold-pass", authority=1))
     node.properties[PRIMARY] = Property(
         name=PRIMARY, value=score,
         # A PREDICTED value from the design chain, which is what a design-stage metric is.

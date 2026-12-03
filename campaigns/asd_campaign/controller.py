@@ -154,6 +154,14 @@ class AsdPolicy:
     #: promote the wrong model -- it refuses every candidate for a reason that reads like a
     #: data problem. Named in the config, checked against the map at load.
     model_id: str = ""
+    #: The `asteer.labels` queue root -- the same directory `make_label_block` writes into
+    #: (`$ASD_LABEL_ROOT`). The controller does not read labels for training; it RE-GROUPS
+    #: them, once, before it asks for a round. See `_request_rounds`.
+    #:
+    #: Empty means no re-grouping, logged rather than refused: a campaign with no label store
+    #: writes no labels either, so there is nothing to re-group, and refusing here would turn
+    #: a configuration this campaign already supports into a crash.
+    label_store: str = ""
 
 
 class AsdController(CampaignController):
@@ -208,6 +216,12 @@ class AsdController(CampaignController):
                         "node_id": design.get("node_id"),
                         "scored_structure": design.get("scored_structure"),
                         "measured_structure": design.get("measured_structure"),
+                        # The grouping its own launch's scaffold pass gave it (backlog
+                        # 143). Carried so the label record is written already grouped;
+                        # `select_designs` drops a design that has no sequence, because ONE
+                        # ungrouped row makes the whole corpus unsplittable.
+                        "sequence": design.get("sequence"),
+                        "scaffold": design.get("scaffold"),
                         "design_campaign_id": m.get("design_campaign_id"),
                         "design_wf": result.workflow_id,
                         "model_version": m.get("model_version"),
@@ -306,10 +320,13 @@ class AsdController(CampaignController):
         due = self.p.min_labels_per_round
         if due <= 0:
             return
-        for model_id in self.p.surrogates:
+        asked = [m for m in self.p.surrogates
+                 if self.labels_written - self._rounds_asked_at.get(m, 0) >= due]
+        if not asked:
+            return
+        self._regroup_corpus()
+        for model_id in asked:
             since = self.labels_written - self._rounds_asked_at.get(model_id, 0)
-            if since < due:
-                continue
             self._rounds_asked_at[model_id] = self.labels_written
             res.messages.append(WorkflowMessage(
                 to=f"surrogate_{model_id}", name="train",
@@ -321,6 +338,57 @@ class AsdController(CampaignController):
             ))
             log.info("[ASD] asked %s for a round (%d label(s) written, %d since its last)",
                      model_id, self.labels_written, since)
+
+    def _regroup_corpus(self) -> None:
+        """Re-cluster the WHOLE label corpus from the sequences its rows carry.
+
+        **Once per round-asking pass and not once per model**, because a scaffold cluster is a
+        property of the corpus rather than of a model: three models re-grouping the same store
+        would do the same work three times and, worse, make "which grouping did model C train
+        on" a question about ordering.
+
+        **Why it has to happen at all** (backlog 143). `assign_scaffolds` groups ONE design
+        launch's tree, and a cluster id is content-addressed over its own members -- two
+        singletons become one component the day a design lands between them. So ids assigned in
+        launch 1 are not comparable with ids assigned in launch 2, and a corpus holding one
+        molecule under two ids is not refused by `holdout_indices`: it is *split on*, and the
+        leakage is invisible in the reported numbers. That is a wrong number rather than a
+        missing one, which is the failure class 143 already is.
+
+        This keeps the three-repo contract `scaffolds.py` states -- *"impress-a assigns it,
+        ROME splits by it, AuCaM holds out by it"*. impress-a still assigns, ROME still only
+        splits; the corpus-level pass lands here because this is what decides when a round
+        happens.
+
+        **It never fails a round.** A store that cannot be re-grouped leaves every row exactly
+        as it was and the round trains on a grouping that is stale rather than on none.
+        """
+        if not self.p.label_store:
+            log.info("[ASD] no label store configured, so no corpus re-grouping before this "
+                     "round -- rows keep the cluster their own launch gave them")
+            return
+        try:
+            from asteer.labels import regroup  # noqa: PLC0415
+
+            pass_ = regroup(self.p.label_store)
+        except Exception as exc:  # noqa: BLE001 -- see the docstring
+            log.error("[ASD] could not re-group the label corpus at %s: %s -- asking for the "
+                      "round anyway, on the grouping already on disk", self.p.label_store, exc)
+            return
+        log.info("[ASD] re-grouped the corpus: %d record(s), %d sequenced, %d group(s), "
+                 "%d usable, %d reassigned, rule %s", pass_.records, pass_.sequenced,
+                 pass_.groups, pass_.usable_groups, pass_.reassigned, pass_.rule)
+        if not pass_.fully_grouped and pass_.records:
+            # The loud one. `holdout_indices` refuses a falsy group, so one ungrouped row makes
+            # the WHOLE corpus unsplittable and every other label stops counting.
+            log.warning("[ASD] %d of %d record(s) carry no sequence and cannot be grouped "
+                        "(%s): the scaffold split will refuse the whole corpus",
+                        len(pass_.ungrouped), pass_.records,
+                        ", ".join(pass_.ungrouped[:5]))
+        elif not pass_.can_validate_a_round:
+            log.info("[ASD] the corpus has %d cluster(s) of at least a fold's worth: a round "
+                     "can train, and the promotion gate will refuse it for holdout groups",
+                     pass_.usable_groups)
 
     def judge_promotion(self, res: PolicyResult) -> None:
         """Promote what a trainer published, if anything qualifies. The base does nothing.

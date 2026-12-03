@@ -385,6 +385,17 @@ MEASURED_PORT = "structure"     # fastrelax.pdb: what `md_label` measures
 SCORED_PORT = "complex"         # boltz_predict's co-folded complex: what `preorg_score` scores
 
 
+def _property_string(node: Any, name: str) -> str:
+    """One of a node's `Property` values as a string, or `""`.
+
+    Mirrors `impress_a.core.scaffolds._string_property` rather than importing it: that one is
+    private, and a `Property` is a value object whose `.value` is the whole contract.
+    """
+    prop = node.properties.get(name) if getattr(node, "properties", None) else None
+    value = getattr(prop, "value", None)
+    return value.strip() if isinstance(value, str) else ""
+
+
 def select_designs(tree: Any, objectives: Any, *, top_k: int) -> list[dict[str, Any]]:
     """The designs of one launch that are worth an MD run, best first.
 
@@ -420,7 +431,16 @@ def select_designs(tree: Any, objectives: Any, *, top_k: int) -> list[dict[str, 
     **A node with no `structure` artifact is skipped by name.** That is a design whose chain
     did not reach `fastrelax`, so there is nothing for `md_label` to open; dropping it silently
     would surface later as a label launch failing for a reason this function already knew.
+
+    **So is a node with no sequence, and that one is not tidiness** (backlog 143).
+    `asteer.grouping.holdout_indices` raises `Ungrouped` if **any** row's group is falsy, and
+    ROME's `_build_job` keeps an ungrouped row rather than dropping it -- so ONE ungrouped
+    record collapses the scaffold split for the entire corpus and every other label stops
+    counting. Labelling a design the scaffold pass could not read would therefore spend
+    0.602-0.793 GPU-h of MD (measured, job `24877649`) to destroy the value of every label
+    already bought. The next candidate takes its place.
     """
+    from asteer.grouping import SCAFFOLD_PROPERTY, SEQUENCE_PROPERTY  # noqa: PLC0415
     from impress_a.core.pareto import feasible, pareto_front  # noqa: PLC0415
 
     objs = list(objectives or [])
@@ -460,6 +480,15 @@ def select_designs(tree: Any, objectives: Any, *, top_k: int) -> list[dict[str, 
                 node.id, MEASURED_PORT,
             )
             continue
+        sequence = _property_string(node, SEQUENCE_PROPERTY)
+        if not sequence:
+            log.warning(
+                "design: node %s carries no %r, so no label written from it could be "
+                "grouped -- and ONE ungrouped row makes the WHOLE corpus unsplittable "
+                "(holdout_indices refuses a falsy group). Not labelled",
+                node.id, SEQUENCE_PROPERTY,
+            )
+            continue
         chosen.append({
             # THE DIRECTORY `resolve_complex` HAS WANTED ALL ALONG: the stage directory the
             # complex sits in, and not the campaign run root one or more levels above it.
@@ -468,6 +497,11 @@ def select_designs(tree: Any, objectives: Any, *, top_k: int) -> list[dict[str, 
             "measured_structure": str(measured),
             "scored_structure": str(
                 getattr(node.artifacts.get(SCORED_PORT), "located", "") or ""),
+            # Carried, not re-derived. `assign_scaffolds` read the structure once; a second
+            # derivation of "the sequence of this design" would digest to a second cluster id
+            # for one molecule, which is the disagreement the single pass exists to prevent.
+            "sequence": sequence,
+            "scaffold": _property_string(node, SCAFFOLD_PROPERTY),
         })
     if len(chosen) < min(int(top_k), len(ranked)):
         log.info(
@@ -546,6 +580,33 @@ def make_design_block(
         # the same reason `make_label_block` does it -- AuCaM takes the LAST report's metrics
         # as `final_metrics`, which is the only channel the controller reads.
         try:
+            # THE SCAFFOLD PASS, AND THIS IS ITS FIRST PRODUCTION CALLER (backlog 143).
+            # `assign_scaffolds` has existed since J20 and nothing in any of the five
+            # checkouts called it, which is why `metadata["scaffold"]` was never written and
+            # the promotion gate refused every round at `no_heldout_metrics` without raising.
+            # Before `select_designs`, because selection now REQUIRES a sequence.
+            #
+            # Per launch, over this launch's tree. The ids it assigns are not comparable with
+            # another launch's -- a single-linkage component changes as designs are added --
+            # which is why the controller re-groups the whole corpus from the sequences before
+            # it asks for a round. This pass is what puts the sequence on the record.
+            from impress_a.core.scaffolds import assign_scaffolds  # noqa: PLC0415
+
+            pass_ = assign_scaffolds(mgr.executor.tree)
+            extra["scaffold_pass"] = {
+                "rule": pass_.rule, "nodes": pass_.nodes, "sequenced": pass_.sequenced,
+                "groups": pass_.groups, "usable_groups": pass_.usable_groups,
+                "reassigned": pass_.reassigned, "unreadable": len(pass_.unreadable),
+            }
+            # A launch whose designs are one cluster is a fact about E6's reachability and
+            # belongs in the log rather than only in a dataclass nobody prints.
+            log.info("design: scaffold pass %s: %d/%d sequenced, %d group(s), %d usable, "
+                     "%d reassigned, %d unreadable", pass_.rule, pass_.sequenced,
+                     pass_.nodes, pass_.groups, pass_.usable_groups, pass_.reassigned,
+                     len(pass_.unreadable))
+            for node_id, why in sorted(pass_.unreadable.items())[:5]:
+                log.warning("design: node %s has no sequence: %s", node_id, why)
+
             extra["designs"] = select_designs(
                 mgr.executor.tree, spec.objectives, top_k=top_k)
         except Exception as exc:  # noqa: BLE001
@@ -662,6 +723,8 @@ def write_label_records(
     scored_structure: str = "",
     measured_structure: str = "",
     pocket_selection: str = "",
+    sequence: str = "",
+    scaffold: str = "",
 ) -> list[dict[str, Any]]:
     """Every measured quantity in `best` that has a property to supersede, as `LabelRecord`s.
 
@@ -704,10 +767,46 @@ def write_label_records(
     and a retry that raised here would read as a wiring fault in the log for a measurement that
     is already safely in the corpus. ROME's `DataConfig(dedup_key=_label_id)` keys on the same
     field one layer down.
+
+    **The grouping keys are written here, and that is backlog 143.** `scaffold_split` reads
+    `metadata["scaffold"]`; nothing wrote one; so the split came back `([], [])`, the round
+    published *"no scaffold-cluster split was possible"*, and `asteer.promotion.decide` refused
+    at its FIRST rule -- `no_heldout_metrics` -> `INSUFFICIENT_EVIDENCE` -- **without raising**.
+    `sequence` and `scaffold` come from the design node `select_designs` chose, where
+    `assign_scaffolds` put them. Assembled through `grouping_metadata` and never by hand, for
+    the reason that function's docstring gives: three repos read these keys, and a row with a
+    sequence and no cluster must look the same in all three. This mirrors
+    `asteer.labels_workflow.MeasurementBridge._grouping`, refusal wording included -- that one
+    reads the node over the control plane, this one is handed what the launch already knew.
     """
     from asteer.contracts import LabelRecord  # noqa: PLC0415
+    from asteer.grouping import (  # noqa: PLC0415
+        SCAFFOLD_PROPERTY,
+        SEQUENCE_PROPERTY,
+        grouping_metadata,
+    )
     from asteer.labels import LabelQueue, LabelStoreError  # noqa: PLC0415
     from asteer.labels_workflow import PROPERTY_FOR_METRIC  # noqa: PLC0415
+
+    sequence, scaffold = (sequence or "").strip(), (scaffold or "").strip()
+    if sequence and scaffold:
+        grouping = grouping_metadata(sequence, scaffold)
+    elif sequence:
+        grouping = grouping_metadata(sequence, None, reason=(
+            "the node carries a sequence and no scaffold: run the campaign's scaffold pass "
+            "(impress_a.core.scaffolds.assign_scaffolds) over the design tree, then this row "
+            "can be grouped from the sequence it carries"))
+    elif scaffold:
+        # Refused rather than copied, exactly as `_grouping` refuses it: a cluster id with no
+        # sequence beside it can never be recomputed, and a single-linkage component changes as
+        # designs are added. The label is still written -- it cost GPU-hours -- and says why.
+        grouping = grouping_metadata(None, None, reason=(
+            f"the node carries {SCAFFOLD_PROPERTY!r} but no {SEQUENCE_PROPERTY!r}, so the "
+            "cluster could never be recomputed and is not copied onto the label"))
+    else:
+        grouping = grouping_metadata(None, None, reason=(
+            f"the node carries neither {SCAFFOLD_PROPERTY!r} nor {SEQUENCE_PROPERTY!r}, so "
+            "this label cannot be grouped now and cannot be grouped later either"))
 
     queue = LabelQueue(store_root)
     written: list[dict[str, Any]] = []
@@ -743,6 +842,9 @@ def write_label_records(
                 # structure's own vector -- or nothing at all, with the reason logged.
                 **_feature_metadata(name, scored_structure, measured_structure,
                                     pocket_selection, features),
+                # `sequence`, `sequence_sha256`, `scaffold`, `grouping_rule` -- or
+                # `ungrouped_reason`. Last, so a malformed caller cannot shadow them.
+                **grouping,
             },
         )
         try:
@@ -884,6 +986,12 @@ def make_label_block(
                     # The two structures the record's vectors come from (backlog 142).
                     scored_structure=str(ctx.get("scored_structure") or ""),
                     measured_structure=str(ctx.get("measured_structure") or ""),
+                    # The grouping this design was given by its own launch's scaffold pass
+                    # (backlog 143). Carried through the context rather than re-derived: one
+                    # derivation of "the sequence of this design", and the controller
+                    # re-groups the corpus from it before each round.
+                    sequence=str(ctx.get("sequence") or ""),
+                    scaffold=str(ctx.get("scaffold") or ""),
                 )
                 log.info("label: wrote %d LabelRecord(s) to %s",
                          len(extra["labels"]), label_store)
@@ -1044,6 +1152,23 @@ def make_surrogate_block(
                 timed_out = False
                 if asked:
                     asked = 0
+                    # REBUILT FROM THE STORE, IMMEDIATELY BEFORE THE ROUND (backlog 143).
+                    # The controller re-grouped the whole corpus on disk before asking; the
+                    # DataManager REJECTS a duplicate rather than updating it, so a record
+                    # this trainer has already consumed would otherwise keep its old cluster
+                    # id and the round would split over a mixture of two groupings. Here and
+                    # not in `pump`: `pump` runs every poll and this is a round's cost.
+                    try:
+                        rebuilt = asd.refresh(s)
+                        log.info("[ASD] %s: corpus rebuilt from the store: %d row(s), "
+                                 "%d accepted", model_id, rebuilt["store_rows"],
+                                 rebuilt["accepted"])
+                    except Exception as exc:  # noqa: BLE001
+                        # Never fails a round: the trainer still holds the corpus it had, and
+                        # a round on a stale grouping beats no round at all.
+                        log.error("[ASD] %s: could not rebuild the corpus from the store: "
+                                  "%s -- training on what the manager already holds",
+                                  model_id, exc)
                     try:
                         await asyncio.wait_for(
                             s.manager.start_training(force=True), timeout=round_timeout_s)
