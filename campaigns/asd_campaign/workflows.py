@@ -711,6 +711,103 @@ def _feature_metadata(
     return out
 
 
+#: The durable artifact `md.protocol.Measured.save` writes, one per `md_label` task.
+MD_ARTIFACT = "md_label.json"
+
+
+def read_label_spreads(label_dir: str) -> dict[str, dict[str, Any]]:
+    """The per-metric `sigma` and `n_replicates` a label run measured, off its own artifact.
+
+    **Backlog 145, and the artifact is the carrier because the digest cannot be.**
+    `md.ensemble.spread` computes the replicate spread and `md.protocol.as_task_result`
+    reports it under a top-level `sigmas` key -- deliberately NOT as a metric, because *"a
+    sigma describes a distribution, not a molecule"*, and `labels_workflow.POSTERIOR_ONLY`
+    refuses that class of name for the same reason. But only `metrics` become node properties,
+    so the sigma reaches no node, no observation and no digest: `digest.best` is one scalar
+    per objective, and there is no shape of digest that could carry a sigma without making it
+    a metric, which the rule above forbids. `md_label.json` carries `{value, sigma, unit,
+    n_replicates, per_replicate, reason}` per metric, durably, and this reads it.
+
+    **`{}` is a normal answer and not a failure.** A mock chain writes no artifact, and a label
+    is a target whether or not anyone can put an error bar on it -- the same reason
+    `MeasurementBridge.ingest` takes `sigma` as optional.
+
+    **More than one artifact refuses rather than picks.** A launch labels ONE design since
+    backlog 141, so two artifacts mean the assumption this reader rests on is false; choosing
+    between them would file one design's spread against another's measurement, which is a
+    worse row than no sigma because it looks like evidence.
+    """
+    if not label_dir:
+        return {}
+    try:
+        found = sorted(Path(label_dir).rglob(MD_ARTIFACT))
+    except OSError as exc:
+        log.warning("label: could not search %s for %s: %s", label_dir, MD_ARTIFACT, exc)
+        return {}
+    if not found:
+        return {}
+    if len(found) > 1:
+        log.warning(
+            "label: %d %s artifacts under %s (%s) -- a launch labels one design since backlog "
+            "141, so this is not a shape this reader can read. No sigma is attached, rather "
+            "than one design's spread being filed against another's measurement",
+            len(found), MD_ARTIFACT, label_dir, ", ".join(str(p) for p in found[:3]),
+        )
+        return {}
+    try:
+        payload = json.loads(found[0].read_text())
+    except (OSError, ValueError) as exc:
+        log.warning("label: could not read %s: %s", found[0], exc)
+        return {}
+    metrics = payload.get("metrics")
+    if not isinstance(metrics, dict):
+        log.warning("label: %s carries no `metrics` mapping", found[0])
+        return {}
+    return {str(name): entry for name, entry in metrics.items()
+            if isinstance(entry, dict) and "value" in entry}
+
+
+def _spread_for(metric: str, value: float,
+                spreads: dict[str, dict[str, Any]]) -> tuple[float | None, int, str]:
+    """`(sigma, replicates, reason)` for one metric, or no sigma and why not.
+
+    **The value-match guard is the point of this function.** `best` is `digest.best`, *"the
+    best value on the front, by that objective's own direction"*, computed per objective
+    INDEPENDENTLY -- `_best_composite` already records that on a multi-node front its values
+    can come from different designs. A sigma read from one artifact and attached to a value
+    that came from another design would be a WORSE row than no sigma: a number that looks like
+    evidence and describes a different molecule. So the spread is attached only when the
+    artifact's own value is the value being recorded.
+    """
+    entry = spreads.get(metric)
+    if entry is None:
+        return None, 1, (
+            f"no {MD_ARTIFACT} reported {metric!r}; a mock chain writes no artifact, and a "
+            "label is a target whether or not anyone can put an error bar on it"
+        )
+    measured = entry.get("value")
+    if not isinstance(measured, (int, float)) or isinstance(measured, bool) \
+            or not math.isclose(float(measured), float(value), rel_tol=1e-9, abs_tol=1e-12):
+        return None, 1, (
+            f"{MD_ARTIFACT} reports {metric}={measured!r} and this row records {value!r}; on a "
+            "multi-node front `digest.best` takes each objective's best independently, so the "
+            "spread may describe a different design and is not attached to this one"
+        )
+    sigma = entry.get("sigma")
+    # `n_replicates` and not `len(per_replicate)`: the artifact counts the replicas that
+    # YIELDED a value, and a replica that produced nothing is not one the spread folds.
+    replicates = entry.get("n_replicates")
+    replicates = int(replicates) if isinstance(replicates, int) and replicates >= 1 else 1
+    if not isinstance(sigma, (int, float)) or isinstance(sigma, bool):
+        # The artifact's OWN words, which say it better than this module could: at one replica
+        # it reads "a spread needs two, and a label with no sigma is what `acquisition.rank`
+        # refuses a candidate for". `sigma=None` and never 0.0 -- a zero sigma would claim the
+        # measurement had no uncertainty, which no MD measurement ever has.
+        return None, replicates, str(entry.get("reason") or
+                                     f"{MD_ARTIFACT} reports no sigma for {metric!r}")
+    return float(sigma), replicates, ""
+
+
 def write_label_records(
     store_root: str,
     best: dict[str, Any],
@@ -725,6 +822,7 @@ def write_label_records(
     pocket_selection: str = "",
     sequence: str = "",
     scaffold: str = "",
+    spreads: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Every measured quantity in `best` that has a property to supersede, as `LabelRecord`s.
 
@@ -767,6 +865,12 @@ def write_label_records(
     and a retry that raised here would read as a wiring fault in the log for a measurement that
     is already safely in the corpus. ROME's `DataConfig(dedup_key=_label_id)` keys on the same
     field one layer down.
+
+    **`spreads` is `read_label_spreads`'s answer, and that is backlog 145.** One metric's
+    `{value, sigma, n_replicates, reason}` off `md_label.json`, attached only when the
+    artifact's value IS the value being recorded -- `_spread_for` has the reasoning. Optional,
+    mirroring `MeasurementBridge.ingest`'s `sigma=`/`replicates=`: a label is a target whether
+    or not anyone can put an error bar on it, and a mock chain writes no artifact.
 
     **The grouping keys are written here, and that is backlog 143.** `scaffold_split` reads
     `metadata["scaffold"]`; nothing wrote one; so the split came back `([], [])`, the round
@@ -819,6 +923,13 @@ def write_label_records(
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             continue
         name, kind, unit = mapped
+        # THE REPLICATE SPREAD (backlog 145), off `md_label.json` and under the value-match
+        # guard. Until 2026-12-03 every row reached the corpus `sigma=None, replicates=1`,
+        # which is the whole stated reason the MD baseline is three replicates at 5 ns rather
+        # than one at 15: the project paid 3x for a number nothing recorded. Model B's
+        # heteroscedastic NLL is fitted against it and `acquisition.rank` REFUSES a candidate
+        # without one, so its absence is a silent floor on what the outer loop can rank.
+        sigma, replicates, no_sigma = _spread_for(metric, float(value), spreads or {})
         record = LabelRecord(
             label_id=f"{node_id}-{metric}",
             kind=kind,
@@ -828,11 +939,19 @@ def write_label_records(
             value=float(value),
             produced_at=datetime.now(UTC).isoformat(),
             units=unit,
+            sigma=sigma,
+            replicates=replicates,
             protocol=protocol,
             source_job_id=source_job_id or None,
             metadata={
                 "label_dir": label_dir,
                 "reported_as": metric,
+                # Why this row has no error bar, when it has none. The artifact's own words
+                # where it has them -- at one replica it says "a spread needs two, and a label
+                # with no sigma is what `acquisition.rank` refuses a candidate for" -- so a
+                # reader of the corpus learns it from the row rather than from a log that is
+                # gone. Absent entirely when a sigma IS attached, like `ungrouped_reason`.
+                **({"no_sigma_reason": no_sigma} if no_sigma else {}),
                 # **The two structures the row is about, by name and not by inference.** A
                 # reader that had to work out which file a vector came from would be
                 # re-deriving provenance the writer already knew.
@@ -992,6 +1111,11 @@ def make_label_block(
                     # re-groups the corpus from it before each round.
                     sequence=str(ctx.get("sequence") or ""),
                     scaffold=str(ctx.get("scaffold") or ""),
+                    # The replicate spread, off this run's own `md_label.json` (backlog 145).
+                    # Read from the label run directory rather than from the digest, because
+                    # the sigma never reaches a digest: `as_task_result` reports it beside the
+                    # metrics on purpose, and only metrics become node properties.
+                    spreads=read_label_spreads(str(Path(run_root) / spec.campaign_id)),
                 )
                 log.info("label: wrote %d LabelRecord(s) to %s",
                          len(extra["labels"]), label_store)
