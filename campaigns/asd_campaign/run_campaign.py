@@ -50,6 +50,7 @@ from src.aucam import (  # noqa: E402
 
 from controller import AsdPolicy  # noqa: E402
 from workflows import (  # noqa: E402
+    DEFAULT_TOP_K,
     SURROGATE_MODELS,
     make_design_block,
     make_label_block,
@@ -213,6 +214,11 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
         args.run_root,
         model=args.model,
         guard=not args.no_guard,
+        # How many of a launch's designs get an MD run. A CAP, not a quota: a launch whose
+        # Pareto front is smaller labels the whole front (`workflows.select_designs`). It
+        # prices a design launch -- k times `md_label`'s measured 0.602-0.793 GPU-h -- against
+        # the `label` workflow's own `spending_limit`, so it is campaign config and not a flag.
+        top_k=int(cfg.get("design_top_k", DEFAULT_TOP_K)),
         report_interval_s=interval,
     )
     # Stated, never defaulted. The defaults here were `score.input_dir` and

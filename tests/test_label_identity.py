@@ -1,0 +1,358 @@
+"""A label is about one design, and it carries the vector that design was scored on.
+
+The two joints [E6's pre-flight](asteer `plans/2026-12-02-e6-preflight-episode.md`) found open
+and refused to fix without a decision, closed here:
+
+* **141** — `make_design_block` reported its campaign RUN ROOT as `design_dir`, the label
+  workflow injected it verbatim into `md_label.design_dir`, and `md.protocol.resolve_complex`
+  looks for a complex *directly inside* what it is handed. A run root holds `work/`,
+  `campaign.log` and `manifest.json`, so every label task raised `ProtocolFailed`.
+* **142** — a `LabelRecord` carried `metadata={"label_dir", "reported_as"}` and Model B's
+  trainer reads `metadata["embedding"]`, so every round refused at `validate`.
+
+**Nothing here mocks `asteer.features`.** The vectors are real `pocket-geom-1` output over a
+real structure when one can be written, which is the only check that says the writer and the
+featuriser agree about a payload shape rather than about a docstring. `select_designs` is
+exercised against stand-in nodes because a `CampaignTree` full of real designs is a campaign,
+not a test — but the *selection rule* is the shipped `pareto_front`, not a copy.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+ASD = Path(__file__).parent.parent / "campaigns" / "asd_campaign"
+if str(ASD) not in sys.path:
+    sys.path.insert(0, str(ASD))
+
+import workflows as asd_workflows  # noqa: E402
+
+pytest.importorskip("asteer.labels")
+
+
+pytest.importorskip("impress_a.core.pareto")
+
+from impress_a.core.artifacts import (  # noqa: E402
+    ArtifactRef,
+    Property,
+    PropertySource,
+)
+from impress_a.core.pareto import Objective, pareto_front  # noqa: E402
+from impress_a.core.tree import CampaignTree, DesignNode  # noqa: E402
+from impress_a.core.types import ArtifactType  # noqa: E402
+
+#: The campaign objective these tests rank on. Real `Objective`s and real `DesignNode`s
+#: throughout: `select_designs` delegates to the shipped `pareto_front`, which reads a node's
+#: `qc.eligible_for_front` and its `Property` values, so a stand-in node would be testing a
+#: different function from the one that runs.
+PRIMARY = "n_engaged_atoms"
+
+
+def _objective(name: str = PRIMARY, direction: str = "maximize") -> Objective:
+    return Objective(name=name, direction=direction)
+
+
+def _node(nid: str, score: float, *, structure: str = "", cofolded: str = "") -> DesignNode:
+    node = DesignNode(id=nid)
+    node.properties[PRIMARY] = Property(
+        name=PRIMARY, value=score,
+        # A PREDICTED value from the design chain, which is what a design-stage metric is.
+        # Spelled out rather than defaulted because decision 0012 turns on a property knowing
+        # where it came from, and a test that skipped it would be ranking on a property the
+        # campaign could not have produced.
+        source=PropertySource(name="test", authority=1))
+    if structure:
+        node.artifacts[asd_workflows.MEASURED_PORT] = ArtifactRef(
+            type=ArtifactType.COMPLEX, path=structure)
+    if cofolded:
+        node.artifacts[asd_workflows.SCORED_PORT] = ArtifactRef(
+            type=ArtifactType.COMPLEX, path=cofolded)
+    return node
+
+
+def _tree(nodes: list) -> CampaignTree:
+    tree = CampaignTree()
+    for node in nodes:
+        tree.add(node)
+    return tree
+
+
+# ── 141: which design a label is about ───────────────────────────────────────────────────
+
+
+def test_a_selected_design_is_a_stage_directory_and_not_the_run_root(tmp_path):
+    """The whole of 141 in one assertion: what `md_label` is handed holds a complex.
+
+    `resolve_complex` is non-recursive **on purpose** — a tool that went hunting through a
+    campaign tree for something named `fastrelax.pdb` would find several and pick one — so the
+    caller is what had to change, and this is the shape the caller now produces.
+    """
+    stage = tmp_path / "work" / "fastrelax_r0001_l0_s3_fastrelax"
+    stage.mkdir(parents=True)
+    (stage / "fastrelax.pdb").write_text("ATOM\n")
+
+    chosen = asd_workflows.select_designs(
+        _tree([_node("n1", 5.0, structure=str(stage / "fastrelax.pdb"))]),
+        [_objective()],
+        top_k=4,
+    )
+
+    assert len(chosen) == 1
+    assert chosen[0]["design_dir"] == str(stage)
+    assert chosen[0]["design_dir"] != str(tmp_path), "the run root is what 141 is about"
+
+    protocol = pytest.importorskip("impress_a.md.protocol")
+    # The real function, on the real directory, with nothing mocked.
+    path, name = protocol.resolve_complex(chosen[0]["design_dir"])
+    assert name == "fastrelax.pdb" and Path(path).exists()
+    with pytest.raises(protocol.ProtocolFailed):
+        protocol.resolve_complex(str(tmp_path))
+
+
+def test_top_k_is_a_cap_and_the_order_is_the_primary_objective():
+    nodes = [_node(f"n{i}", float(i), structure=f"/d{i}/fastrelax.pdb") for i in range(5)]
+    chosen = asd_workflows.select_designs(
+        _tree(nodes), [_objective(direction="maximize")], top_k=3)
+
+    assert [c["node_id"] for c in chosen] == ["n4", "n3", "n2"], "best first, capped at k"
+
+
+def test_a_minimised_objective_orders_the_other_way():
+    nodes = [_node(f"n{i}", float(i), structure=f"/d{i}/fastrelax.pdb") for i in range(3)]
+    chosen = asd_workflows.select_designs(
+        _tree(nodes), [_objective(direction="minimize")], top_k=2)
+
+    assert [c["node_id"] for c in chosen] == ["n0", "n1"]
+
+
+def test_fewer_designs_than_k_means_all_of_them():
+    """A cap, not a quota."""
+    nodes = [_node("n0", 1.0, structure="/d0/fastrelax.pdb"),
+             _node("n1", 2.0, structure="/d1/fastrelax.pdb")]
+    chosen = asd_workflows.select_designs(_tree(nodes), [_objective()], top_k=10)
+
+    assert len(chosen) == 2
+
+
+def test_one_objective_does_not_collapse_top_k_to_top_one():
+    """The degeneration a front-ONLY rule has, caught before it reached an allocation.
+
+    `pareto_front` over a single objective returns exactly one node, so selecting only from
+    the front would make `design_top_k` mean 1 whenever a campaign declares one objective --
+    silently, and with the corpus growth the cap exists to buy quietly lost. Dominated is not
+    rejected; `feasible` is what rejects.
+    """
+    nodes = [_node(f"n{i}", float(i), structure=f"/d{i}/fastrelax.pdb") for i in range(5)]
+    objs = [_objective()]
+
+    assert len(pareto_front(nodes, objs)) == 1, "the premise: one objective, one-member front"
+    assert len(asd_workflows.select_designs(_tree(nodes), objs, top_k=3)) == 3
+
+
+def test_a_design_the_campaign_s_own_bounds_reject_is_never_labelled():
+    """`conditioning_applied >= 1` means a design that diffused unconditioned (items 26, 29).
+
+    Buying 0.6-0.8 GPU-h of MD for one would be measuring the bug, so the rejection is the
+    shipped `feasible` and not a second rule written here.
+    """
+    bad = _node("unconditioned", 9.0, structure="/d/fastrelax.pdb")
+    bad.properties["conditioning_applied"] = Property(
+        name="conditioning_applied", value=0.0, source=PropertySource(name="t", authority=1))
+    good = _node("conditioned", 1.0, structure="/d2/fastrelax.pdb")
+    good.properties["conditioning_applied"] = Property(
+        name="conditioning_applied", value=1.0, source=PropertySource(name="t", authority=1))
+
+    chosen = asd_workflows.select_designs(
+        _tree([bad, good]),
+        [_objective(), Objective(name="conditioning_applied", direction="maximize", min=1)],
+        top_k=4,
+    )
+
+    assert [c["node_id"] for c in chosen] == ["conditioned"], (
+        "the higher-scoring design is infeasible and must not be measured"
+    )
+
+
+def test_non_dominated_designs_are_offered_before_dominated_ones():
+    """Better on evidence, rather than on a weighting nobody declared."""
+    second = Objective(name="induced_fit_risk", direction="minimize")
+
+    def mk(nid, primary, risk, **kw):
+        node = _node(nid, primary, **kw)
+        node.properties["induced_fit_risk"] = Property(
+            name="induced_fit_risk", value=risk, source=PropertySource(name="t", authority=1))
+        return node
+
+    # `mid` is dominated by `best` on both objectives; `alt` is not dominated by anything.
+    nodes = [mk("best", 9.0, 0.1, structure="/a/fastrelax.pdb"),
+             mk("mid", 2.0, 0.5, structure="/b/fastrelax.pdb"),
+             mk("alt", 1.0, 0.05, structure="/c/fastrelax.pdb")]
+
+    chosen = asd_workflows.select_designs(_tree(nodes), [_objective(), second], top_k=3)
+
+    assert [c["node_id"] for c in chosen][:2] == ["best", "alt"], "front first, primary order"
+    assert chosen[2]["node_id"] == "mid", "dominated, but still worth measuring under the cap"
+
+
+def test_a_node_with_no_structure_artifact_is_skipped_rather_than_labelled():
+    """A design whose chain never reached `fastrelax` has nothing for `md_label` to open."""
+    nodes = [_node("has", 1.0, structure="/d/fastrelax.pdb"), _node("none", 9.0)]
+    chosen = asd_workflows.select_designs(
+        _tree(nodes), [_objective()], top_k=4)
+
+    assert [c["node_id"] for c in chosen] == ["has"]
+
+
+def test_selection_is_stable_across_two_reads_of_one_run():
+    """Tie-broken by node id, so a re-read buys MD for the same designs."""
+    nodes = [_node(n, 1.0, structure=f"/{n}/fastrelax.pdb") for n in ("nb", "na", "nc")]
+    objs = [_objective()]
+
+    first = asd_workflows.select_designs(_tree(nodes), objs, top_k=2)
+    second = asd_workflows.select_designs(_tree(list(reversed(nodes))), objs, top_k=2)
+
+    assert [c["node_id"] for c in first] == [c["node_id"] for c in second] == ["na", "nb"]
+
+
+def test_both_structures_are_reported_under_their_own_ports():
+    """They do not collide because `boltz_predict` declares `complex` and the rest `structure`."""
+    chosen = asd_workflows.select_designs(
+        _tree([_node("n1", 1.0, structure="/d/fastrelax.pdb", cofolded="/d/cofolded.cif")]),
+        [_objective()], top_k=1)
+
+    assert chosen[0]["measured_structure"] == "/d/fastrelax.pdb"
+    assert chosen[0]["scored_structure"] == "/d/cofolded.cif"
+
+
+# ── 142: the vector the design was scored on ─────────────────────────────────────────────
+
+
+def test_a_model_c_property_gets_no_pocket_geometry_vector():
+    """The featuriser is chosen per PROPERTY, not per record-writer.
+
+    `dg_corrected` belongs to Model C, whose featuriser is `chain-metrics-1` — ten floats out
+    of a mapping this writer does not hold. A pocket-geometry vector wearing Model C's label
+    is exactly what `embed`'s width check exists to prevent one layer down.
+    """
+    assert asd_workflows._feature_metadata("dg_corrected", "/a.pdb", "/b.pdb") == {}
+
+
+def test_a_property_with_no_featuriser_gets_no_vector():
+    assert asd_workflows._feature_metadata("complex_plddt", "/a.pdb", "/b.pdb") == {}
+
+
+def test_an_unreadable_structure_yields_no_vector_rather_than_zeros():
+    """A refusal, never a zero vector: `validate` must still be able to see the gap."""
+    assert asd_workflows._feature_metadata("preorg_rmsd", "/nope/missing.pdb", "") == {}
+
+
+def test_a_record_carries_no_embedding_when_no_structure_was_given(tmp_path):
+    """The pre-141 call shape still writes a record — and still trains nothing.
+
+    Worth asserting rather than assuming: a caller that forgets the structures must produce a
+    row Model B *refuses*, not one it silently fits on a vector from somewhere else.
+    """
+    from asteer.features import EMBEDDING_KEY
+
+    written = asd_workflows.write_label_records(
+        str(tmp_path), {"preorg_rmsd": 0.72},
+        design_campaign_id="c", node_id="n1", label_dir="/l", protocol="md_label")
+
+    assert len(written) == 1
+    queue = _rows(tmp_path)
+    assert EMBEDDING_KEY not in queue[0].metadata
+
+
+def _rows(root: Path) -> list:
+    from asteer.labels import LabelQueue
+
+    return [rec for _seq, rec in LabelQueue(str(root)).unconsumed("pocket_preorg")]
+
+
+# ── The real featuriser, over a real structure ───────────────────────────────────────────
+
+#: The committed scaffold with the ligand in it. The ligand is `A:R` here and `ALR` in the MD
+#: build, and **neither is normalised into the other** (determination 2) — this test reads the
+#: design-side spelling because it reads a design-side structure.
+_SCAFFOLD = (Path(__file__).parents[2] / "IMPRESS" / "agent" / "campaigns" / "data" / "alr"
+             / "input_pdbs" / "scaffold-with-ALR.pdb")
+
+
+@pytest.mark.skipif(not _SCAFFOLD.is_file(), reason="IMPRESS checkout not beside this one")
+def test_the_vector_is_real_pocket_geometry_and_names_itself(tmp_path):
+    """142 end to end, with nothing mocked: the row Model B's trainer would accept.
+
+    The assertion that matters is `featuriser == "pocket-geom-1"` and the width. A row whose
+    vector does not name the featuriser that produced it is the failure J4 deleted
+    `FEATURISER_VERSION` over — a real vector passed through stamped `standin-1`.
+    """
+    pytest.importorskip("numpy")
+    from asteer.features import EMBEDDING_KEY, FEATURISER_KEY, FEATURISERS, is_standin
+
+    meta = asd_workflows._feature_metadata("preorg_rmsd", str(_SCAFFOLD), "")
+    if not meta:
+        pytest.skip("pocket-geom-1 cannot read this structure in this environment")
+
+    assert meta[FEATURISER_KEY] == "pocket-geom-1"
+    assert len(meta[EMBEDDING_KEY]) == FEATURISERS["pocket-geom-1"].width == 9
+    assert not is_standin("pocket-geom-1"), "a promoted model may not be fitted on a stand-in"
+    assert not all(v == 0.0 for v in meta[EMBEDDING_KEY]), "zeros are what the refusal avoids"
+
+
+@pytest.mark.skipif(not _SCAFFOLD.is_file(), reason="IMPRESS checkout not beside this one")
+def test_a_written_record_carries_the_vector_and_both_structure_paths(tmp_path):
+    pytest.importorskip("numpy")
+    from asteer.features import EMBEDDING_KEY, FEATURISER_KEY
+
+    asd_workflows.write_label_records(
+        str(tmp_path), {"preorg_rmsd": 0.72, "rotamer_entropy": 0.017, "ligand_rmsf": 0.49},
+        design_campaign_id="c", node_id="n1", label_dir="/l", protocol="md_label",
+        scored_structure=str(_SCAFFOLD), measured_structure=str(_SCAFFOLD))
+
+    rows = _rows(tmp_path)
+    assert len(rows) == 3, "one record per metric that has a property to supersede"
+    for rec in rows:
+        if EMBEDDING_KEY not in rec.metadata:
+            pytest.skip("pocket-geom-1 cannot read this structure in this environment")
+        assert rec.metadata[FEATURISER_KEY] == "pocket-geom-1"
+        assert rec.metadata["scored_structure"] == str(_SCAFFOLD)
+        assert rec.metadata["measured_structure"] == str(_SCAFFOLD)
+        # Same file for both, so the second vector is deliberately NOT written: it exists to
+        # measure the gap between two structures and there is no gap to measure here.
+        assert asd_workflows.MEASURED_EMBEDDING_KEY not in rec.metadata
+
+
+@pytest.mark.skipif(not _SCAFFOLD.is_file(), reason="IMPRESS checkout not beside this one")
+def test_two_distinct_structures_record_two_vectors(tmp_path):
+    """Decision 2: the co-folded complex is the feature, and the measured one rides beside it.
+
+    Model B has two callers that do not see the same molecule, and only one of them is live.
+    Recording both vectors is what makes the distance between them a number rather than an
+    argument.
+    """
+    pytest.importorskip("numpy")
+    from asteer.features import EMBEDDING_KEY
+
+    other = tmp_path / "shifted.pdb"
+    # The same structure with every x-coordinate moved: a different molecule as far as the
+    # geometry is concerned, which is all this needs to be.
+    out = []
+    for line in _SCAFFOLD.read_text().splitlines():
+        if line.startswith(("ATOM", "HETATM")) and len(line) > 54:
+            x = float(line[30:38]) + 1.5
+            line = f"{line[:30]}{x:8.3f}{line[38:]}"
+        out.append(line)
+    other.write_text("\n".join(out) + "\n")
+
+    meta = asd_workflows._feature_metadata("preorg_rmsd", str(_SCAFFOLD), str(other))
+    if not meta:
+        pytest.skip("pocket-geom-1 cannot read this structure in this environment")
+
+    assert len(meta[asd_workflows.MEASURED_EMBEDDING_KEY]) == 9
+    assert meta[EMBEDDING_KEY] != meta[asd_workflows.MEASURED_EMBEDDING_KEY], (
+        "two different structures must not produce one vector; if they do, the featuriser "
+        "is not reading the coordinates"
+    )

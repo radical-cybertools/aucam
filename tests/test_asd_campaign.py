@@ -59,7 +59,13 @@ def _stubs(corpus: Path, runs: Path, seen: list[dict]):
             score=1.0,
             metrics={
                 "tag": ctx.get("tag", "collect"),
-                "design_dir": str(out),
+                # THE REPORT SHAPE SINCE BACKLOG 141. A design launch produces many
+                # designs and `md_label` measures one, so the launch names which of its
+                # own designs it is asking to have measured -- `select_designs` in a real
+                # one -- and the controller fans out one label apiece. Reporting the run
+                # root as `design_dir` is what made every label task raise `ProtocolFailed`.
+                "design_run_dir": str(out),
+                "designs": [{"design_dir": str(out), "node_id": "n1"}],
                 "model_version": version,
                 "cpu_hours": 0.001,
             },

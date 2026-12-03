@@ -191,20 +191,37 @@ class AsdController(CampaignController):
         ok = result.returncode == 0
 
         if result.workflow_type == DESIGN:
-            if ok and m.get("design_dir"):
+            # ONE PENDING LABEL PER DESIGN, not one per launch (backlog 141). A design launch
+            # is one IMPRESS-A campaign producing many designs, and `md_label` measures ONE
+            # complex directly inside the directory it is handed -- so the launch now reports
+            # which of its designs it is asking to have measured (`workflows.select_designs`,
+            # top-k over its own Pareto front) and this fans out one label apiece. Before
+            # this, the run root was passed through as `design_dir` and every label task
+            # raised `ProtocolFailed`.
+            selected = [d for d in (m.get("designs") or [])
+                        if isinstance(d, dict) and d.get("design_dir")]
+            for design in selected:
                 self._to_label.append(
                     {
                         "tag": tag,
-                        "design_dir": m["design_dir"],
+                        "design_dir": design["design_dir"],
+                        "node_id": design.get("node_id"),
+                        "scored_structure": design.get("scored_structure"),
+                        "measured_structure": design.get("measured_structure"),
+                        "design_campaign_id": m.get("design_campaign_id"),
                         "design_wf": result.workflow_id,
                         "model_version": m.get("model_version"),
                     }
                 )
+            if ok and selected:
+                log.info("[ASD] design %s offered %d design(s) to label",
+                         result.workflow_id, len(selected))
             else:
                 log.warning(
-                    "[ASD] design %s produced nothing to label (rc=%s)",
+                    "[ASD] design %s produced nothing to label (rc=%s, run=%s)",
                     result.workflow_id,
                     result.returncode,
+                    m.get("design_run_dir") or "?",
                 )
 
         elif result.workflow_type == LABEL:

@@ -90,6 +90,24 @@ workflows:
 # "score_designs.input_dir" until 2026-11-30, and `grep -rn score_designs IMPRESS/`
 # is zero hits, so every label task raised MissingRootInput (backlog 112).
 label_input_param: "md_label.design_dir"
+
+# HOW MANY OF A LAUNCH'S DESIGNS GET AN MD RUN (backlog 141). A design launch is one
+# IMPRESS-A campaign at `replicas: 4`, `max_cycles: 20` and produces many designs under one
+# root; `md_label` measures ONE complex, directly inside the directory it is handed. Until
+# this knob existed nobody chose which, the run root was passed through, and every label task
+# raised `ProtocolFailed`.
+#
+# A CAP, NOT A QUOTA. `workflows.select_designs` takes the Pareto front over this campaign's
+# own declared objectives -- `pareto_front`, the same function the executor uses, rather than
+# a weighted sum over objectives whose units differ -- orders it by the FIRST objective and
+# stops at this number. A front smaller than this is labelled whole.
+#
+# 4 prices a design launch at 4 x `md_label`'s MEASURED 0.602-0.793 GPU-h = 2.4-3.2, which
+# clears nothing on its own but accumulates against the `label` workflow's `spending_limit`
+# of 20.0 -- about six launches' worth. Nothing about it is frozen: it is the knob that
+# trades corpus growth against GPU-hours, and the measurement that moves it is how many
+# distinct scaffold clusters a launch's front actually spans (backlog 143).
+design_top_k: 4
 # The objective in the label YAML whose best value is the design's score, or
 # "progress" for the digest's own scalar.  A label whose chain measured neither
 # writes no record rather than a zero.

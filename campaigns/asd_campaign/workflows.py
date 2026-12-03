@@ -371,12 +371,119 @@ def apply_model(spec: Any, model: dict[str, Any] | None) -> str | None:
     return version
 
 
+#: How many of a design launch's designs get labelled, when the campaign names no number.
+#: A cap and not a quota -- see `select_designs`.
+DEFAULT_TOP_K = 4
+
+#: The two output ports one design node carries, and the two structures a `LabelRecord` is
+#: about. **They do not collide, and that is a property of the tool specs rather than luck**:
+#: `ExecutionResults.artifacts_for` is `out.update(r.outputs)` over a node's tasks, so a port
+#: written twice keeps the last writer -- but `boltz_predict` declares `complex` while
+#: `packmin`, `fastrelax`, `filter_shape` and `preorg_score` all declare `structure`, and the
+#: last three are passthroughs of the second. So one node carries both, under two names.
+MEASURED_PORT = "structure"     # fastrelax.pdb: what `md_label` measures
+SCORED_PORT = "complex"         # boltz_predict's co-folded complex: what `preorg_score` scores
+
+
+def select_designs(tree: Any, objectives: Any, *, top_k: int) -> list[dict[str, Any]]:
+    """The designs of one launch that are worth an MD run, best first.
+
+    **This is the answer to [141](BACKLOG.md), and it is a decision rather than a path fix.**
+    A design launch is one IMPRESS-A campaign at `replicas: 4`, `max_cycles: 20` and produces
+    many designs under one root; `md_label` measures ONE complex, directly inside the directory
+    it is handed (`md.protocol.resolve_complex`, non-recursive on purpose). Somebody has to
+    choose which, and until this function nobody did: the design workflow reported its run
+    root, the label workflow injected it verbatim, and every label task raised `ProtocolFailed`.
+
+    **Feasible first, non-dominated before dominated, then the primary objective.** Three
+    shipped rules in that order, and no fourth invented here:
+
+    1. `pareto.feasible` drops anything violating an objective's declared `min`/`max`. That is
+       the campaign's own rejection rule -- `conditioning_applied >= 1` means a design that
+       diffused unconditioned, and buying MD for one would be measuring the bug.
+    2. `pareto_front` goes first, because a non-dominated design is better than a dominated one
+       on evidence rather than on a weighting nobody declared. A weighted sum over
+       `n_engaged_atoms`, `conditioning_applied` and `induced_fit_risk` would be choosing
+       weights for quantities that are not commensurable.
+    3. Within each band, the FIRST declared objective -- the campaign's primary, written first
+       on purpose -- tie-broken by node id, so two reads of one run select the same designs.
+
+    **Dominated designs are eligible, and the second rule is why that is not a contradiction.**
+    `pareto_front` over a SINGLE objective returns exactly one node, so a front-only rule would
+    make `top_k` mean one whenever a campaign declares one objective -- silently, and with the
+    corpus growth the cap exists to buy quietly lost. Dominated is not rejected; rule 1 is what
+    rejects.
+
+    **`top_k` is a cap, not a quota.** Fewer feasible designs than `top_k` means all of them
+    are labelled and the shortfall is logged.
+
+    **A node with no `structure` artifact is skipped by name.** That is a design whose chain
+    did not reach `fastrelax`, so there is nothing for `md_label` to open; dropping it silently
+    would surface later as a label launch failing for a reason this function already knew.
+    """
+    from impress_a.core.pareto import feasible, pareto_front  # noqa: PLC0415
+
+    objs = list(objectives or [])
+    candidates = feasible(list(tree.live()), objs)
+    if not candidates:
+        return []
+    front = {n.id for n in pareto_front(candidates, objs)}
+
+    primary = objs[0] if objs else None
+    name = str(getattr(primary, "name", "") or "")
+    # **`==`, never `str()`.** `Direction` is a `str`-Enum, so `Direction.MAX == "maximize"`
+    # is True while `str(Direction.MAX)` is `"Direction.MAX"` -- and a comparison through
+    # `str()` is False for every objective, which silently orders a maximised campaign
+    # worst-first. Caught by a test and not by a run.
+    descending = getattr(primary, "direction", "maximize") == "maximize"
+
+    def key(node: Any) -> tuple:
+        value = node.metric(name) if name else None
+        # A node missing the primary metric sorts LAST within its band, and keeps its place by
+        # id: it may be on the front on the strength of the OTHER objectives, and inventing a
+        # value for the one it lacks would rank it on a number nobody measured.
+        if value is None:
+            return (node.id not in front, 1, 0.0, str(node.id))
+        return (node.id not in front, 0,
+                -float(value) if descending else float(value), str(node.id))
+
+    ranked = sorted(candidates, key=key)
+    chosen: list[dict[str, Any]] = []
+    for node in ranked:
+        if len(chosen) >= max(0, int(top_k)):
+            break
+        measured = getattr(node.artifacts.get(MEASURED_PORT), "located", None)
+        if not measured:
+            log.warning(
+                "design: node %s is selectable and carries no %r artifact, so there is "
+                "nothing for md_label to open -- not labelled",
+                node.id, MEASURED_PORT,
+            )
+            continue
+        chosen.append({
+            # THE DIRECTORY `resolve_complex` HAS WANTED ALL ALONG: the stage directory the
+            # complex sits in, and not the campaign run root one or more levels above it.
+            "design_dir": str(Path(measured).parent),
+            "node_id": str(node.id),
+            "measured_structure": str(measured),
+            "scored_structure": str(
+                getattr(node.artifacts.get(SCORED_PORT), "located", "") or ""),
+        })
+    if len(chosen) < min(int(top_k), len(ranked)):
+        log.info(
+            "design: %d design(s) to label out of %d feasible (%d non-dominated), cap %d",
+            len(chosen), len(ranked), len(front), top_k,
+        )
+    return chosen
+
+
 def make_design_block(
     spec_path: str,
     run_root: str,
     *,
     model: str = "D",
     guard: bool = True,
+    top_k: int = DEFAULT_TOP_K,
     report_interval_s: float = 30.0,
 ):
     """One IMPRESS-A design campaign per launch, under its own run directory."""
@@ -399,10 +506,24 @@ def make_design_block(
         chosen = ctx.get("model") or promoted_message(ctx.get("messages"))
         version = apply_model(spec, chosen)
 
-        extra = {
+        extra: dict[str, Any] = {
             "tag": ctx.get("tag", "collect"),
-            "design_dir": design_dir,
+            # **The RUN ROOT, and it is named as one now.** It used to be reported as
+            # `design_dir` and injected verbatim into `md_label.design_dir`, where
+            # `resolve_complex` looked for a complex directly inside it and found `work/`,
+            # `campaign.log` and `manifest.json` -- backlog 141. It stays in the report as
+            # provenance: it is what a reader opens to find the campaign this label came from.
+            "design_run_dir": design_dir,
+            # This launch's own campaign id. It used to be recovered from the run root's
+            # basename, which was the same string by construction; with `design_dir` now
+            # naming one design's stage directory it is not, so it is reported rather than
+            # re-derived from a path whose meaning has changed.
+            "design_campaign_id": spec.campaign_id,
             "model_version": version,
+            # Filled in below, AFTER the run: a selection cannot be made from a tree that has
+            # not been built yet. Declared here so a launch that dies mid-run still reports the
+            # key, as an empty list rather than as a missing one.
+            "designs": [],
         }
         mgr = imp.manager_cls(
             spec, imp.build_roles(model, spec, guard), imp.registry_cls().load(), flow=flow
@@ -420,7 +541,113 @@ def make_design_block(
         )
         log.info("design %s ended: %s", spec.campaign_id, result.stop_reason)
 
+        # WHICH DESIGNS THIS LAUNCH IS ASKING TO HAVE MEASURED (backlog 141). After the run,
+        # because the tree is what the run built; reported through one more `sink.report` for
+        # the same reason `make_label_block` does it -- AuCaM takes the LAST report's metrics
+        # as `final_metrics`, which is the only channel the controller reads.
+        try:
+            extra["designs"] = select_designs(
+                mgr.executor.tree, spec.objectives, top_k=top_k)
+        except Exception as exc:  # noqa: BLE001
+            # A selection that fails must not discard a design campaign that succeeded: the
+            # designs are on disk either way and the next cycle can re-read them. Named in the
+            # report so it is a finding rather than a launch that quietly labelled nothing.
+            extra["select_error"] = f"{type(exc).__name__}: {exc}"
+            log.error("design: could not select designs to label: %s", exc)
+        log.info("design %s selected %d design(s) to label", spec.campaign_id,
+                 len(extra["designs"]))
+        await sink.report(mgr.observe().digest(status="stopped"))
+
     return design
+
+
+#: Where the vector of the structure MD actually measured lands, beside -- never instead of --
+#: the one Model B is trained and served on. See `_feature_metadata`.
+MEASURED_EMBEDDING_KEY = "measured_structure_embedding"
+
+
+def _feature_metadata(
+    property_name: str,
+    scored: str,
+    measured: str,
+    pocket_selection: str = "",
+    cache: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """The feature keys one `LabelRecord` carries, or an empty dict and a reason in the log.
+
+    **This is the answer to [142](BACKLOG.md).** Model B's trainer reads `metadata["embedding"]`
+    (`preorg.py:71`), drops any row without one, and `PocketPreorgTrainer.validate` refuses the
+    round by name -- *"Training on an empty feature set produces a model that predicts the
+    corpus mean and reports a plausible NLL for doing it"*. That refusal is the guard put in
+    after job `24414064` published a `logo_r2` of -0.19, so it is right and the fix belongs
+    here, on the writing side.
+
+    **The feature is the CO-FOLDED complex, because that is what Model B is asked about.**
+    `pocket-geom-1` must mean the same thing in the corpus row and in the serving vector, and B
+    has two callers that do not see the same molecule: `preorg_score`, last in the design chain,
+    which is handed `boltz_predict`'s co-folded complex; and the FK potential, which sees
+    backbone-stage `x-hat-0` about forty-five times a trajectory. **Only the first is live** --
+    the FK caller needs the Tier-1 CLI denoiser that does not exist (backlog 134) -- so train
+    and serve are made to agree for the caller that exists, which is also what `preorg.py:63`
+    means by *"the embedding comes from a co-folding model"*.
+
+    **`fastrelax.pdb` is embedded too, and not for training.** It is the structure the MD
+    measured, one stage upstream of the one scored, and how far apart the two vectors sit is a
+    number nobody has. It lands under `MEASURED_EMBEDDING_KEY`, which no trainer reads, so the
+    gap becomes measurable instead of arguable. One extra call, at label time, after an MD run
+    that has just cost 0.6-0.8 GPU-h.
+
+    **The featuriser is chosen per PROPERTY and not per record-writer.** `dg_corrected` rows
+    belong to Model C, whose featuriser is `chain-metrics-1` -- ten floats out of a mapping
+    this function does not hold. Such a row gets NO embedding rather than a pocket-geometry
+    vector wearing Model C's label, which is `embed`'s own width check one layer earlier.
+    """
+    from asteer.features import (  # noqa: PLC0415 -- CON-4: never at module scope
+        EMBEDDING_KEY,
+        FEATURISER_KEY,
+        FeaturiserRefused,
+        MissingFeatureExtra,
+        UnknownFeaturiser,
+        embedding_metadata,
+        featuriser_for_property,
+    )
+
+    try:
+        entry = featuriser_for_property(property_name)
+    except (KeyError, UnknownFeaturiser):
+        log.warning("label: %s has no featuriser, so its record carries no vector",
+                    property_name)
+        return {}
+
+    # One MD run supersedes three properties that share a featuriser, so three records would
+    # otherwise re-read and re-featurise the same two files three times.
+    seen = cache if cache is not None else {}
+    if (hit := seen.get(entry.name)) is not None:
+        return dict(hit)
+
+    out: dict[str, Any] = {}
+    try:
+        out.update(embedding_metadata(
+            {"structure": scored, "pocket_selection": pocket_selection}, featuriser=entry))
+    except (FeaturiserRefused, MissingFeatureExtra, UnknownFeaturiser, OSError) as exc:
+        log.warning("label: no %s vector for %s from %s: %s",
+                    getattr(entry, "name", "?"), property_name, scored or "<none>", exc)
+        seen[entry.name] = {}   # cached too: three properties must not log one refusal thrice
+        return {}
+
+    if measured and measured != scored:
+        try:
+            out[MEASURED_EMBEDDING_KEY] = embedding_metadata(
+                {"structure": measured, "pocket_selection": pocket_selection},
+                featuriser=entry,
+            )[EMBEDDING_KEY]
+        except (FeaturiserRefused, MissingFeatureExtra, UnknownFeaturiser, OSError) as exc:
+            # Not fatal and not silent: the row still trains, and the gap is simply unmeasured
+            # for it. A raise here would discard a measured label over a diagnostic.
+            log.warning("label: no %s vector for the measured structure %s: %s",
+                        out.get(FEATURISER_KEY, "?"), measured, exc)
+    seen[entry.name] = dict(out)
+    return out
 
 
 def write_label_records(
@@ -432,6 +659,9 @@ def write_label_records(
     label_dir: str,
     protocol: str = "",
     source_job_id: str = "",
+    scored_structure: str = "",
+    measured_structure: str = "",
+    pocket_selection: str = "",
 ) -> list[dict[str, Any]]:
     """Every measured quantity in `best` that has a property to supersede, as `LabelRecord`s.
 
@@ -455,10 +685,14 @@ def write_label_records(
     `UningestableMetric`'s whole reason for existing, and a zero or a renamed row is how a
     corpus acquires a column nobody can account for.
 
-    **`node_id` is the design WORKFLOW's id, which is the finest identity this path has**, and
-    the limitation is worth stating: the label chain runs over one design campaign's whole
-    output directory, so the label is about that design run rather than about one node inside
-    it. It is the same reason `MeasurementBridge` cannot be used here — it supersedes a
+    **`node_id` identifies ONE DESIGN, since backlog 141.** ~~The label chain runs over one
+    design campaign's whole output directory, so the label is about that design run rather
+    than about one node inside it.~~ That was true and it was the first of E6's four open
+    joints: `md_label` measures one complex and was being handed a campaign run root. The
+    design workflow now chooses -- `select_designs`, top-k over its own Pareto front -- and the
+    label workflow carries that node's id, its stage directory and its two structures here. It
+    is still not a `Property` on a node of the design tree, which is why
+    `MeasurementBridge` cannot be used — it supersedes a
     `Property` on a node of the design tree, and this process holds neither that tree nor the
     plane that owns it. The `__superseded` key the tracker calls half of "done" still wants
     one plane over both.
@@ -477,6 +711,7 @@ def write_label_records(
 
     queue = LabelQueue(store_root)
     written: list[dict[str, Any]] = []
+    features: dict[str, dict[str, Any]] = {}
     for metric in sorted(best):
         mapped = PROPERTY_FOR_METRIC.get(metric)
         if mapped is None:
@@ -496,7 +731,19 @@ def write_label_records(
             units=unit,
             protocol=protocol,
             source_job_id=source_job_id or None,
-            metadata={"label_dir": label_dir, "reported_as": metric},
+            metadata={
+                "label_dir": label_dir,
+                "reported_as": metric,
+                # **The two structures the row is about, by name and not by inference.** A
+                # reader that had to work out which file a vector came from would be
+                # re-deriving provenance the writer already knew.
+                **({"scored_structure": scored_structure} if scored_structure else {}),
+                **({"measured_structure": measured_structure} if measured_structure else {}),
+                # `embedding`, `featuriser`, `featuriser_detail` and the measured
+                # structure's own vector -- or nothing at all, with the reason logged.
+                **_feature_metadata(name, scored_structure, measured_structure,
+                                    pocket_selection, features),
+            },
         )
         try:
             seq = queue.write(record)
@@ -565,6 +812,8 @@ def make_label_block(
             "tag": ctx.get("tag", "collect"),
             "design_wf": ctx.get("design_wf"),
             "design_dir": design_dir,
+            # Which design, inside that launch, this label is about (backlog 141).
+            "node_id": ctx.get("node_id"),
             "model_version": ctx.get("model_version"),
         }
         mgr = imp.manager_cls(
@@ -595,7 +844,9 @@ def make_label_block(
         record = records.append(
             corpus_dir,
             {
-                "id": str(ctx.get("design_wf") or spec.campaign_id),
+                # ONE DESIGN, since 141: the corpus row and the `LabelRecord` must key on the
+                # same identity or a reader cannot join them.
+                "id": str(ctx.get("node_id") or ctx.get("design_wf") or spec.campaign_id),
                 "score": float(score),
                 # The composite's own inputs, because a score whose terms are not in the
                 # corpus cannot be re-derived by a later reader - and the centres and ranges
@@ -620,11 +871,19 @@ def make_label_block(
                 extra["labels"] = write_label_records(
                     label_store,
                     dict(digest.best),
-                    design_campaign_id=Path(design_dir).name,
-                    node_id=str(ctx.get("design_wf") or spec.campaign_id),
+                    design_campaign_id=str(
+                        ctx.get("design_campaign_id") or Path(design_dir).name),
+                    # ONE DESIGN'S node id, not the design workflow's (backlog 141). The
+                    # workflow id is the fallback for a context from before the selection
+                    # existed, and it keeps `label_id` deterministic either way.
+                    node_id=str(ctx.get("node_id") or ctx.get("design_wf")
+                                or spec.campaign_id),
                     label_dir=str(Path(run_root) / spec.campaign_id),
                     protocol=spec_path,
                     source_job_id=os.environ.get("SLURM_JOB_ID", ""),
+                    # The two structures the record's vectors come from (backlog 142).
+                    scored_structure=str(ctx.get("scored_structure") or ""),
+                    measured_structure=str(ctx.get("measured_structure") or ""),
                 )
                 log.info("label: wrote %d LabelRecord(s) to %s",
                          len(extra["labels"]), label_store)
