@@ -6,7 +6,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from src.aucam import Allocation, AllocationRecord, LaunchRequest, SizingContext
+from aucam import Allocation, AllocationRecord, LaunchRequest, SizingContext
 
 DEMO = Path(__file__).resolve().parents[1] / "campaigns" / "demo_campaign"
 

@@ -8,7 +8,7 @@ import asyncio
 import logging
 import time
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -72,7 +72,7 @@ def _run(ctl, decide_timeout_s=None):
 
 def test_decide_raising_uses_fallback_and_campaign_reaches_goal(caplog):
     ctl = Faulty({1: "raise", 2: "raise", 3: "wrong"}, goal_n=8)
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(ctl)
     assert out.goal_reached
     assert out.controller_errors == 3
@@ -86,7 +86,7 @@ def test_decide_raising_uses_fallback_and_campaign_reaches_goal(caplog):
 def test_slow_decide_times_out_and_later_cycles_fall_back_until_it_returns(caplog):
     ctl = Faulty({1: "slow"}, slow_s=0.3, goal_n=12)
     t0 = time.monotonic()
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(ctl, decide_timeout_s=0.1)
     assert out.goal_reached
     assert out.controller_errors == 1  # the timeout; "busy" cycles are not errors
@@ -127,7 +127,7 @@ class BadObserve(Faulty):
 
 def test_observe_raising_uses_base_observe(caplog):
     ctl = BadObserve()
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(ctl)
     assert out.goal_reached
     assert out.controller_errors == 2

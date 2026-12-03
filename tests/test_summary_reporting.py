@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -124,7 +124,7 @@ def _goal() -> Goal:
 
 def test_a_metric_reported_as_text_is_named_with_its_workflow(caplog):
     ctl = UpTo(6, goals=[_goal()])
-    with caplog.at_level(logging.WARNING, logger="src.aucam"):
+    with caplog.at_level(logging.WARNING, logger="aucam"):
         out = _run(_spec(text_score, ctl))
     assert "sim_score" in out.goals_without_data
     why = out.goals_without_data["sim_score"]

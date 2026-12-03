@@ -17,8 +17,8 @@ import time
 
 import pytest
 
-from src.aucam import LaunchRequest
-from src.aucam.campaign import _correlate_events, _WorkflowInstance
+from aucam import LaunchRequest
+from aucam.campaign import _correlate_events, _WorkflowInstance
 
 
 def _inst(started_at: float | None = None) -> _WorkflowInstance:
@@ -161,7 +161,7 @@ def test_gpu_needs_a_known_node_cpu_does_not() -> None:
 
 
 def _wfc(**kwargs):
-    from src.aucam import WorkflowConfig
+    from aucam import WorkflowConfig
 
     return WorkflowConfig(
         name="w",
@@ -208,7 +208,7 @@ def test_the_correction_says_so_in_the_log(caplog) -> None:
     inst = _inst(started_at=time.time() - 30)
     inst.awaits_real_start = True
     inst.mark_block_started()  # charged from the launch meanwhile
-    with caplog.at_level("INFO", logger="src.aucam.campaign"):
+    with caplog.at_level("INFO", logger="aucam.campaign"):
         inst.mark_running(time.time() - 4, source="its first report")
     line = "\n".join(caplog.messages)
     assert "started 26." in line  # 30s alive, 4s of it running
@@ -219,7 +219,7 @@ def test_the_correction_says_so_in_the_log(caplog) -> None:
     quick = _inst()
     quick.awaits_real_start = True
     caplog.clear()
-    with caplog.at_level("INFO", logger="src.aucam.campaign"):
+    with caplog.at_level("INFO", logger="aucam.campaign"):
         quick.mark_running(time.time(), source="a task event")
     assert caplog.messages == []
 

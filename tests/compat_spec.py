@@ -14,7 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -102,7 +102,7 @@ def spec(checkpoint_dir: str, controller: CampaignController) -> CampaignSpec:
 
 def _write_fixtures() -> None:
     """Run the campaign and keep a checkpoint written while it was running."""
-    from src.aucam_client import encode_report  # noqa: PLC0415
+    from aucam_client import encode_report  # noqa: PLC0415
 
     DATA.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp())

@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -15,7 +15,7 @@ from src.aucam import (
     WorkflowConfig,
     WorkflowReporter,
 )
-from src.aucam.campaign import _CampaignInstance
+from aucam.campaign import _CampaignInstance
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -67,7 +67,7 @@ def _run(ctl, spending):
 
 def test_reported_dimension_of_the_campaign_limit_is_charged(caplog):
     ctl = N(2)
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(ctl, {"llm_tokens": 1e6})
     assert out.spent["llm_tokens"] == 3000
     assert ctl.results[0].spent["llm_tokens"] == 1500

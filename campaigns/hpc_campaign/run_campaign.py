@@ -34,7 +34,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 import workflows as _workflows_mod
 from config import (
@@ -47,7 +47,7 @@ from controller import ScoreController
 from scheduler import make_policy, print_policy_summary
 from workflows import analysis_worker, sim_worker, sim_worker_b
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignManager,
     CampaignOutcome,

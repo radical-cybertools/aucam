@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -84,7 +84,7 @@ def _run(spec):
 
 def test_refresh_gets_the_queue_and_the_observation(caplog):
     pol = Recorder()
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(_spec(pol))
     assert out.goal_reached
     assert pol.calls, "refresh() was never called"
@@ -95,7 +95,7 @@ def test_refresh_gets_the_queue_and_the_observation(caplog):
 
 def test_refresh_that_raises_does_not_stop_the_campaign(caplog):
     pol = Recorder(mode="raise")
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(_spec(pol))
     assert out.goal_reached
     assert "refresh() raised RuntimeError: model down" in caplog.text
@@ -105,14 +105,14 @@ def test_refresh_that_raises_does_not_stop_the_campaign(caplog):
 def test_slow_refresh_is_cancelled_after_its_timeout(caplog):
     pol = Recorder(mode="slow")
     pol.refresh_timeout_s = 0.1
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(_spec(pol, n=8))
     assert out.goal_reached
     assert "took longer than 0.1 s" in caplog.text
 
 
 def test_policies_without_refresh_are_not_refreshed(caplog):
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         _run(_spec(SchedulingPolicy()))
     assert "refresh=" not in caplog.text
 
@@ -144,7 +144,7 @@ class AsyncCtl(CampaignController):
 
 def test_decide_async_is_awaited(caplog):
     ctl = AsyncCtl()
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(_spec(controller=ctl))
     assert out.goal_reached and out.exit_reason == "goals_satisfied"
     assert ctl.calls > 0
@@ -154,7 +154,7 @@ def test_decide_async_is_awaited(caplog):
 
 def test_decide_async_errors_and_timeouts_fall_back_to_the_rules(caplog):
     ctl = AsyncCtl(faults={1: "raise", 2: "slow"}, goal_n=30)
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(_spec(controller=ctl, decide_timeout_s=0.1))
     assert out.goal_reached
     assert "decide=fallback(error)" in caplog.text

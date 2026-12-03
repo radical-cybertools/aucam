@@ -6,7 +6,7 @@ import asyncio
 import time
 from pathlib import Path
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignCheckpoint,
     CampaignController,
@@ -21,8 +21,8 @@ from src.aucam import (
     read_checkpoint,
     write_checkpoint,
 )
-from src.aucam.campaign import _request_from_record, _request_record
-from src.aucam.checkpoint import (
+from aucam.campaign import _request_from_record, _request_record
+from aucam.checkpoint import (
     ActiveWorkflowRecord,
     QueuedRequestRecord,
     _from_json,

@@ -15,7 +15,7 @@ import json
 import time
 from pathlib import Path
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -27,15 +27,15 @@ from src.aucam import (
     checkpoint_path,
     read_checkpoint,
 )
-from src.aucam.campaign import _CampaignInstance, _request_record
-from src.aucam.checkpoint import (
+from aucam.campaign import _CampaignInstance, _request_record
+from aucam.checkpoint import (
     CHECKPOINT_VERSION,
     FINISHED_EXIT_REASONS,
     CampaignCheckpoint,
     serialize_checkpoint,
     write_checkpoint,
 )
-from src.aucam.queue import WorkflowQueue
+from aucam.queue import WorkflowQueue
 
 H = 3600.0
 
@@ -210,7 +210,7 @@ def test_checkpoint_with_unknown_fields_still_restores(tmp_path: Path, caplog) -
         }
     ]
     path.write_text(json.dumps(data))
-    with caplog.at_level("WARNING", logger="src.aucam.checkpoint"):
+    with caplog.at_level("WARNING", logger="aucam.checkpoint"):
         outcome = _run(_spec(RunN(1), tmp_path))
     assert outcome.completed.get("sim", 0) >= 1
     assert "unknown fields ignored" in caplog.text

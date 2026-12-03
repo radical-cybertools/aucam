@@ -1,4 +1,4 @@
-"""Language-neutral reporting for command-line workflows (src.aucam_client).
+"""Language-neutral reporting for command-line workflows (aucam_client).
 
 Uses a fakeredis TCP server, so both CM (RhapsodyRedisBackend) and a
 command-line workflow in its own process talk to the same "Redis".
@@ -18,7 +18,7 @@ import pytest
 redis = pytest.importorskip("redis")
 fakeredis = pytest.importorskip("fakeredis")
 
-from src.aucam import (  # noqa: E402
+from aucam import (  # noqa: E402
     CampaignBudget,
     CampaignController,
     CampaignDecision,
@@ -30,8 +30,8 @@ from src.aucam import (  # noqa: E402
     RhapsodyRedisBackend,
     WorkflowConfig,
 )
-from src.aucam_client import Reporter, ReporterConfigError, encode_report  # noqa: E402
-from src.aucam_client.cli import main as cli_main  # noqa: E402
+from aucam_client import Reporter, ReporterConfigError, encode_report  # noqa: E402
+from aucam_client.cli import main as cli_main  # noqa: E402
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -102,7 +102,7 @@ def test_backend_never_unpickles_reports(cm_env, caplog) -> None:
     _UNPICKLED.clear()
     payload = {"wf_id": "w", "score": _PickleBomb(), "metrics": {}, "emitted_at": 1.0}
     _redis(cm_env).set("w", pickle.dumps(payload))
-    with caplog.at_level("WARNING", logger="src.aucam.data_backend"):
+    with caplog.at_level("WARNING", logger="aucam.data_backend"):
         report = asyncio.run(RhapsodyRedisBackend(cm_env).get_report("w"))
     assert report is None
     assert _UNPICKLED == []  # the payload's code did not run
@@ -277,8 +277,7 @@ class Collect(CampaignController):
 
 def test_shell_workflow_reports_through_cli(redis_endpoint) -> None:
     script = (
-        f"{sys.executable} -m src.aucam_client emit --score 0.9 "
-        "--metric cpu_hours=0.01 --iteration 1"
+        f"{sys.executable} -m aucam_client emit --score 0.9 --metric cpu_hours=0.01 --iteration 1"
     )
     ctl = Collect()
     spec = CampaignSpec(
@@ -350,7 +349,7 @@ def test_python_workflow_reports_through_redis(redis_endpoint) -> None:
 
 def test_python_module_entry_point(cm_env) -> None:
     out = subprocess.run(
-        [sys.executable, "-m", "src.aucam_client", "signal"], capture_output=True, text=True
+        [sys.executable, "-m", "aucam_client", "signal"], capture_output=True, text=True
     )
     assert out.returncode == 0 and out.stdout == ""
 

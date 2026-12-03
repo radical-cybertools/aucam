@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -75,7 +75,7 @@ def test_unknown_workflow_type_is_dropped_and_campaign_goes_idle(caplog) -> None
         shutdown_timeout_s=5.0,
     )
     start = time.monotonic()
-    with caplog.at_level("INFO", logger="src.aucam.campaign"):
+    with caplog.at_level("INFO", logger="aucam.campaign"):
         outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
     assert outcome.exit_reason == "campaign_idle"
     assert time.monotonic() - start < 15

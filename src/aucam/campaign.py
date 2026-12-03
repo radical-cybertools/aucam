@@ -74,16 +74,27 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     executable task.
     """
 
+    # Defaults at class level, so an instance built without __init__ (tests
+    # do, to exercise one method) still answers for them.
+    _telemetry: Any = None
+    _telemetry_dir: str | None = None
+
     def __init__(
         self,
         spec: CampaignSpec,
         allocator: BudgetAllocator,
         flow: Any,
+        telemetry: Any = None,
+        telemetry_dir: str | None = None,
     ) -> None:
         self.spec = spec
         self.name = spec.name
         self._allocator = allocator
         self._flow = flow
+        # What start_telemetry returned, and the directory AuCaM asked it to
+        # write its JSONL into: both given, not read back out of it (M2).
+        self._telemetry = telemetry
+        self._telemetry_dir = telemetry_dir
         self._policy: SchedulingPolicy = (
             spec.scheduling_policy
             if spec.scheduling_policy is not None
@@ -654,7 +665,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # wf_id → "{backend}/{node_id}" — built from Rhapsody TaskStarted events.
         wf_node: dict[str, str] = {}
 
-        telemetry = _asyncflow.telemetry(self._flow)
+        telemetry = self._telemetry
         if telemetry is not None:
             try:
                 event_log = _asyncflow.event_log(telemetry)
@@ -1391,7 +1402,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._warn_limits_over_budget()
 
         # Task-level accounting needs AsyncFlow telemetry (enable_telemetry=True).
-        telemetry = _asyncflow.telemetry(self._flow)
+        telemetry = self._telemetry
         if telemetry is not None and hasattr(telemetry, "subscribe"):
             telemetry.subscribe(self._on_task_event)
             self._tracking_tasks = True

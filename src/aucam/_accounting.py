@@ -99,7 +99,7 @@ class AccountingMixin:
         # Observability profile: actual utilisation data for WorkflowResult.resource_profile.
         # Priority: asyncflow JSONL telemetry (CM-side) → workflow-reported resource_usage.
         prof: dict = {}
-        telemetry = _asyncflow.telemetry(self._flow)
+        telemetry = self._telemetry
         node_id = final_metrics.get("node_id") or final_metrics.get("node") or None
         if telemetry is not None:
             try:
@@ -158,7 +158,8 @@ class AccountingMixin:
                 return prof, spending
 
         # ── Post-hoc path: read from the settled JSONL file ──────────────────────
-        ckpt_path, session_id = _asyncflow.jsonl_location(telemetry)
+        ckpt_path = self._telemetry_dir
+        session_id = _asyncflow.session_id(telemetry)
         if not ckpt_path or not session_id:
             return {}, {}
 

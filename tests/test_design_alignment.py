@@ -21,7 +21,7 @@ import json
 
 import pytest
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -34,7 +34,7 @@ from src.aucam import (
     SchedulingPolicy,
     WorkflowConfig,
 )
-from src.aucam.campaign import _correlate_events
+from aucam.campaign import _correlate_events
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -408,7 +408,7 @@ def test_removed_manager_settings() -> None:
 
 
 def test_policy_instance_reused_across_runs() -> None:
-    from src.aucam import BanditSchedulingPolicy
+    from aucam import BanditSchedulingPolicy
 
     shared = BanditSchedulingPolicy()
     cm = CampaignManager()
@@ -438,7 +438,7 @@ def test_policy_instance_reused_across_runs() -> None:
 
 
 def test_bandit_has_no_scope_option() -> None:
-    from src.aucam import BanditSchedulingPolicy
+    from aucam import BanditSchedulingPolicy
 
     with pytest.raises(TypeError):
         BanditSchedulingPolicy(scope="global")

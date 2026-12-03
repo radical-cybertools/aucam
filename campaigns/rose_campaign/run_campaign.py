@@ -26,8 +26,8 @@ import logging
 import sys
 from pathlib import Path
 
-# Run from anywhere: the campaign imports src.aucam from the repository root.
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+# Run from anywhere: the campaign imports aucam from the repository root.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from config import (  # noqa: E402
     CampaignConfig,
@@ -50,7 +50,7 @@ from workflows import (  # noqa: E402
     make_sequential_learner,
 )
 
-from src.aucam import (  # noqa: E402
+from aucam import (  # noqa: E402
     BanditSchedulingPolicy,
     CampaignBudget,
     CampaignManager,

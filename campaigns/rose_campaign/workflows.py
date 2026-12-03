@@ -33,7 +33,7 @@ import logging
 import math
 from typing import Any
 
-from src.aucam import CampaignDecision, WorkflowReporter
+from aucam import CampaignDecision, WorkflowReporter
 
 logger = logging.getLogger(__name__)
 

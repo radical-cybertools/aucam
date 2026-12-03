@@ -3,7 +3,7 @@
 ## The public API, and the changelog
 
 `tests/test_api_snapshot.py` fails on any change to what AuCaM promises its
-users: `src.aucam.__all__`, `src.aucam_client`, the `aucam-report` options,
+users: `aucam.__all__`, `aucam_client`, the `aucam-report` options,
 and the fields of the public dataclasses. That is its job — it is not a test
 to work around.
 

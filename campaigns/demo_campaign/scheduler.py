@@ -41,7 +41,7 @@ import logging
 import os
 import random
 
-from src.aucam import (
+from aucam import (
     ADRSchedulingPolicy,
     Allocation,
     BanditSchedulingPolicy,
@@ -52,7 +52,7 @@ from src.aucam import (
     SizingContext,
     WorkflowResult,
 )
-from src.aucam.scheduler import SchedulingContext
+from aucam.scheduler import SchedulingContext
 
 # ── Science-adapted bandit reward ──────────────────────────────────────────────
 

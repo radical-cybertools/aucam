@@ -19,9 +19,9 @@ from __future__ import annotations
 import asyncio
 import time
 
-from src.aucam import LaunchRequest
-from src.aucam.campaign import _CampaignInstance, _WorkflowInstance
-from src.aucam.reporter import WorkflowReport, clean_report
+from aucam import LaunchRequest
+from aucam.campaign import _CampaignInstance, _WorkflowInstance
+from aucam.reporter import WorkflowReport, clean_report
 
 
 def _inst(**kwargs) -> _WorkflowInstance:

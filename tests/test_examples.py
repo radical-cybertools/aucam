@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from src.aucam import CampaignController, CampaignManager
+from aucam import CampaignController, CampaignManager
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "campaigns" / "demo_campaign"

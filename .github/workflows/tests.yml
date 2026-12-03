@@ -50,7 +50,7 @@ jobs:
         run: |
           pytest -m "not integration and not gpu and not slow" \
             --tb=short -v \
-            --cov=src --cov-report=term-missing
+            --cov=aucam --cov=aucam_client --cov-report=term-missing
 
   examples:
     timeout-minutes: 30

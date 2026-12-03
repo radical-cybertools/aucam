@@ -8,7 +8,7 @@ import logging
 
 import pytest
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -74,7 +74,7 @@ async def broken(reporter: WorkflowReporter) -> None:
 
 def test_stops_after_n_failures_in_a_row(caplog):
     ctl = UpTo(20)
-    with caplog.at_level(logging.ERROR, logger="src.aucam"):
+    with caplog.at_level(logging.ERROR, logger="aucam"):
         out = _run(_spec(broken, ctl, stop=3))
     assert out.exit_reason == "consecutive_failures"
     assert not out.goal_reached
@@ -116,7 +116,7 @@ def test_warns_when_one_run_limit_exceeds_the_campaign_budget(caplog):
     async def ok(reporter: WorkflowReporter) -> None:
         await reporter.emit(score=1.0, metrics={"cpu_hours": 0.0})
 
-    with caplog.at_level(logging.WARNING, logger="src.aucam"):
+    with caplog.at_level(logging.WARNING, logger="aucam"):
         out = _run(_spec(ok, UpTo(1), spending={"cpu_hours": 0.25}, limit=0.6))
     assert "workflow type 'wf' has spending_limit[cpu_hours]=0.6" in caplog.text
     assert "budget.spending[cpu_hours]=0.25" in caplog.text
@@ -127,13 +127,13 @@ def test_no_warning_when_the_limit_fits(caplog):
     async def ok(reporter: WorkflowReporter) -> None:
         await reporter.emit(score=1.0, metrics={"cpu_hours": 0.0})
 
-    with caplog.at_level(logging.WARNING, logger="src.aucam"):
+    with caplog.at_level(logging.WARNING, logger="aucam"):
         _run(_spec(ok, UpTo(1), spending={"cpu_hours": 5.0}, limit=0.6))
     assert "more than the campaign's whole budget" not in caplog.text
 
 
 def test_checkpoint_of_a_failing_stop_is_not_finished(tmp_path):
-    from src.aucam.checkpoint import checkpoint_path, read_checkpoint
+    from aucam.checkpoint import checkpoint_path, read_checkpoint
 
     spec = _spec(broken, UpTo(20), stop=2)
     spec.checkpoint_dir = str(tmp_path)

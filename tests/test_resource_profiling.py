@@ -13,21 +13,25 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src.aucam import BlockProfiler, TaskProfiler, WorkflowResult
-from src.aucam.campaign import _CampaignInstance
+from aucam import BlockProfiler, TaskProfiler, WorkflowResult
+from aucam.campaign import _CampaignInstance
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 
-def _make_campaign(telemetry_mock=None):
+def _make_campaign(telemetry_mock=None, telemetry_dir=None):
     """Minimal object exposing _correlate_from_jsonl and _compute_workflow_spent.
 
-    Both methods only use self._flow._telemetry, so we skip full construction
-    and bind the unbound methods to a lightweight namespace instead.
+    Both methods use the telemetry handle the campaign was given and the
+    directory it asked for the JSONL (M2), so we skip full construction and
+    bind the unbound methods to a lightweight namespace instead.
     """
-    flow = MagicMock()
-    flow._telemetry = telemetry_mock
-    obj = SimpleNamespace(_flow=flow, _spent={})
+    obj = SimpleNamespace(
+        _flow=MagicMock(),
+        _spent={},
+        _telemetry=telemetry_mock,
+        _telemetry_dir=telemetry_dir,
+    )
     obj._correlate_from_jsonl = _CampaignInstance._correlate_from_jsonl.__get__(obj)
     obj._compute_workflow_spent = _CampaignInstance._compute_workflow_spent.__get__(obj)
     return obj
@@ -43,7 +47,7 @@ def _make_jsonl(tmp_path: Path, events: list[dict]) -> tuple[Path, MagicMock]:
         for ev in events:
             f.write(json.dumps(ev) + "\n")
 
-    tel = SimpleNamespace(_checkpoint_path=str(tmp_path), _session_id=session_id)
+    tel = SimpleNamespace(session_id=session_id)
     return jsonl_path, tel
 
 
@@ -112,7 +116,7 @@ def test_jsonl_correlation_basic(tmp_path):
         },
     ]
     _, tel = _make_jsonl(tmp_path, events)
-    camp = _make_campaign(tel)
+    camp = _make_campaign(tel, str(tmp_path))
 
     prof, spending = camp._correlate_from_jsonl("test-campaign.sim_worker.aabb", 3.0, tel)
 
@@ -140,7 +144,7 @@ def test_jsonl_no_events_for_wf(tmp_path):
         },
     ]
     _, tel = _make_jsonl(tmp_path, events)
-    camp = _make_campaign(tel)
+    camp = _make_campaign(tel, str(tmp_path))
 
     prof, spending = camp._correlate_from_jsonl("test-campaign.sim_worker.missing", 2.0, tel)
     assert prof == {}
@@ -162,7 +166,7 @@ def test_jsonl_no_resource_updates_in_window(tmp_path):
         },
     ]
     _, tel = _make_jsonl(tmp_path, events)
-    camp = _make_campaign(tel)
+    camp = _make_campaign(tel, str(tmp_path))
 
     prof, spending = camp._correlate_from_jsonl("tc.sim_worker.abcd", 1.0, tel)
     assert prof == {}
@@ -182,7 +186,7 @@ def test_jsonl_uses_wall_s_when_no_completed(tmp_path):
         },
     ]
     _, tel = _make_jsonl(tmp_path, events)
-    camp = _make_campaign(tel)
+    camp = _make_campaign(tel, str(tmp_path))
 
     prof, _ = camp._correlate_from_jsonl("tc.sim_worker.abcd", 2.0, tel)
     # end_t = t0 + 2.0, ResourceUpdate at t0+1 is inside → should be found
@@ -232,7 +236,7 @@ def test_compute_spent_jsonl(tmp_path):
         {"event_type": "TaskCompleted", "task_id": "tc.sim_worker.aabb", "event_time": t0 + 2.0},
     ]
     _, tel = _make_jsonl(tmp_path, events)
-    camp = _make_campaign(tel)
+    camp = _make_campaign(tel, str(tmp_path))
 
     spending, profile = camp._compute_workflow_spent("tc.sim_worker.aabb", {"cpu": 2.0}, 2.0, {})
     assert profile["cpu_percent_avg"] == pytest.approx(70.0)

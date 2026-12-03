@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -19,8 +19,8 @@ from src.aucam import (
     PolicyResult,
     WorkflowConfig,
 )
-from src.aucam.campaign import _CampaignInstance
-from src.aucam.spec import ENV_NAME, env_name_part
+from aucam.campaign import _CampaignInstance
+from aucam.spec import ENV_NAME, env_name_part
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 

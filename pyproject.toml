@@ -28,7 +28,7 @@ dependencies = [
 
 [project.scripts]
 # Report to CM from a command-line workflow written in any language.
-aucam-report = "src.aucam_client.cli:main"
+aucam-report = "aucam_client.cli:main"
 
 [project.optional-dependencies]
 # Redis DataBackend (RhapsodyRedisBackend) and the aucam-report client
@@ -71,14 +71,19 @@ dev = [
     "ruff>=0.17",
 ]
 
+[tool.setuptools]
+# src layout: the directory is not part of the import path, so the packages
+# are imported as `aucam` and `aucam_client` (M3).
+package-dir = {"" = "src"}
+
 [tool.setuptools.packages.find]
-where = ["."]
-include = ["src*"]
+where = ["src"]
+include = ["aucam*", "aucam_client*"]
 
 [tool.pyright]
 pythonVersion = "3.11"
 include = ["."]
-extraPaths = ["."]
+extraPaths = ["src"]
 
 [tool.ruff]
 line-length = 100
@@ -96,6 +101,8 @@ indent-style = "space"
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests"]
+# so `pytest` works against the checkout, installed or not (src layout, M3)
+pythonpath = ["src"]
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
@@ -105,7 +112,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["src"]
+source = ["aucam", "aucam_client"]
 omit = ["tests/*"]
 
 [tool.coverage.report]

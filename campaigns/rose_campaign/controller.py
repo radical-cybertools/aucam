@@ -23,7 +23,7 @@ import logging
 import math
 from typing import Any
 
-from src.aucam import (
+from aucam import (
     CampaignController,
     CampaignDecision,
     CostCancelRule,

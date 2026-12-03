@@ -30,9 +30,9 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
-from src.aucam import (  # noqa: E402
+from aucam import (  # noqa: E402
     BanditSchedulingPolicy,
     CampaignBudget,
     CampaignController,
@@ -40,9 +40,9 @@ from src.aucam import (  # noqa: E402
     CampaignSpec,
     WorkflowConfig,
 )
-from src.aucam.controller import CancelRule, PolicyResult  # noqa: E402
-from src.aucam.reporter import WorkflowReporter  # noqa: E402
-from src.aucam.types import CampaignOutcome, WorkflowResult  # noqa: E402
+from aucam.controller import CancelRule, PolicyResult  # noqa: E402
+from aucam.reporter import WorkflowReporter  # noqa: E402
+from aucam.types import CampaignOutcome, WorkflowResult  # noqa: E402
 
 # ── Parameters ─────────────────────────────────────────────────────────────────
 FAST_WALL_S = 1.5

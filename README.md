@@ -43,13 +43,26 @@ pip install -e ".[dragon,telemetry]"      # HPC + telemetry
 pip install -e ".[dev]"                   # + pytest, ruff, coverage
 ```
 
+The packages are `aucam` (the campaign manager) and `aucam_client` (what a
+command-line workflow reports with), both importable by those names:
+
+```python
+from aucam import CampaignManager, CampaignSpec  # not src.aucam
+from aucam_client import Reporter
+```
+
+They live under `src/`, which is not part of the import path. Code written
+against the old `src.aucam` / `src.aucam_client` paths needs the `src.`
+prefix dropped; a script that put the checkout root on `sys.path` to import
+them should put `<checkout>/src` there instead.
+
 ## Hello world
 
 ```python
 import asyncio
 import random
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -112,15 +125,15 @@ asyncio.run(main())
 ```bash
 pytest                   # full suite
 pytest -m "not slow"     # skip slow integration tests
-pytest --cov=src         # with coverage
+pytest --cov=aucam       # with coverage
 AUCAM_REDIS_TESTS=1 pytest -m slow -k redis   # example campaigns over Redis (needs redis-server)
 
 ruff check .             # lint (fix: ruff check --fix .)
 ruff format --check .    # formatting
 ```
 
-`tests/test_api_snapshot.py` fails when the public API (`src.aucam.__all__`,
-`src.aucam_client`, the `aucam-report` options) changes. If the change is
+`tests/test_api_snapshot.py` fails when the public API (`aucam.__all__`,
+`aucam_client`, the `aucam-report` options) changes. If the change is
 intended, update the snapshot with `python -m tests.api_snapshot --update`
 and say in the commit message what changed for users. `tests/test_compat.py`
 checks that checkpoints and reports written by earlier versions still load.
