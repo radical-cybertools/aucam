@@ -117,6 +117,25 @@ ASTEER_DIR="${ASTEER_DIR:-${WORK_DIR}/autoagent_steered_diffusion}"
 ITGT_DIR="${ITGT_DIR:-${WORK_DIR}/interface-targeting}"
 export VE CM_DIR IMPRESS_DIR ROME_DIR ASTEER_DIR ITGT_DIR
 
+# ROME'S EXAMPLE, FOR THE DRAGON WORKERS THAT UNPICKLE THE SURROGATE STREAM.
+# Exported rather than merely set, for the same reason AMBERHOME is below: the
+# process that needs it inherits this environment rather than sourcing this file.
+#
+# A Dragon worker is a brand-new interpreter, not a fork, so the campaign's own
+# `sys.path` cannot reach it -- and the stream task's `StreamConfig` carries
+# `load_func`/`process_func` as module-level functions, which cloudpickle sends by
+# REFERENCE. The worker therefore imports them by name at unpickle time, and died
+# doing so in jobs 24974004, 24981542 and 24988747 (asteer item 148). PYTHONPATH is
+# the channel that survives: Dragon copies os.environ at every process-creation link,
+# and PYTHONPATH is one of six variables it forwards across its ssh hop.
+#
+# BOTH entries are required and the failure only ever named the first. The checkout
+# root resolves `examples.impress.small_molecule_binding.streams`; the example
+# directory resolves bare `run_asd_surrogates_rome`, which the same pickle needs for
+# its `build=`. `run_campaign.py` sets the same two from Python, for launchers that
+# never source this file; this line makes it true before `dragon` starts at all.
+export PYTHONPATH="${ROME_DIR}:${ROME_DIR}/examples/impress/small_molecule_binding${PYTHONPATH:+:${PYTHONPATH}}"
+
 # Empty means "whatever the editables resolve" -- the released line. See the header.
 ASYNCFLOW_REF="${ASYNCFLOW_REF:-}"
 RHAPSODY_REF="${RHAPSODY_REF:-}"

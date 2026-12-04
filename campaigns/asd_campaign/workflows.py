@@ -29,6 +29,7 @@ import os
 import sys
 import time
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -1312,8 +1313,30 @@ def surrogate_workflow(model_id: str) -> str:
     return f"surrogate_{model_id}"
 
 
+def _prepend_pythonpath(entries: Sequence[str]) -> str:
+    """Put `entries` at the front of `$PYTHONPATH`, keeping what is there. Idempotent.
+
+    **`sys.path` IS NOT ENOUGH, AND THAT COST TWO ALLOCATIONS** (asteer item 148). A Dragon
+    worker is a brand-new interpreter -- `dragon/native/process.py:454-464` exec's
+    `sys.executable -c "... _dragon_native_python_process_main()"`, which cloudpickle-loads the
+    target in a fresh process -- so there is NO FORK of the driver and an in-memory `sys.path`
+    cannot cross. `$PYTHONPATH` can: every link of Dragon's process creation copies
+    `os.environ` and neither strip list touches it (`runtime_env.py:228-256`,
+    `localservices/server.py:1689-1702`), and it is one of only six variables Dragon forwards
+    across its ssh hop (`launcher/wlm/ssh.py` `BASE_ENV_VARNAMES`).
+
+    Idempotent because the caller is called more than once per campaign and a variable that
+    grows on every call eventually stops being readable in a log.
+    """
+    existing = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
+    wanted = list(dict.fromkeys(entries))
+    merged = wanted + [p for p in existing if p not in wanted]
+    os.environ["PYTHONPATH"] = os.pathsep.join(merged)
+    return os.environ["PYTHONPATH"]
+
+
 def rome_example_dir(rome_root: str | None = None) -> str:
-    """Put ROME's `small_molecule_binding` example on `sys.path` and return the directory.
+    """Put ROME's `small_molecule_binding` example on `sys.path` AND `$PYTHONPATH`.
 
     **The example is not an importable package**: ROME's `pyproject.toml` has
     `include = ["rome*"]`, so an editable install exposes `rome` and not `examples.impress.*`.
@@ -1321,30 +1344,55 @@ def rome_example_dir(rome_root: str | None = None) -> str:
     root AND the example directory on the path, which is the bare-import branch that
     `run_asd_surrogates_rome.py`'s own try/except already supports.
 
-    `$ASD_ROME_ROOT` wins, then `$WORK_DIR/ROME` (the five checkouts live there on Delta), then
-    the sibling of this one. A missing example raises here rather than at `import`, because what
-    a reader needs is which directories were looked in.
+    **The two paths serve two different processes, and until 2026-12-04 only one was served.**
+    `sys.path` is for THIS interpreter, which imports the runner and builds the stream config.
+    `$PYTHONPATH` is for the FRESH interpreters Dragon exec's as workers, which must import the
+    same modules to UNPICKLE the stream task -- `StreamConfig` carries `load_func` and
+    `process_func` as module-level functions (`streams.py:186-212`, deliberately: *"a stream
+    task crossing a process boundary has to import them by name"*), and cloudpickle sends those
+    by REFERENCE, as module + qualname.
+
+    **BOTH entries are needed and the failure only ever named the first.** The worker imports
+    `examples.impress.small_molecule_binding.streams` from the checkout root, and bare
+    `run_asd_surrogates_rome` from the example directory -- the latter because `load_kwargs`
+    carries `build=preorg_build`, whose `__module__` is bare. Export only the root and the next
+    run fails on the next name (asteer item 148).
+
+    `$ASD_ROME_ROOT` wins, then `$ROME_DIR` (what `delta_env_setup.sh` actually exports), then
+    `$WORK_DIR/ROME` (the five checkouts live there on Delta), then the sibling of this one. A
+    missing example raises here rather than at `import`, because what a reader needs is which
+    directories were looked in.
+
+    **Call this BEFORE the execution backend is built.** Each link of Dragon's chain snapshots
+    `os.environ` when it is created, so a `$PYTHONPATH` set afterwards reaches no worker.
+    `run_campaign.py` calls it ahead of `backends(...)` for that reason.
     """
     candidates = []
     if rome_root:
         candidates.append(Path(rome_root))
     if env := os.environ.get("ASD_ROME_ROOT"):
         candidates.append(Path(env))
+    # `delta_env_setup.sh` has always exported ROME_DIR and this function never read it, while
+    # ASD_ROME_ROOT -- which it did read -- is exported by nothing in any of the five checkouts.
+    if rome_dir := os.environ.get("ROME_DIR"):
+        candidates.append(Path(rome_dir))
     if work := os.environ.get("WORK_DIR"):
         candidates.append(Path(work) / "ROME")
     candidates.append(Path(__file__).resolve().parents[3] / "ROME")
     for root in candidates:
         example = root / "examples" / "impress" / "small_molecule_binding"
         if example.is_dir():
-            for entry in (str(root), str(example)):
+            entries = (str(root), str(example))
+            for entry in entries:
                 if entry not in sys.path:
                     sys.path.insert(0, entry)
+            _prepend_pythonpath(entries)
             return str(example)
     raise FileNotFoundError(
         "ROME's examples/impress/small_molecule_binding is in none of "
-        f"{[str(c) for c in candidates]}; set $ASD_ROME_ROOT or $WORK_DIR. The three surrogate "
-        "workflows are ROME's trainers hosted on this campaign's engine (CON-1), so this "
-        "campaign cannot run without that checkout."
+        f"{[str(c) for c in candidates]}; set $ASD_ROME_ROOT, $ROME_DIR or $WORK_DIR. The three "
+        "surrogate workflows are ROME's trainers hosted on this campaign's engine (CON-1), so "
+        "this campaign cannot run without that checkout."
     )
 
 
@@ -1433,12 +1481,22 @@ def make_surrogate_block(
         # log carries `[ROME-STREAM] started inference stream 'pocket_preorg'` at the moment
         # the client refused. A missing binding, not a sick stream.
         #
-        # One process, so this is a reference and not a transport: AuCaM runs every Python
-        # workflow body in its own process (`aucam/campaign.py:826`), and IMPRESS runs every
-        # tool body as a function task on the `local` route -- "a thread pool in the engine's
-        # own process" (`impress_a/exec/backend.py:40`). `backend: dragon` places the launched
-        # COMMANDS, never the Python bodies, which is why `l0_s7_preorg_score` appears in a
-        # job log with no `.apptainer`/`.python3` sibling.
+        # One process, so this is a reference and not a transport -- and the REASON given here
+        # until 2026-12-04 was wrong, so it is struck rather than quietly corrected. It read
+        # "AuCaM runs every Python workflow body in its own process (`aucam/campaign.py:826`)".
+        # Line 826 is the comment ABOVE the dispatch; the branch itself says the opposite at
+        # `campaign.py:837` -- "A Python workflow runs inside CM's process" -- and
+        # `_run_as_block` awaits it in-process. Only the `launch_cmd` branch leaves.
+        #
+        # So the conclusion holds and holds MORE simply: this body and the design client are
+        # the same process, because a Python workflow body never leaves it. IMPRESS likewise
+        # runs every tool body as a function task on the `local` route -- "a thread pool in the
+        # engine's own process" (`impress_a/exec/backend.py:40`). `backend: dragon` places the
+        # launched COMMANDS, never the Python bodies, which is why `l0_s7_preorg_score` appears
+        # in a job log with no `.apptainer`/`.python3` sibling.
+        #
+        # What DOES leave the process is the ROME stream task, and that is item 148: a fresh
+        # Dragon interpreter which must import by name what cloudpickle sent by reference.
         #
         # The timeout answers `preorg_score`'s declared `walltime_s: 120` rather than
         # `RomeSurrogateStream`'s own default of 30s: a client that gives up before the task

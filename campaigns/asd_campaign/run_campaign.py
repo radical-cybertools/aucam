@@ -55,6 +55,7 @@ from workflows import (  # noqa: E402
     make_design_block,
     make_label_block,
     make_surrogate_block,
+    rome_example_dir,
     surrogate_workflow,
     validate_label_wiring,
 )
@@ -451,6 +452,30 @@ async def main(argv: list[str] | None = None) -> int:
 
     cfg = load_config(args.config)
     spec = build_spec(cfg, args)
+
+    # ROME'S EXAMPLE GOES ON THE PATH **BEFORE** THE BACKEND IS BUILT, AND THE ORDER IS THE
+    # WHOLE POINT (asteer item 148). `rome_example_dir` exports `$PYTHONPATH` as well as
+    # mutating `sys.path`, because a Dragon worker is a FRESH INTERPRETER that must import
+    # `examples.impress.small_molecule_binding.streams` and bare `run_asd_surrogates_rome` in
+    # order to UNPICKLE the stream task -- and `sys.path` cannot reach a process that was
+    # never forked from this one.
+    #
+    # But every link of Dragon's chain snapshots `os.environ` AT CREATION: the Batch managers
+    # from this process's environ when `Batch()` is constructed, the pool workers from the
+    # manager's. `backends(...)` on the next line is where that construction happens, so a
+    # `$PYTHONPATH` set after it reaches no worker. The surrogate workflow body calls this too
+    # and idempotently, but that body runs long after the backend is up -- which is why job
+    # 24988747's stream died at unpickle with `ModuleNotFoundError: No module named
+    # 'examples.impress'` while this very process was importing that package happily.
+    try:
+        rome_example_dir()
+    except FileNotFoundError as exc:
+        # Not fatal here. A run with no surrogate arm does not need ROME's example, and the
+        # surrogate block already refuses by name when it does. Said once, early, because a
+        # reader who later watches the stream die deserves to have been warned before it did.
+        log.warning("ROME's example is not on the path, so no surrogate stream can start: %s",
+                    exc)
+
     engine_backends = await backends(args.design_spec)
 
     # The backend is up, so Dragon's own logging setup has run.  Take the log back
