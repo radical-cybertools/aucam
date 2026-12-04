@@ -954,12 +954,26 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             inst = self._active.get(wf_id)
             if inst is None or inst.future.done():
                 continue
-            if decision == CampaignDecision.CANCEL:
+            if decision in (CampaignDecision.CANCEL, CampaignDecision.FINISH):
                 if inst.cancel_mode is not None:
-                    continue  # already being cancelled
+                    continue  # already being stopped
+                inst.reason = result.reasons.get(wf_id) or inst.reason
+                if decision == CampaignDecision.FINISH:
+                    # Stopped the same way, but it is done, not abandoned: it
+                    # counts as completed, and no cancel counter moves.
+                    inst.finish = True
+                    logger.info(
+                        f"[WORKFLOW-{wf_id}] FINISH (policy)"
+                        + (f": {inst.reason}" if inst.reason else "")
+                    )
+                    await self._cancel(inst)
+                    continue
                 # Auto-cancels (stale, wall time, spending limit) have their own counters.
                 auto = wf_id in self._auto_cancelled
-                logger.info(f"[WORKFLOW-{wf_id}] CANCEL ({'auto' if auto else 'policy'})")
+                logger.info(
+                    f"[WORKFLOW-{wf_id}] CANCEL ({'auto' if auto else 'policy'})"
+                    + (f": {inst.reason}" if inst.reason else "")
+                )
                 await self._cancel(inst)
                 if not auto:
                     self._policy_cancels += 1

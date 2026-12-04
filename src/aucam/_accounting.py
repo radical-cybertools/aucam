@@ -350,6 +350,7 @@ class AccountingMixin:
             result.workflow_type,
             {
                 "completed": 0,
+                "finished": 0,  # of the completions, those ended with FINISH
                 "cancelled": 0,
                 "failed": 0,
                 "spent": {},
@@ -359,6 +360,8 @@ class AccountingMixin:
         )
         rc = result.returncode
         t["completed" if rc == 0 else "cancelled" if rc == -1 else "failed"] += 1
+        # Absent in a restored checkpoint written before FINISH existed.
+        t["finished"] = t.get("finished", 0) + int(getattr(result, "finished", False))
         for k, v in (spent or {}).items():
             if k != "wall_hours":
                 t["spent"][k] = t["spent"].get(k, 0.0) + float(v)

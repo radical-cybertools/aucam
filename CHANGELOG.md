@@ -2,7 +2,21 @@
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- `CampaignDecision.FINISH`: end a running workflow because it is **done** —
+  its result is good enough and more time would not improve it. The workflow
+  is stopped exactly as `CANCEL` stops it, but counted as a completion
+  (`returncode 0`), so the campaign's cancel counters and a bandit's reward do
+  not read a success as a failure. `WorkflowResult.finished` says it happened.
+- `PolicyResult.reasons`: why a workflow in `decisions` is being stopped, by
+  workflow id. It reaches the log (`[WORKFLOW-x] FINISH (policy): …`) and
+  `WorkflowResult.reason`, for `FINISH` and `CANCEL` alike, so a controller
+  need not keep its own record of what it decided and why.
+- `CampaignOutcome.finished` and `CampaignController.finished`: of the
+  completions, how many were ended with `FINISH`, per workflow type. The
+  campaign summary's by-type line says so — `3 ok (2 finished early)` — so a
+  campaign that stops runs on quality rather than on failure reads correctly.
 
 ## 0.1.0 — 2026-12-02
 
