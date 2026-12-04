@@ -318,11 +318,22 @@ def test_a_missing_checkout_names_the_directories_it_looked_in(tmp_path, monkeyp
 
 
 class _FakeManager:
-    def __init__(self) -> None:
+    def __init__(self, status: list[str] | None = None) -> None:
         self.started = self.stopped = 0
         self.rounds = 0
         self.data = SimpleNamespace(total_count=0)
         self.trainer = SimpleNamespace(rounds_completed=0, config=SimpleNamespace(auto_train=None))
+        #: The handle the block publishes to the design client (asteer item 149). A sentinel
+        #: rather than a stream: what is asserted is that THIS object reaches `bind_stream`,
+        #: because the defect was that no object reached it at all.
+        self.stream = SimpleNamespace(name="rome-stream")
+        self.status = list(status or ["RUNNING"])
+
+    def report(self) -> dict:
+        """ROME's own health, in the shape `Stream.report` returns it (asteer item 148)."""
+        return {"streams": {"pocket_preorg": {
+            "kind": "inference", "status": list(self.status),
+            "tasks": 1, "pending": 0, "model_version": self.rounds}}}
 
     async def start(self) -> None:
         self.started += 1
@@ -351,8 +362,34 @@ class _FakeReporter:
         return out
 
 
+class _FakeRomeSurrogateStream:
+    """`RomeSurrogateStream` as far as the block is concerned: built from the manager's own
+    stream and handed straight to `bind_stream`. The real class needs a live `rome.Stream`.
+
+    `score` raises rather than returning: the block must never call it. `RomeSurrogateStream`
+    is synchronous and "must never be called on the event loop that drives the stream"
+    (`streams.py:234-252`); `preorg_score` calls it from a `local` pool thread instead.
+    """
+
+    def __init__(self, stream, model_id, *, timeout=30.0):
+        self.stream, self.model_id, self.timeout = stream, model_id, float(timeout)
+
+    def score(self, request):
+        raise AssertionError("the surrogate block must not score on the stream's own loop")
+
+
 def _stub_rome(monkeypatch, manager, *, owed=0, added=0, auto_train_seen=None):
-    """A stand-in for ROME's example module, recording what `build_surrogate` was asked for."""
+    """A stand-in for ROME's example module, recording what `build_surrogate` was asked for.
+
+    `streams` is stubbed beside it because the block imports it by bare name out of the
+    example directory, and `rome_example_dir` is stubbed here -- so whether the real module
+    were importable would depend on which test ran first. `impress_a` is NOT stubbed: the
+    binding API is the thing under test, and a stub that accepts anything would pass a
+    signature change straight through.
+    """
+    pytest.importorskip("impress_a.tools.asteer_design_agents")
+    monkeypatch.setitem(sys.modules, "streams",
+                        SimpleNamespace(RomeSurrogateStream=_FakeRomeSurrogateStream))
     surrogate = SimpleNamespace(
         model_id="pocket_preorg", manager=manager,
         recorder=SimpleNamespace(version=3, artifact=""), corpus=None)
@@ -411,6 +448,66 @@ def test_the_block_is_resident_and_reports_until_cancelled(tmp_path, monkeypatch
     assert {r["model_id"] for r in reporter.emitted} == {"pocket_preorg"}
     assert reporter.emitted[0]["workflow"] == "surrogate_pocket_preorg"
     assert reporter.emitted[0]["published_version"] == 3
+
+
+def test_the_block_publishes_the_managers_own_stream_and_releases_it(tmp_path, monkeypatch):
+    """asteer item 149, as the loop actually runs it rather than as the file reads.
+
+    Job `24974004` aborted on `StreamUnavailable: no stream bound for model 'pocket_preorg'`
+    while ROME's log said the stream had started: both halves existed and nothing a campaign
+    ran connected them. The release matters as much as the bind -- a binding that outlives
+    its stream turns a refusal into a 120-second timeout, which is the worse failure.
+    """
+    design_client = pytest.importorskip("impress_a.tools.asteer_design_agents")
+    manager = _FakeManager()
+    _stub_rome(monkeypatch, manager)
+    calls: list[tuple] = []
+    real_bind, real_unbind = design_client.bind_stream, design_client.unbind_stream
+
+    def bind(model_id, stream):
+        calls.append(("bind", model_id, stream))
+        return real_bind(model_id, stream)
+
+    def unbind(model_id):
+        calls.append(("unbind", model_id))
+        return real_unbind(model_id)
+
+    monkeypatch.setattr(design_client, "bind_stream", bind)
+    monkeypatch.setattr(design_client, "unbind_stream", unbind)
+    design_client.unbind_stream("pocket_preorg")
+    calls.clear()
+
+    asyncio.run(_run_until(_block(tmp_path), _FakeReporter(), reports=2))
+
+    kinds = [c[0] for c in calls]
+    assert kinds[0] == "bind" and "unbind" in kinds, (
+        f"the block bound and released in the order {kinds}")
+    _, model_id, stream = calls[0]
+    assert model_id == "pocket_preorg"
+    assert stream.stream is manager.stream, "bound something other than ROME's live stream"
+    assert stream.timeout > 30.0, (
+        "the client would give up before `preorg_score`'s declared walltime_s of 120")
+    with pytest.raises(design_client.StreamUnavailable):
+        design_client.stream_for("pocket_preorg")
+
+
+def test_a_stream_that_is_not_running_is_loud_in_the_log(tmp_path, monkeypatch, caplog):
+    """asteer item 148 -- diagnosis, not a fix. Its cause is still unknown.
+
+    In `24974004` ROME emitted two lines in twenty minutes and nothing at all when the stream
+    task went to FAILED six seconds in. `status` is the field that would have named it.
+    """
+    pytest.importorskip("impress_a.tools.asteer_design_agents")
+    manager = _FakeManager(status=["FAILED"])
+    _stub_rome(monkeypatch, manager)
+    with caplog.at_level("INFO"):
+        asyncio.run(_run_until(_block(tmp_path), _FakeReporter(), reports=2))
+
+    lines = [r.getMessage() for r in caplog.records if "stream status" in r.getMessage()]
+    assert lines, "a run that says nothing about its stream cannot diagnose item 148"
+    assert "FAILED" in lines[0]
+    assert any(r.levelname == "ERROR" for r in caplog.records
+               if "stream status" in r.getMessage()), "a sick stream logged at INFO is a silence"
 
 
 def test_no_round_fires_without_being_asked(tmp_path, monkeypatch):

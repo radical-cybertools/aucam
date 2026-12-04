@@ -36,6 +36,18 @@ campaigns/*/*.png
 campaigns/*/slurm.yaml
 tests/*.json
 
+# Per-task scratch. IMPRESS gives every task its own working directory under the campaign
+# that owns it -- `work/<stage>_r####_l#_s#_<tool>/` -- and the tools write their real output
+# there: boltz's `out/`, RFd3's backbones, LigandMPNN's sequences. It is relative to THIS
+# CHECKOUT, not to the run root, which is why `find` under `asd-runs/<jobid>/` turns up no
+# boltz directory at all (asteer item 150).
+#
+# It was untracked and unignored, so one `git add -A` staged 468 files and 25 MB of it,
+# carrying absolute `/work/nvme/<project>/<user>` paths toward a repo whose remote is public.
+# The pre-commit scan caught it, which is the backstop and not the plan -- the same reasoning
+# as `/logs/` below, and the same trap one directory over.
+campaigns/*/work/
+
 # SLURM logs
 slurm-*.out
 slurm-*.err

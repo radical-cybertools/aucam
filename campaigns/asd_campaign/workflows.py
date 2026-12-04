@@ -27,6 +27,7 @@ import logging
 import math
 import os
 import sys
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -511,6 +512,43 @@ def select_designs(tree: Any, objectives: Any, *, top_k: int) -> list[dict[str, 
     return chosen
 
 
+async def _await_stream(spec: Any, timeout_s: float) -> None:
+    """Block until Model B's stream is bound, when this arm is one that asks it.
+
+    Returns at once -- and imports nothing -- for an arm with no `preorg_score` stage: the
+    control arm declares none and a mock chain has no ROME at all, and neither may be made to
+    wait for something it never consults.
+
+    Raises rather than warning. A launch that proceeds unbound spends its budget to produce
+    `StreamUnavailable` three times and a `CampaignAborted` whose message names
+    `preorg_score` -- the consumer, not the cause. That is job 24974004, 866 seconds.
+    """
+    stages = [str(name) for name in (getattr(spec, "stages", None) or [])]
+    if PREORG_STAGE not in stages:
+        return
+    from impress_a.tools import asteer_design_agents as design_client  # noqa: PLC0415
+
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    waited = False
+    while True:
+        try:
+            design_client.stream_for(design_client.MODEL_B)
+            if waited:
+                log.info("design: %s stream bound after waiting", design_client.MODEL_B)
+            return
+        except design_client.StreamUnavailable:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"no stream bound for {design_client.MODEL_B!r} after "
+                    f"{float(timeout_s):.0f}s, and this campaign's stages include "
+                    f"{PREORG_STAGE!r}. The surrogate workflow binds it when its ROME "
+                    "manager starts; if that workflow is resident and running, read its "
+                    "stream status in the campaign log (asteer items 148, 149)."
+                ) from None
+            waited = True
+            await asyncio.sleep(1.0)
+
+
 def make_design_block(
     spec_path: str,
     run_root: str,
@@ -519,6 +557,11 @@ def make_design_block(
     guard: bool = True,
     top_k: int = DEFAULT_TOP_K,
     report_interval_s: float = 30.0,
+    # How long a design launch waits for Model B's stream to be bound before refusing.
+    # The surrogate is resident and starts first, so this covers a STARTUP RACE and not
+    # an outage: a stream still unbound minutes in is a defect, not a slow boot
+    # (asteer item 149).
+    stream_wait_s: float = 120.0,
 ):
     """One IMPRESS-A design campaign per launch, under its own run directory."""
 
@@ -559,6 +602,18 @@ def make_design_block(
             # key, as an empty list rather than as a missing one.
             "designs": [],
         }
+        # A PRECONDITION, NOT A RETRY (asteer item 149). The surrogate workflow is resident
+        # and launches on start, so in practice its stream is bound before any design runs --
+        # but nothing GUARANTEES it, and `max_failed_cycles: 3` turns a brief unbound window
+        # into `CampaignAborted` naming `preorg_score`, which points at the wrong culprit.
+        # That is what job 24974004 reported after 866s. Waiting here converts a race into one
+        # refusal that names the model.
+        #
+        # Only for an arm that actually consults Model B: the control arm declares no
+        # `preorg_score` stage and the mock chains have no stream at all, and neither may be
+        # made to wait for something it never asks for (item 144's lesson, one layer over).
+        await _await_stream(spec, stream_wait_s)
+
         mgr = imp.manager_cls(
             spec, imp.build_roles(model, spec, guard), imp.registry_cls().load(), flow=flow
         )
@@ -713,6 +768,10 @@ def _feature_metadata(
 
 #: The durable artifact `md.protocol.Measured.save` writes, one per `md_label` task.
 MD_ARTIFACT = "md_label.json"
+
+#: The stage that consults Model B. An arm without it -- the control arm, every mock
+#: chain -- never waits for a stream, because it never asks one anything.
+PREORG_STAGE = "preorg_score"
 
 
 def read_label_spreads(label_dir: str) -> dict[str, dict[str, Any]]:
@@ -1207,6 +1266,11 @@ def make_surrogate_block(
     stream_gpus: int = 0,
     poll_interval_s: float = 30.0,
     round_timeout_s: float = 1800.0,
+    # What the DESIGN client waits for one score, not what a round gets. Answers
+    # `preorg_score`'s declared `walltime_s: 120` rather than `RomeSurrogateStream`'s own
+    # default of 30s: a client that gives up before the task it runs inside is allowed to
+    # finish turns a slow stream into a failed design (asteer item 149).
+    stream_timeout_s: float = 110.0,
     rome_root: str | None = None,
 ):
     """One **resident** workflow: this model's `rome.Manager`, its corpus and its stream.
@@ -1248,6 +1312,9 @@ def make_surrogate_block(
     async def surrogate(reporter: Any, context: dict | None = None, flow: Any = None) -> None:
         rome_example_dir(rome_root)
         import run_asd_surrogates_rome as asd  # noqa: PLC0415
+        # Imported here rather than reached through `asd`: that module imports `streams`
+        # inside its own functions, so it is not an attribute of it.
+        import streams as rome_streams  # noqa: PLC0415
 
         settings = asd.Settings(
             output_dir=output_dir,
@@ -1265,6 +1332,30 @@ def make_surrogate_block(
         asked = 0
 
         await s.manager.start()
+        # THE EDGE THAT CLOSES THE LOOP, AND IT HAD NO PRODUCTION CALLER (asteer item 149).
+        # `preorg_score` asks `stream_for(model_id)` for the stream serving Model B; nothing
+        # in five checkouts ever called `bind_stream`, so job 24974004 aborted with
+        # "no stream bound for model 'pocket_preorg'" WHILE ROME WAS SERVING -- the job's own
+        # log carries `[ROME-STREAM] started inference stream 'pocket_preorg'` at the moment
+        # the client refused. A missing binding, not a sick stream.
+        #
+        # One process, so this is a reference and not a transport: AuCaM runs every Python
+        # workflow body in its own process (`aucam/campaign.py:826`), and IMPRESS runs every
+        # tool body as a function task on the `local` route -- "a thread pool in the engine's
+        # own process" (`impress_a/exec/backend.py:40`). `backend: dragon` places the launched
+        # COMMANDS, never the Python bodies, which is why `l0_s7_preorg_score` appears in a
+        # job log with no `.apptainer`/`.python3` sibling.
+        #
+        # The timeout answers `preorg_score`'s declared `walltime_s: 120` rather than
+        # `RomeSurrogateStream`'s own default of 30s: a client that gives up before the task
+        # it runs inside is allowed to finish turns a slow stream into a failed design.
+        from impress_a.tools import asteer_design_agents as design_client  # noqa: PLC0415
+        design_client.bind_stream(
+            model_id, rome_streams.RomeSurrogateStream(
+                s.manager.stream, model_id, timeout=float(stream_timeout_s)))
+        log.info("[ASD] %s: stream bound for the design client (timeout %.0fs)",
+                 model_id, float(stream_timeout_s))
+        last_status: list[str] | None = None
         try:
             while True:
                 for msg in await reporter.messages():
@@ -1273,6 +1364,26 @@ def make_surrogate_block(
                         log.info("[ASD] %s: the controller asked for a round (%d)",
                                  model_id, asked)
                 stats = asd.pump(s)
+                # WHAT THE STREAM SAYS ABOUT ITSELF (asteer item 148). In job 24974004 ROME
+                # printed two lines in twenty minutes -- "started inference stream" and
+                # nothing else -- while its task went to FAILED six seconds in, and the
+                # reason was recorded nowhere on disk. This does not fix that; it makes the
+                # next run evidence instead of another silence. On the first pass and on
+                # every change, so a healthy stream costs one line and a sick one is loud.
+                try:
+                    health = (s.manager.report().get("streams") or {}).get(model_id) or {}
+                    status = list(health.get("status") or [])
+                    if status != last_status:
+                        level = log.info if status == ["RUNNING"] else log.error
+                        level("[ASD] %s: stream status %s -- %d task(s), %d pending, "
+                              "published v%d", model_id, status or "none",
+                              int(health.get("tasks", 0) or 0),
+                              int(health.get("pending", 0) or 0),
+                              int(health.get("model_version", 0) or 0))
+                        last_status = status
+                except Exception as exc:  # noqa: BLE001
+                    # A diagnostic must never be the thing that ends a run.
+                    log.debug("[ASD] %s: stream status unavailable: %s", model_id, exc)
                 timed_out = False
                 if asked:
                     asked = 0
@@ -1320,6 +1431,10 @@ def make_surrogate_block(
             log.info("[ASD] %s: cancelled -- winding the manager down", model_id)
             raise
         finally:
+            # Unbound before the manager stops: a binding that outlived its stream would hand
+            # the design client a handle whose task is gone, and a timeout is a worse answer
+            # than a refusal that names the model.
+            design_client.unbind_stream(model_id)
             try:
                 await asyncio.wait_for(s.manager.stop(), timeout=30.0)
             except TimeoutError:
