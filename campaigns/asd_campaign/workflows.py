@@ -1208,6 +1208,100 @@ SURROGATE_MODELS = ("lig_anchor", "pocket_preorg", "aff_delta")
 TRAIN_MESSAGE = "train"
 
 
+def _stream_tasks(manager: Any, model_id: str) -> list[Any]:
+    """This model's `StreamTask`s, or `[]` if the stream cannot be asked.
+
+    Driver-side only. `StreamTask.__getstate__` nulls `task_fut` (`rome/stream.py:281-287`)
+    because pickling it kills the Dragon dispatcher, so this must never run inside a task.
+    """
+    try:
+        stream = getattr(manager, "stream", None)
+        if stream is None:
+            return []
+        tasks = stream.tasks_for(model_id)
+    except Exception:  # noqa: BLE001
+        return []
+    return list(tasks or [])
+
+
+def _stream_future_states(manager: Any, model_id: str) -> str:
+    """`PENDING`/`DONE`/`FAILED`/`CANCELLED` per replica, as one comma-joined string.
+
+    Read from the futures, deliberately NOT from `report()["status"]`: see `watch_stream_tasks`
+    for why the two disagree and why the disagreement is the interesting part.
+    """
+    states: list[str] = []
+    for task in _stream_tasks(manager, model_id):
+        fut = getattr(task, "task_fut", None)
+        if fut is None:
+            states.append("NO-FUTURE")
+        elif not fut.done():
+            states.append("PENDING")
+        elif fut.cancelled():
+            states.append("CANCELLED")
+        elif fut.exception() is not None:
+            states.append("FAILED")
+        else:
+            states.append("DONE")
+    return ",".join(states)
+
+
+def watch_stream_tasks(manager: Any, model_id: str) -> int:
+    """Log why each of this model's stream tasks ended. Returns how many are watched.
+
+    **THE REASON A STREAM DIES HAS ALWAYS BEEN RECORDED -- JUST NEVER READ** (asteer item
+    148). `rome/stream.py:453-458` keeps the submission future on each `StreamTask`;
+    asyncflow's `handle_component_failure` builds the exception and calls
+    `component_fut.set_exception(exception)`, then logs only `"%s failed"`. The backend task
+    dict is not retained and `TaskFailed` telemetry carries `error_type="unknown"` with no
+    message field, so **`fut.exception()` is the only retrieval point there is** -- and
+    nothing in ROME or this campaign ever awaited, polled or called back that future. Jobs
+    24974004 and 24981542 were both searched end to end for a traceback that never existed:
+    what existed was an unread exception object.
+
+    A **normal return is reported too, at ERROR**: a resident stream exists to outlive the
+    campaign, so one that finishes has failed at its job even when it raises nothing.
+
+    This is the pattern AuCaM already uses on its own background work -- `_retrieve` and
+    `_on_done`'s `logger.error(..., exc_info=fut.exception())` in `src/aucam/campaign.py`.
+    Retrieving the exception also stops Python reporting it as never retrieved at GC, which
+    is the only other place it could have surfaced and did not.
+
+    **This records the reason; it does not fix item 148**, whose cause stays unknown.
+    """
+    watched = 0
+    for index, task in enumerate(_stream_tasks(manager, model_id)):
+        fut = getattr(task, "task_fut", None)
+        if fut is None or not hasattr(fut, "add_done_callback"):
+            # A replica with no future is not an error here: `__getstate__` nulls it on any
+            # copy that crossed a process boundary, and this is the wrong place to complain.
+            log.debug("[ASD] %s: stream replica %d has no future to watch", model_id, index)
+            continue
+
+        def _done(f: Any, *, model: str = model_id, i: int = index) -> None:
+            try:
+                if f.cancelled():
+                    log.warning("[ASD] %s: stream replica %d was CANCELLED", model, i)
+                    return
+                exc = f.exception()
+            except Exception as read_exc:  # noqa: BLE001
+                log.error("[ASD] %s: stream replica %d ended and its reason could not be "
+                          "read: %s", model, i, read_exc)
+                return
+            if exc is not None:
+                log.error("[ASD] %s: STREAM REPLICA %d DIED -- %s: %s", model, i,
+                          type(exc).__name__, exc, exc_info=exc)
+            else:
+                log.error("[ASD] %s: stream replica %d RETURNED, but a resident stream is "
+                          "meant to outlive the campaign", model, i)
+
+        fut.add_done_callback(_done)
+        watched += 1
+    log.info("[ASD] %s: watching %d stream task future(s) for the reason they end",
+             model_id, watched)
+    return watched
+
+
 def surrogate_workflow(model_id: str) -> str:
     """The workflow name for one model: `surrogate_pocket_preorg`, and so on.
 
@@ -1355,7 +1449,9 @@ def make_surrogate_block(
                 s.manager.stream, model_id, timeout=float(stream_timeout_s)))
         log.info("[ASD] %s: stream bound for the design client (timeout %.0fs)",
                  model_id, float(stream_timeout_s))
+        watch_stream_tasks(s.manager, model_id)
         last_status: list[str] | None = None
+        last_futures: str | None = None
         try:
             while True:
                 for msg in await reporter.messages():
@@ -1373,14 +1469,28 @@ def make_surrogate_block(
                 try:
                     health = (s.manager.report().get("streams") or {}).get(model_id) or {}
                     status = list(health.get("status") or [])
-                    if status != last_status:
-                        level = log.info if status == ["RUNNING"] else log.error
-                        level("[ASD] %s: stream status %s -- %d task(s), %d pending, "
-                              "published v%d", model_id, status or "none",
+                    # ...AND WHAT ITS FUTURES SAY, WHICH IS NOT THE SAME THING AND IS THE
+                    # CORRECTION THIS EPISODE OWES (asteer item 148). The block above was
+                    # shipped on 2026-12-04 and job 24981542 fired it EXACTLY ONCE in thirty
+                    # minutes: it logs on change, and `status` never changed. It never
+                    # changed because `status` is a DDict key written INSIDE the task body
+                    # (`rome/stream.py:720`, `:730`), while the driver writes `STARTING`
+                    # BEFORE submitting (`:442`) -- so a task that dies before its body runs
+                    # leaves `['STARTING']` there forever and nothing reconciles the future's
+                    # state back into it. Reporting both means the pair
+                    # `futures=FAILED status=['STARTING']` is readable in one line, and that
+                    # pair says something sharp: the body never ran.
+                    futures = _stream_future_states(s.manager, model_id)
+                    if status != last_status or futures != last_futures:
+                        level = (log.info if status == ["RUNNING"] and "FAILED" not in futures
+                                 else log.error)
+                        level("[ASD] %s: stream status %s futures %s -- %d task(s), "
+                              "%d pending, published v%d", model_id, status or "none",
+                              futures or "none",
                               int(health.get("tasks", 0) or 0),
                               int(health.get("pending", 0) or 0),
                               int(health.get("model_version", 0) or 0))
-                        last_status = status
+                        last_status, last_futures = status, futures
                 except Exception as exc:  # noqa: BLE001
                     # A diagnostic must never be the thing that ends a run.
                     log.debug("[ASD] %s: stream status unavailable: %s", model_id, exc)

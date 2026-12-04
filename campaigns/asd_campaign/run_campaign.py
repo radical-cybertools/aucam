@@ -67,6 +67,28 @@ log = logging.getLogger("asd")
 LOG_FORMAT = "%(asctime)s %(levelname)-7s %(process)d %(name)s: %(message)s"
 
 
+def default_run_root() -> str:
+    """`_asd/runs/<job>` -- the run root a launch gets when nobody passes `--run-root`.
+
+    **A JOB LEVEL, AND NOT FOR COLLISION AVOIDANCE** (asteer item 151). After IMPRESS's J4
+    fix a task's working directory sits under the run root, in `<campaign_id>` then `work`, and
+    `make_design_block` already gives every launch a `campaign_id` ending in
+    `uuid4().hex[:8]`, so two jobs cannot land in one directory whether or not this exists.
+
+    What it buys is that the guarantee stops depending on one launcher passing the right
+    flag. `delta_sbatch.sh` exports `ASD_ROOT=.../asd-runs/${SLURM_JOB_ID:-local}` and passes
+    `${ASD_ROOT}/runs` explicitly; every OTHER way of starting this campaign -- a developer
+    running `run_campaign.py` by hand, a future launcher, a test harness -- took the bare
+    `_asd/runs` and had no job level at all. Now one job's trees sit together and a stray
+    tree names the job that made it.
+
+    An explicit `--run-root` is left exactly as given, so Delta's path gains no second
+    segment.
+    """
+    job = os.environ.get("SLURM_JOB_ID") or f"local-{os.getpid()}"
+    return str(Path("_asd") / "runs" / job)
+
+
 def _attach_log_file(path: str, level: int) -> None:
     """Add a `FileHandler` for `path` to the root logger, if one is not there.
 
@@ -376,7 +398,8 @@ async def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--label-spec", required=True, help="IMPRESS-A YAML for labelling")
     ap.add_argument("--config", default=str(DEFAULT_CONFIG))
     ap.add_argument("--name", default="asd-prototype")
-    ap.add_argument("--run-root", default="_asd/runs", help="where IMPRESS runs land")
+    ap.add_argument("--run-root", default=default_run_root(),
+                    help="where IMPRESS runs land; the default carries $SLURM_JOB_ID")
     ap.add_argument("--corpus", default="_asd/corpus", help="records.jsonl lives here")
     # THE STORE THE TRAINER READS, and it is not the corpus above (backlog 127).
     # `records.jsonl` is this campaign's own provenance of labelled designs; the three ROME
