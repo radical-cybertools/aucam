@@ -269,19 +269,34 @@ ARGS=(
     --label-store    "${ASD_LABEL_ROOT}"
     --checkpoints    "${CHECKPOINTS}"
     --checkpoint-dir "${AUCAM_CKPT}"
-    --train-impl     "${TRAIN_IMPL}"
+    # ~~--train-impl "${TRAIN_IMPL}"~~ -- REMOVED 2026-12-04. `run_campaign.py`
+    # dropped the flag with the training round (backlog 127, cm c9368ab,
+    # 2026-12-02) and said so in a struck-through comment where it used to be;
+    # this array was never updated, so every launch since has passed a flag
+    # argparse refuses. JOB 24906887 IS WHAT THAT COSTS: an A100 node, four
+    # GPUs, refused in 26 seconds by `error: unrecognized arguments:
+    # --train-impl rome`, and reported COMPLETED 0:0 because the campaign is
+    # invoked under `|| true`. Four empty directories and a zero-line log.
+    # TRAIN_IMPL is kept above: it still drives the ENGINE sanity check, which
+    # is about whether `import rome` can work at all, not about this flag.
     --name           "asd-${SLURM_JOB_ID:-local}"
     --log-file       "${CAMPAIGN_LOG}"
     --verbose
 )
 
 # `|| true`: the summary below is worth printing even when the campaign ends badly.
+# BUT THE CODE IS KEPT AND RE-RAISED AT THE END (2026-12-04). Swallowing it is
+# what let job 24906887 report COMPLETED 0:0 after argparse refused its argv in
+# 26 seconds, and job 24877098 report success for eight runs that wrote nothing.
+# `sacct` is the first thing anyone reads; a campaign that was refused must not
+# look like one that worked. The summary still prints either way.
+CAMPAIGN_RC=0
 if [ "${ENGINE}" = "dragon" ]; then
     echo "Running: dragon -s run_campaign.py ..."
-    dragon -s run_campaign.py "${ARGS[@]}" || true
+    dragon -s run_campaign.py "${ARGS[@]}" || CAMPAIGN_RC=$?
 else
     echo "Running: python run_campaign.py ..."
-    python run_campaign.py "${ARGS[@]}" || true
+    python run_campaign.py "${ARGS[@]}" || CAMPAIGN_RC=$?
 fi
 
 echo ""
@@ -312,3 +327,13 @@ echo "Backend  : $(grep -m1 -oE 'backend [A-Za-z]+: workers=.*' "${CAMPAIGN_LOG}
     || echo '(no execution-backend line in the log — asteer row 63)')"
 echo "Log sink : $(grep -m1 -oE 'execution backend\(s\) ready: .*' "${CAMPAIGN_LOG}" 2>/dev/null \
     || echo '(the log stops before the backend is up — asteer row 85)')"
+
+# The campaign's own exit code, after the summary has been printed. `set -e` is
+# no help here: the invocation above is deliberately tolerated so the summary
+# runs, so the code has to be carried this far by hand.
+if [ "${CAMPAIGN_RC}" -ne 0 ]; then
+    echo ""
+    echo "CAMPAIGN FAILED: run_campaign.py exited ${CAMPAIGN_RC}. The summary above"
+    echo "describes a run that did not happen -- read ${CAMPAIGN_LOG} and the .err file."
+fi
+exit "${CAMPAIGN_RC}"

@@ -167,3 +167,80 @@ def test_the_per_model_constants_keep_every_model(monkeypatch):
 
     for key in ("min_samples", "trainer_gpus"):
         assert set(surrogates[key]) == {"pocket_preorg", "aff_delta", "lig_anchor"}
+
+
+# ---------------------------------------------------------------------------
+# job 24906887: the launcher built a command argparse refuses, and the job
+# reported COMPLETED 0:0 anyway
+# ---------------------------------------------------------------------------
+
+
+def _args_flags() -> set[str]:
+    """Every long flag the shipped ARGS array passes, comments stripped.
+
+    Comments are stripped because the array now CARRIES a struck-through
+    `~~--train-impl~~` note recording why it was removed; counting that would
+    re-raise the very defect it documents.
+    """
+    body = re.search(r"^ARGS=\(\n(.*?)^\)", SBATCH, re.M | re.S)
+    assert body, "ARGS array not found in delta_sbatch.sh"
+    flags = set()
+    for line in body.group(1).splitlines():
+        line = line.split("#", 1)[0].strip()
+        match = re.match(r"(--[a-z0-9-]+)", line)
+        if match:
+            flags.add(match.group(1))
+    return flags
+
+
+def test_every_flag_the_launcher_passes_is_one_the_campaign_defines():
+    """The whole of job 24906887, as an assertion that costs no allocation.
+
+    `run_campaign.py` dropped `--train-impl` with the training round (backlog
+    127, c9368ab, 2026-12-02) and left a struck-through comment where it had
+    been; `delta_sbatch.sh` kept passing it through nine later commits. The
+    next launch was refused by argparse in 26 seconds -- one A100 node, four
+    GPUs, four empty directories -- and `sacct` said COMPLETED, exit 0:0.
+
+    Read as text rather than by building the parser, so this test says which
+    flag is dead instead of only that the run died.
+    """
+    # EVERY long option of each call, not just the first string: `--verbose` is
+    # declared as `add_argument("-v", "--verbose", ...)`, and a regex anchored on
+    # the first argument calls it dead. The first draft of this test did exactly
+    # that and accused the shipped script of a defect it does not have.
+    defined = {
+        flag
+        for call in re.findall(r"add_argument\((.*?)\)",
+                               (ASD / "run_campaign.py").read_text(), re.S)
+        for flag in re.findall(r'"(--[a-z0-9-]+)"', call)
+    }
+    assert defined, "no add_argument calls found -- this test would pass vacuously"
+
+    dead = sorted(_args_flags() - defined)
+    assert not dead, (
+        f"delta_sbatch.sh passes {dead}, which run_campaign.py does not define. "
+        "argparse exits 2 before the campaign starts and the job still reports COMPLETED"
+    )
+
+
+def test_the_removed_flag_is_specifically_gone():
+    """Named, because a generic check passes the moment someone deletes the array."""
+    assert "--train-impl" not in _args_flags()
+
+
+def test_the_campaigns_exit_code_reaches_the_job():
+    """`|| true` keeps the summary; it must not keep the exit code.
+
+    Two runs were read as successes because of this: 24877098 (refused at the
+    interlock, reported success for eight runs that wrote nothing) and 24906887
+    (refused by argparse). `sacct` is the first thing anyone reads.
+    """
+    assert "CAMPAIGN_RC=$?" in SBATCH, "the campaign's exit code is still being discarded"
+    assert re.search(r'^exit "\$\{CAMPAIGN_RC\}"', SBATCH, re.M), (
+        "the script does not exit with the campaign's code, so a refused run reports COMPLETED"
+    )
+    # The summary must still print: that is why `|| true` was there at all.
+    rc_line = SBATCH.index("CAMPAIGN_RC=$?")
+    assert SBATCH.index("=== ASD campaign done") > rc_line
+    assert SBATCH.index('exit "${CAMPAIGN_RC}"') > SBATCH.index("=== ASD campaign done")
