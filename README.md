@@ -3,7 +3,7 @@
 AuCaM runs a scientific campaign on HPC within its budget. A **campaign**
 pursues one scientific goal through many **workflows** (simulation runs,
 analyses, …). You describe the workflows, the decision logic and the
-limits; AuCaM launches the workflows, watches their results while they run, and
+budget limits; AuCaM launches the workflows, watches their results while they run, and
 acts on them.
 
 What AuCaM does:
