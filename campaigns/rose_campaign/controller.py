@@ -1,20 +1,19 @@
 """Campaign controller for the ROSE campaign: goals, rules, observation.
 
-One controller serves all three campaigns.  `mode` sets two things that sound
-like one — the launch rules (a LaunchRule per type, which keeps requesting
-learners so there is always more work than capacity) and the goal (a surrogate
-under `rose.mse_threshold`, which ends the campaign):
+One controller serves both campaigns.  `mode` sets two things that sound like
+one — the launch rules (a LaunchRule per type, which keeps requesting learners
+so there is always more work than capacity) and the goal (a surrogate under
+`rose.mse_threshold`, which ends the campaign):
 
 * ``"goals"``  — both: request learners until the science is good enough.
 * ``"none"``   — neither: a single batch, ending when it has finished.
 * ``"budget"`` — launch rules only: nothing stops it but the allocation.
 
-``cancel`` adds the peer-relative rule below, ``stall_cancel`` AuCaM's
-CostCancelRule.  The scheduling policy belongs to the spec, not here.
+The scheduling policy belongs to the spec, not here.
 
 workflows.py emits ``metrics["mse"]`` (lower is better) alongside a
 higher-is-better ``score``, so goals read ``mse`` with
-``direction="minimize"`` and the cancel rules read the score.
+``direction="minimize"``.
 """
 
 from __future__ import annotations
@@ -25,8 +24,6 @@ from typing import Any
 
 from aucam import (
     CampaignController,
-    CampaignDecision,
-    CostCancelRule,
     Goal,
     LaunchRule,
     WorkflowResult,
@@ -77,8 +74,6 @@ class RoseController(CampaignController):
         cfg: Any,
         *,
         mode: str = "goals",
-        cancel: bool = False,
-        stall_cancel: bool = False,
         only: tuple[str, ...] = TYPES,
     ) -> None:
         if mode not in MODES:
@@ -86,28 +81,10 @@ class RoseController(CampaignController):
         self.cfg = cfg
         self.mode = mode
         self.use_goals = mode == "goals"
-        self.use_peer_cancel = cancel
         self.only = only
 
         rules: list[Any] = [] if mode == "none" else [LaunchRule(t) for t in only]
-        if stall_cancel:
-            # Stop a learner spending without improving; score is -log10(mse).
-            rules += [
-                CostCancelRule(
-                    workflow_type=t,
-                    max_without_improvement=dict(cfg.controller.cancel_without_improvement),
-                    direction="maximize",
-                    min_delta=cfg.controller.cancel_min_delta,
-                )
-                for t in only
-            ]
         super().__init__(rules=rules)
-
-        # Peer-relative state: what learners reached by each iteration, and
-        # which (workflow, iteration) pairs are already counted.
-        self.by_iteration: dict[int, list[float]] = {}
-        self._counted: set[tuple[str, int]] = set()
-        self.peer_cancelled: list[str] = []
 
         self.best_mse: dict[str, float] = {}  # learner type → best seen
         self.converged: list[str] = []  # workflow ids that reached the threshold
@@ -135,82 +112,6 @@ class RoseController(CampaignController):
             return False
         return self.succeeded >= self.cfg.controller.goal_n
 
-    # ── peer-relative cancellation ───────────────────────────────────────────
-
-    def decide(self, obs: dict) -> Any:
-        """The base rules, plus cancelling learners that are falling behind.
-
-        A `CostCancelRule` asks whether a learner has stopped improving, which
-        is the wrong question here: the learners that waste the allocation
-        improve steadily, just too slowly to reach the threshold.  This
-        compares a learner against the best any peer reached by the same
-        iteration, so nothing about the learning curve is hard-coded.
-        """
-        result = super().decide(obs)
-        if not self.use_peer_cancel:
-            return result
-
-        reports = obs.get("live_reports") or {}
-        self._note_peers(reports)
-        for wf_id, why in self._falling_behind(reports).items():
-            result.decisions[wf_id] = CampaignDecision.CANCEL
-            self.peer_cancelled.append(wf_id)
-            logger.info("[ROSE] peer rule: cancelling %s — %s", wf_id, why)
-        return result
-
-    @staticmethod
-    def _progress(report: Any) -> tuple[int, float] | None:
-        """A report's (iteration, best MSE so far), or None if it has neither."""
-        metrics = getattr(report, "metrics", None) or {}
-        mse = metrics.get("best_mse")
-        try:
-            value = float(mse)
-        except (TypeError, ValueError):
-            return None
-        if value != value or value <= 0:
-            return None
-        return int(getattr(report, "iteration", 0) or 0), value
-
-    def _note_peers(self, reports: dict) -> None:
-        """Record where each learner had got to, once per iteration."""
-        for wf_id, report in reports.items():
-            progress = self._progress(report)
-            if progress is None:
-                continue
-            iteration, mse = progress
-            key = (wf_id, iteration)
-            if key in self._counted:
-                continue  # the policy cycles far faster than a learner iterates
-            self._counted.add(key)
-            self.by_iteration.setdefault(iteration, []).append(mse)
-
-    def _falling_behind(self, reports: dict) -> dict[str, str]:
-        """Which running learners are far enough behind their peers to stop."""
-        factor = self.cfg.controller.peer_factor
-        minimum = self.cfg.controller.peer_min
-        bar = self.cfg.rose.mse_threshold
-        out: dict[str, str] = {}
-
-        for wf_id, report in reports.items():
-            progress = self._progress(report)
-            if progress is None:
-                continue  # never cancel a workflow for staying silent
-            iteration, mse = progress
-            if mse <= bar:
-                continue  # already delivered what the campaign asked for
-            peers = self.by_iteration.get(iteration) or []
-            if len(peers) < minimum:
-                continue  # not enough of a field to judge against yet
-            # The best, not the median: most learners are whichever type is
-            # cheapest to launch, so the median *is* the slow type.
-            par = min(peers)
-            if mse > factor * par:
-                out[wf_id] = (
-                    f"mse {mse:.2g} at iteration {iteration}, against {par:.2g} "
-                    f"from the best of {len(peers)} learners there"
-                )
-        return out
-
     # ── observation and bookkeeping ─────────────────────────────────────────
 
     def observe(self, **kwargs) -> dict:
@@ -232,7 +133,6 @@ class RoseController(CampaignController):
             obs["best_mse"] = min(self.best_mse.values())
             obs["best_mse_by_type"] = dict(self.best_mse)
         obs["converged"] = len(self.converged)
-        obs["peer_cancelled"] = len(self.peer_cancelled)
         return obs
 
     def on_complete(self, result: WorkflowResult) -> None:
@@ -280,7 +180,6 @@ class RoseController(CampaignController):
             "cancelled": dict(self.cancelled),
             "failed": dict(self.failed),
             "converged": len(self.converged),
-            "peer_cancelled": len(self.peer_cancelled),
             "best_mse_by_type": dict(self.best_mse),
             "best_mse": min(self.best_mse.values()) if self.best_mse else None,
         }

@@ -60,23 +60,6 @@ class GlobalConfig:
 @dataclass
 class ControllerConfig:
     goal_n: int = 6  # stop after N learners finish, if the goal is never met
-    # Cancel a learner spending without improving (--stall-cancel).  Sized
-    # against a measured learner at ~0.0033 cpu-h per cpu-iteration: 0.02 is
-    # three to six iterations with no new best, and must exceed the cost of
-    # the *first* report.  min_delta is in score units (-log10 mse), so 0.02
-    # is a 5% cut in MSE — less than that is run-to-run scatter.
-    cancel_without_improvement: dict[str, float] = field(
-        default_factory=lambda: {"cpu_hours": 0.02}
-    )
-    cancel_min_delta: float = 0.02  # a smaller score change is not an improvement
-
-    # The peer-relative cancel rule (--cancel): stop a learner whose surrogate
-    # is `peer_factor` times worse than the best any learner reached by the
-    # same iteration, once `peer_min` have been there.  The strategies are
-    # 1.1x apart at iteration 2 and 2.0x by 4, so 1.8 waits out the early
-    # scatter and then stops a learner about a third of the way in.
-    peer_factor: float = 1.8
-    peer_min: int = 3
 
 
 @dataclass
@@ -99,10 +82,11 @@ class RoseConfig:
     metric_name: str = "mean_squared_error_mse"
     # The campaign's goal: good enough for the science.
     mse_threshold: float = 0.0005
-    # ROSE's own stop criterion, near the noise floor so a learner keeps
-    # working until AuCaM stops it.  Set equal to mse_threshold, learners
-    # converge in an iteration or two and there is nothing to cut short.
-    criterion_threshold: float = 0.00005
+    # ROSE's own stop criterion, equal to mse_threshold so that ROSE runs at
+    # full capability: a learner whose surrogate is good enough stops itself,
+    # without a campaign manager involved.  See campaign.yaml for why the
+    # comparison is worthless otherwise.
+    criterion_threshold: float = 0.0005
     max_iter: int = 12
     parallel_learners: int = 2
     # Labelled points each learner starts from, and the most important number

@@ -10,11 +10,8 @@ would run the same learners without a campaign manager.
 
 `run_experiments.sh` runs all three, repeated, and draws the figure.
 
-Two further AuCaM capabilities are wired up but are not part of that
-comparison, because neither produced a signal on this stand-in (the README
-says why): `--policy fifo` swaps the bandit scheduler for first-come, and
-`--cancel` stops learners falling behind their peers (`--stall-cancel` adds
-AuCaM's own CostCancelRule).
+`--policy fifo` swaps the bandit scheduler for first-come; it is not part of
+the comparison, because the capacity decides the mix rather than the policy.
 """
 
 from __future__ import annotations
@@ -80,13 +77,11 @@ def build_spec(
     ccfg: CampaignConfig,
     *,
     mode: str = "goals",
-    cancel: bool = False,
-    stall_cancel: bool = False,
     policy: str = "bandit",
     summary_path: str | None = None,
 ) -> CampaignSpec:
     """Wire the controller, budget and the three ROSE workflow types into a spec."""
-    ctrl = RoseController(ccfg, mode=mode, cancel=cancel, stall_cancel=stall_cancel)
+    ctrl = RoseController(ccfg, mode=mode)
     wcfg = ccfg.workflows
 
     types = [
@@ -166,18 +161,6 @@ def _parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.ArgumentParser
         help="deprecated alias for --mode none",
     )
     p.add_argument(
-        "--cancel",
-        action="store_true",
-        help="cancel a learner that is falling behind what its peers reached by the same iteration",
-    )
-    p.add_argument(
-        "--stall-cancel",
-        action="store_true",
-        help="also apply AuCaM's CostCancelRule, which stops a learner that "
-        "spends without improving (see the README on why it is not the "
-        "default here)",
-    )
-    p.add_argument(
         "--policy",
         choices=("bandit", "fifo"),
         default=gcfg.scheduling.policy,
@@ -239,17 +222,15 @@ async def main() -> int:
         gcfg,
         ccfg,
         mode=args.mode,
-        cancel=args.cancel,
         policy=args.policy,
         summary_path=(args.summary or None),
     )
     logger.info(
-        "%s: mode=%s policy=%s cancel=%s spending=%s engine=%s "
+        "%s: mode=%s policy=%s spending=%s engine=%s "
         "max_concurrent=%s max_iter=%s mse<=%s run_dir=%s",
         args.name,
         args.mode,
         args.policy,
-        args.cancel,
         spending_for(ccfg, args.mode),
         gcfg.engine,
         ccfg.budget.max_concurrent,
@@ -282,8 +263,6 @@ async def main() -> int:
                 {
                     "name": args.name,
                     "mode": args.mode,
-                    "cancel": args.cancel,
-                    "stall_cancel": args.stall_cancel,
                     "policy": args.policy,
                     "exploration": gcfg.scheduling.exploration,
                     "exit_reason": outcome.exit_reason,
