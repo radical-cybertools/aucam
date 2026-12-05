@@ -626,54 +626,94 @@ def make_design_block(
             if is_model_message(name):
                 extra["model_version"] = apply_model(manager.spec, payload)
 
-        result = await imp.run_with_sink(
-            mgr, sink, period_s=report_interval_s, on_message=on_message
-        )
-        log.info("design %s ended: %s", spec.campaign_id, result.stop_reason)
-
         # WHICH DESIGNS THIS LAUNCH IS ASKING TO HAVE MEASURED (backlog 141). After the run,
         # because the tree is what the run built; reported through one more `sink.report` for
         # the same reason `make_label_block` does it -- AuCaM takes the LAST report's metrics
         # as `final_metrics`, which is the only channel the controller reads.
+        #
+        # AND ON BOTH PATHS, WHICH IS asteer ITEM 155 AND IS WHAT UNDEADLOCKS E6. A launch
+        # whose run ABORTED has still built designs: `_settle` absorbs each reaped round's
+        # lineages into the tree BEFORE `max_failed_cycles` raises, so by the time the
+        # exception arrives here the tree holds everything the failed launch produced. Four
+        # layers below this one are already built to accept them -- IMPRESS stamps a lineage
+        # whose stage never ran `NOT_RUN` + suspect rather than FAIL and keeps it rankable
+        # (backlog 108), `feasible` tests only objectives that declare a bound and
+        # `induced_fit_risk` declares none (decision L2), a missing metric dominates nothing
+        # and is dominated by nothing, and `controller.on_complete` fans out labels from
+        # `final_metrics["designs"]` with no return-code gate. The ONLY thing that discarded
+        # them was this `await` raising past the selection, so job 24997729 spent 0.98 GPU-h
+        # on four launches that each built designs and reported none of them.
+        #
+        # The failure is STILL RAISED below. The launch did fail and must read `rc=1`; the
+        # controller does not need it to succeed, and making it succeed would be a lie about
+        # three failed rounds.
+        async def select_and_report(status: str) -> None:
+            try:
+                # THE SCAFFOLD PASS, AND THIS IS ITS FIRST PRODUCTION CALLER (backlog 143).
+                # `assign_scaffolds` has existed since J20 and nothing in any of the five
+                # checkouts called it, which is why `metadata["scaffold"]` was never written and
+                # the promotion gate refused every round at `no_heldout_metrics` without raising.
+                # Before `select_designs`, because selection now REQUIRES a sequence.
+                #
+                # Per launch, over this launch's tree. The ids it assigns are not comparable with
+                # another launch's -- a single-linkage component changes as designs are added --
+                # which is why the controller re-groups the whole corpus from the sequences before
+                # it asks for a round. This pass is what puts the sequence on the record.
+                from impress_a.core.scaffolds import assign_scaffolds  # noqa: PLC0415
+
+                pass_ = assign_scaffolds(mgr.executor.tree)
+                extra["scaffold_pass"] = {
+                    "rule": pass_.rule, "nodes": pass_.nodes, "sequenced": pass_.sequenced,
+                    "groups": pass_.groups, "usable_groups": pass_.usable_groups,
+                    "reassigned": pass_.reassigned, "unreadable": len(pass_.unreadable),
+                }
+                # A launch whose designs are one cluster is a fact about E6's reachability and
+                # belongs in the log rather than only in a dataclass nobody prints.
+                log.info("design: scaffold pass %s: %d/%d sequenced, %d group(s), %d usable, "
+                         "%d reassigned, %d unreadable", pass_.rule, pass_.sequenced,
+                         pass_.nodes, pass_.groups, pass_.usable_groups, pass_.reassigned,
+                         len(pass_.unreadable))
+                for node_id, why in sorted(pass_.unreadable.items())[:5]:
+                    log.warning("design: node %s has no sequence: %s", node_id, why)
+
+                extra["designs"] = select_designs(
+                    mgr.executor.tree, spec.objectives, top_k=top_k)
+            except Exception as exc:  # noqa: BLE001
+                # A selection that fails must not discard a design campaign that succeeded:
+                # the designs are on disk either way and the next cycle can re-read them.
+                # Named in the report so it is a finding rather than a launch that quietly
+                # labelled nothing.
+                extra["select_error"] = f"{type(exc).__name__}: {exc}"
+                log.error("design: could not select designs to label: %s", exc)
+            log.info("design %s selected %d design(s) to label", spec.campaign_id,
+                     len(extra["designs"]))
+            await sink.report(mgr.observe().digest(status=status))
+
+        # `Exception`, NOT `BaseException`, and the difference is a cancelled launch.
+        # `CampaignAborted` is a `RuntimeError`, so `Exception` covers every way a run ends
+        # badly; `BaseException` would also catch `CancelledError` and then `await` a report
+        # inside it, turning a clean cancel into a traceback. A cancelled launch cannot
+        # report and must not try.
         try:
-            # THE SCAFFOLD PASS, AND THIS IS ITS FIRST PRODUCTION CALLER (backlog 143).
-            # `assign_scaffolds` has existed since J20 and nothing in any of the five
-            # checkouts called it, which is why `metadata["scaffold"]` was never written and
-            # the promotion gate refused every round at `no_heldout_metrics` without raising.
-            # Before `select_designs`, because selection now REQUIRES a sequence.
-            #
-            # Per launch, over this launch's tree. The ids it assigns are not comparable with
-            # another launch's -- a single-linkage component changes as designs are added --
-            # which is why the controller re-groups the whole corpus from the sequences before
-            # it asks for a round. This pass is what puts the sequence on the record.
-            from impress_a.core.scaffolds import assign_scaffolds  # noqa: PLC0415
-
-            pass_ = assign_scaffolds(mgr.executor.tree)
-            extra["scaffold_pass"] = {
-                "rule": pass_.rule, "nodes": pass_.nodes, "sequenced": pass_.sequenced,
-                "groups": pass_.groups, "usable_groups": pass_.usable_groups,
-                "reassigned": pass_.reassigned, "unreadable": len(pass_.unreadable),
-            }
-            # A launch whose designs are one cluster is a fact about E6's reachability and
-            # belongs in the log rather than only in a dataclass nobody prints.
-            log.info("design: scaffold pass %s: %d/%d sequenced, %d group(s), %d usable, "
-                     "%d reassigned, %d unreadable", pass_.rule, pass_.sequenced,
-                     pass_.nodes, pass_.groups, pass_.usable_groups, pass_.reassigned,
-                     len(pass_.unreadable))
-            for node_id, why in sorted(pass_.unreadable.items())[:5]:
-                log.warning("design: node %s has no sequence: %s", node_id, why)
-
-            extra["designs"] = select_designs(
-                mgr.executor.tree, spec.objectives, top_k=top_k)
-        except Exception as exc:  # noqa: BLE001
-            # A selection that fails must not discard a design campaign that succeeded: the
-            # designs are on disk either way and the next cycle can re-read them. Named in the
-            # report so it is a finding rather than a launch that quietly labelled nothing.
-            extra["select_error"] = f"{type(exc).__name__}: {exc}"
-            log.error("design: could not select designs to label: %s", exc)
-        log.info("design %s selected %d design(s) to label", spec.campaign_id,
-                 len(extra["designs"]))
-        await sink.report(mgr.observe().digest(status="stopped"))
+            result = await imp.run_with_sink(
+                mgr, sink, period_s=report_interval_s, on_message=on_message
+            )
+        except Exception as exc:
+            extra["run_error"] = f"{type(exc).__name__}: {exc}"
+            log.error("design %s FAILED (%s) -- reporting what it built before it did",
+                      spec.campaign_id, type(exc).__name__)
+            try:
+                await select_and_report("aborted")
+            except Exception:  # noqa: BLE001
+                # NOTHING HERE MAY REPLACE THE ORIGINAL EXCEPTION. A report that fails while
+                # handling a failure would otherwise propagate in its place and name the
+                # wrong culprit -- which is how item 148 cost three allocations. Logged with
+                # its traceback, then dropped; `raise` below re-raises the real cause.
+                log.exception("design %s: could not report after a failed run",
+                              spec.campaign_id)
+            raise
+        log.info("design %s ended: %s", spec.campaign_id, result.stop_reason)
+        await select_and_report("stopped")
 
     return design
 
