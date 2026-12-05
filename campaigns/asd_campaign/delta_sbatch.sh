@@ -61,7 +61,11 @@
 #SBATCH --time=04:00:00
 #SBATCH --job-name=asd_campaign
 #SBATCH --output=logs/asd_%j.out
-#SBATCH --error=logs/asd_%j.err
+# NO --error ON PURPOSE: with it unset, Slurm merges stderr into whatever
+# --output resolves to, INCLUDING an --output given on the sbatch command line,
+# which wins over this directive.  With both set, a command-line --output moved
+# stdout and left stderr here -- so job 24993527's only diagnostic line sat in
+# campaign_manager/logs/ while the log everyone was reading ended mid-header.
 
 set -euo pipefail
 
@@ -114,8 +118,33 @@ if [ "${ENGINE}" = "dragon" ] && [ "${SPEC_BACKEND}" != "dragon" ]; then
 fi
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
+# $CM_DIR IS INHERITED, AND ON THIS ACCOUNT IT IS STALE BY DEFAULT.  `~/.bashrc`
+# exports CM_DIR and IMPRESS_DIR pointing at /work/hdd, where this campaign has
+# not lived since the checkouts moved to /work/nvme; `sbatch` exports the whole
+# environment unless told otherwise, so a job submitted from an ordinary login
+# shell inherits them.  Job 24993527 (2026-12-04) sourced this file from the
+# retired hdd checkout, where it does not exist, and `set -e` ended a
+# four-hour A100 allocation TEN SECONDS in with five lines of header and no
+# explanation in the file being watched -- the one line that said why went to
+# stderr, and the --error directive below had sent that somewhere else.
+#
+# It REFUSES rather than falling back to ${WORK_DIR}/campaign_manager.  A launcher
+# that quietly runs a different checkout than the operator named is the failure
+# that cost jobs 24877098 and 24981542, and this file already says of AMBERHOME
+# that a guess which fails and carries on is how a setup script lies.
 CM_DIR="${CM_DIR:-${WORK_DIR}/campaign_manager}"
 CAMPAIGN_DIR="${CM_DIR}/campaigns/asd_campaign"
+echo "CM_DIR      : ${CM_DIR}"
+if [ ! -r "${CAMPAIGN_DIR}/delta_env_setup.sh" ]; then
+    echo "ERROR: no delta_env_setup.sh under CM_DIR=${CM_DIR}."
+    echo "       Looked for ${CAMPAIGN_DIR}/delta_env_setup.sh and it is not readable."
+    echo "       CM_DIR is INHERITED, and ~/.bashrc on this account exports a stale"
+    echo "       /work/hdd value into every login shell, which sbatch then forwards."
+    echo "       Submit with it cleared:  unset IMPRESS_DIR CM_DIR   (probes/e6_run.sh"
+    echo "       does this at line 37, which is why runs through it have never hit it),"
+    echo "       or export CM_DIR at the checkout you mean."
+    exit 1
+fi
 # shellcheck source=delta_env_setup.sh
 source "${CAMPAIGN_DIR}/delta_env_setup.sh"
 if [ ! -d "${VE}" ]; then

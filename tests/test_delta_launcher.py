@@ -244,3 +244,43 @@ def test_the_campaigns_exit_code_reaches_the_job():
     rc_line = SBATCH.index("CAMPAIGN_RC=$?")
     assert SBATCH.index("=== ASD campaign done") > rc_line
     assert SBATCH.index('exit "${CAMPAIGN_RC}"') > SBATCH.index("=== ASD campaign done")
+
+
+# ───────────────────────── the environment the job INHERITS, job 24993527 ─────────────────────
+
+
+def test_the_launcher_refuses_a_cm_dir_that_does_not_hold_this_campaign():
+    """Job 24993527 died in TEN SECONDS of a four-hour A100 allocation, silently.
+
+    `~/.bashrc` on this account exports `CM_DIR` at the retired hdd filesystem, where the
+    campaign has not lived since the checkouts moved, and `sbatch` forwards the whole
+    environment by default. The script took that value, sourced a file that does not
+    exist, and `set -e` ended the job after five lines of header.
+
+    The guard must come BEFORE the `source`, or it guards nothing.
+    """
+    assert 'if [ ! -r "${CAMPAIGN_DIR}/delta_env_setup.sh" ]; then' in SBATCH
+    guard = SBATCH.index('if [ ! -r "${CAMPAIGN_DIR}/delta_env_setup.sh" ]')
+    src = SBATCH.index('source "${CAMPAIGN_DIR}/delta_env_setup.sh"')
+    assert guard < src, "the check must precede the source it protects"
+    assert "unset IMPRESS_DIR CM_DIR" in SBATCH, "the refusal must name the remedy"
+
+
+def test_the_launcher_prints_cm_dir_before_it_uses_it():
+    """The 24993527 log named the spec and the backend and never said which checkout."""
+    echo = SBATCH.index('echo "CM_DIR      : ${CM_DIR}"')
+    assert echo < SBATCH.index('source "${CAMPAIGN_DIR}/delta_env_setup.sh"')
+
+
+def test_stderr_is_not_sent_somewhere_the_output_is_not():
+    """An `--error` directive and a command-line `--output` put the streams in two files.
+
+    That is how 24993527's ONE diagnostic line -- `No such file or directory` -- came to
+    sit in `campaign_manager/logs/` while the log being watched ended mid-header. With
+    no `--error`, Slurm merges stderr into whatever `--output` resolves to, the
+    command-line one included.
+    """
+    assert not re.search(r"^#SBATCH --error", SBATCH, re.M), (
+        "an --error directive splits the streams from a command-line --output"
+    )
+    assert re.search(r"^#SBATCH --output", SBATCH, re.M), "the default output path is gone"
