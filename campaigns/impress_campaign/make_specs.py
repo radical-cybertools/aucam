@@ -36,12 +36,29 @@ import os
 import re
 from pathlib import Path
 
-# arm -> (difficulty, what it is)
+# arm -> (difficulty, what it is).  The middle one is a calibration, not a
+# reading of the base spec: at the 0.5 that spec calls "a weak design" the arm
+# never cleared a bar at all (0 of 34 runs on 2026-12-03), which makes it
+# indistinguishable from refractory and leaves the scheduler only one live arm
+# to find.  What the experiment wants is an arm that pays *sometimes*, so the
+# default sits between "passes everything" (0.25) and that, and --borderline
+# moves it: see "Calibrating the arms" in README.md.
 ARMS = {
     "tractable": (0.25, "clears every bar on its first cycle"),
-    "borderline": (0.5, "a weak design: misses acceptance, keeps its trust"),
+    "borderline": (0.5, "sometimes clears: the arm the scheduler has to weigh"),
     "refractory": (0.8, "under the integrity floor: the pattern is demoted"),
 }
+
+#: The borderline arm's second knob, and the reason it has one.  `difficulty`
+#: turned out to be close to a step: 0.4 cleared every bar, 0.45 and 0.5 cleared
+#: none, over 29 runs each (2026-12-03).  The base spec names the knob that
+#: works against it -- `diffusion_steps`, 20 to 200, moves `ss_fraction` by 0.30
+#: and "can pull a chain back over its bars after difficulty has pushed it
+#: under" -- so this arm is a hard target whose chain is given more sampling to
+#: compensate, which is also what a scientist would do.  The two together make
+#: the arm marginal by construction rather than by bisection.  None leaves the
+#: base spec's value (50); --borderline-steps moves it.
+BORDERLINE_STEPS = 110
 # Experiment 2 asks for N good designs, so a run must be allowed to keep
 # improving: the controller, not the spec, decides when it has had enough.
 QUALITY_TARGET_FRONT = 8
@@ -82,9 +99,19 @@ def _set_scalar(text: str, key: str, value: object, where: str) -> str:
     return pattern.sub(lambda m: f"{m.group('indent')}{key}: {value}", text, count=1)
 
 
-def _write_arm(base: str, base_path: Path, out: Path, name: str, difficulty: float, quality: bool):
+def _write_arm(
+    base: str,
+    base_path: Path,
+    out: Path,
+    name: str,
+    difficulty: float,
+    quality: bool,
+    steps: int | None = None,
+):
     text = _set_scalar(base, "campaign_id", name, name)
     text = _set_scalar(text, "difficulty", difficulty, name)
+    if steps is not None:
+        text = _set_scalar(text, "diffusion_steps", steps, name)
     if quality:
         text = _set_scalar(text, "target_front", QUALITY_TARGET_FRONT, name)
         text = _set_scalar(text, "max_cycles", QUALITY_MAX_CYCLES, name)
@@ -112,7 +139,25 @@ def main() -> None:
     )
     p.add_argument("--from", dest="base", default=None, help="base spec (default: $IMPRESS_DIR)")
     p.add_argument("--out", default="specs", help="where to write the arms")
+    for arm, (difficulty, what) in ARMS.items():
+        p.add_argument(
+            f"--{arm}",
+            type=float,
+            default=difficulty,
+            metavar="DIFFICULTY",
+            help=f"{what} (default {difficulty})",
+        )
+    p.add_argument(
+        "--borderline-steps",
+        type=int,
+        default=BORDERLINE_STEPS,
+        metavar="N",
+        help=f"diffusion_steps for the borderline arm, which works against its "
+        f"difficulty (default {BORDERLINE_STEPS}; the base spec's own value is 50)",
+    )
     args = p.parse_args()
+    for arm in ARMS:
+        ARMS[arm] = (getattr(args, arm), ARMS[arm][1])
 
     base_path = _base_spec(args.base)
     base = base_path.read_text()
@@ -120,8 +165,9 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
 
     for arm, (difficulty, _) in ARMS.items():
+        steps = args.borderline_steps if arm == "borderline" else None
         for prefix, quality in (("mock-binding", False), ("mock-quality", True)):
-            path = _write_arm(base, base_path, out, f"{prefix}-{arm}", difficulty, quality)
+            path = _write_arm(base, base_path, out, f"{prefix}-{arm}", difficulty, quality, steps)
             print(f"wrote {path}")
     print(f"\nRun the experiments with --specs-dir {out} (the scripts do).")
 
