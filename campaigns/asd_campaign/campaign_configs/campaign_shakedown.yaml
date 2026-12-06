@@ -1,0 +1,278 @@
+# THE ONE-HOUR SHAKEDOWN'S SUPERVISION. A sized-down `campaign.yaml`, NOT a second opinion
+# about how E6 should be run.
+#
+# Asked for by the user 2026-12-06: *"run a test version of E6 on a 1-hour interactive
+# allocation so we aren't waiting a day to find the workflow broken inside 20 minutes
+# walltime, as we have now done at least twice."*
+#
+# THE RULE, the same one the two shakedown IMPRESS specs keep: **only numbers that decide HOW
+# MUCH and WHEN TO STOP may differ.** Every spending limit, every resource request, the score
+# key, the composite's centres and ranges, the promotion block and the surrogate settings are
+# `campaign.yaml`'s own, byte for byte -- because those are the things a shakedown exists to
+# exercise, and a shakedown that relaxes a limit cannot tell you the limit is right.
+#
+# WHAT DIFFERS, exhaustively, with the arithmetic beside each:
+#
+#   design_top_k            4 -> 2   Four labels at the shakedown's ~0.15 GPU-h and ~9 min each
+#                                    is ~36 min of a 60 min allocation at `concurrency: 2`.
+#                                    Two is ~10 min and still more than one, which is what the
+#                                    selection has to be exercised with: `select_designs`'s
+#                                    front/dominated banding and its tie-break by node id both
+#                                    need a second candidate to mean anything.
+#   policy.design_in_flight 3 -> 1   One design launch at a time, so the labels that launch
+#                                    produces are not competing with the next launch's eight
+#                                    GPU tasks for a four-GPU node. E6 wants the overlap; an
+#                                    hour does not have room for it.
+#   policy.min_labels_per_round
+#                           8 -> 2   8 is `design_top_k` x 2 launches and is the number E6 is
+#                                    sized to reach. A shakedown that cannot reach it would
+#                                    never ask for a round at all, and the round request is
+#                                    one of the links being shaken down. **This is the one
+#                                    number here that a reader could mistake for a result:
+#                                    a round fired at 2 labels says the REQUEST path works,
+#                                    and says NOTHING about whether 2 labels can train or
+#                                    promote anything -- see the next paragraph.**
+#
+# AND THE PROMOTION GATE IS NOT TOUCHED, which is why this run is expected to stop short of a
+# promotion. The gate wants `min_holdout_n: 8` AND `min_holdout_groups: 4` in the holdout at
+# `holdout_fraction: 0.2`, i.e. four scaffold clusters inside a fifth of the corpus -- ~40
+# designs, 24-32 GPU-h of MD. **`INSUFFICIENT_EVIDENCE` from this run is the correct answer
+# and is NOT a failure**; it is pre-registered as such in the shakedown episode. Lowering it
+# here to make a shakedown go further would be buying a green light with the bar that exists
+# to stop one.
+
+# The allocation AuCaM schedules against (one Delta GPU node by default).
+capacity: {cpus: 64, gpus: 4}
+# 8 and not 4 since backlog 127 option 3: THREE surrogate workflows are resident, so they hold
+# three of these slots for the whole campaign, and at 4 the design and label workflows would
+# contend for the one left. D3's measurement (28 task slots to spare) is about asyncflow's
+# TASK admission; this is AuCaM's WORKFLOW admission -- a different level and a different unit,
+# which is the placement determination's whole point.
+max_concurrent_workflows: 8
+# ~~1~~ -> 2, by the user's decision 2026-12-03 for E6 (asteer item 144). This caps running
+# instances PER WORKFLOW TYPE, so at 1 the `design_top_k: 4` designs a launch selects are
+# measured one after another: 4 x the measured 0.602-0.793 GPU-h a design (job 24877649) is
+# ~3.2 GPU-h of wall before a round can even be asked, inside a 4 h job that also has to
+# design and train. At 2 it is ~1.6. Two `md_label` tasks want 2 GPUs and 32 of 64 cores
+# (`md_label/spec.yaml:14`), which fits what the one resident trainer below leaves.
+# NOT 4: that wants every GPU on the node for labels alone, so AuCaM would admit fewer anyway
+# and the number would be aspirational rather than a setting.
+max_concurrency_per_workflow: 2
+# The campaign's own budget: what every workflow together may spend.
+spending: {gpu_hours: 40.0, cpu_hours: 200.0}
+policy_interval_s: 5.0
+shutdown_timeout_s: 300.0
+# How often a workflow reports.  A caller's staleness bound is a multiple of it.
+report_interval_s: 30.0
+
+# Per workflow type.  `spending_limit` is the limit AuCaM gives one launch and
+# holds against the campaign; it is also the backstop on a training round that
+# is chasing a score target.  `learn` is off (see run_campaign.py), so this is
+# what every launch gets.  `budget_floor` is deliberately unset: AuCaM drops a
+# launch sized below it, which on cheap runs makes every request disappear.
+workflows:
+  design:
+    # **8.0, by the same factor-of-ten arithmetic as `label` below, and measured the same day.**
+    # `impress-a offer campaigns/asd-smb-delta.yaml` declares **0.756** GPU-h a cycle (0.189 a
+    # lineage x 4 replicas), so ~~2.0~~ put the untrusted cap at 0.2 and every design cycle
+    # would have been refused `gate="interlock", transient=True` -- retried to the wall, which
+    # is a campaign that quietly produces nothing rather than one that stops.
+    #
+    # Found 2026-12-02 while fixing the same defect on `label`, which is the only reason it was
+    # found at all: nothing checks this for the design workflow, and E6 would have met it on
+    # hardware. Recorded as backlog 138.
+    spending_limit: {gpu_hours: 8.0, cpu_hours: 8.0}
+    resources: {cpus: 8, gpus: 1}
+    max_wall_time_s: 7200
+  label:
+    # **20.0, and the factor is the INTERLOCK CAP rather than the cost.** `md_label` declares
+    # 1.8 GPU-h, measured 2026-12-02 (job 24877649, four designs at two leg lengths); this was
+    # ~~0.5~~, which is what made the shipped config refuse to load at all (112).
+    #
+    # Raising it to 1.8 would have cleared the LOAD check and still failed at ADMISSION.
+    # `_narrow_budget` makes this limit the label campaign's own budget, and a pattern nobody
+    # has run yet is capped at 10% of it (`runtime/executor.py:885-896`) -- so the limit has to
+    # clear ten times the declared cost, which is 18.0. 20.0 is that with the batch width
+    # `asd-labels-md.yaml` was sized for: 20.0 / 1.8 admits ~11 designs a launch, the same
+    # number its own 96.0 admitted at the old 8.1.
+    #
+    # This probe hit the identical trap on the way to measuring the number, and lost an A100
+    # allocation to it (job 24877098, refused `8.100 > 2.000`). `validate_label_wiring` now
+    # checks the factor of ten and not just the comparison.
+    spending_limit: {gpu_hours: 20.0, cpu_hours: 4.0}
+    resources: {cpus: 8, gpus: 1}
+    max_wall_time_s: 3600
+  # ~~train~~ -- gone with the LigandMPNN round (127, D1). THREE SURROGATE WORKFLOWS take its
+  # place, one per model, each resident for the campaign. `gpus: 1` is the trainer's; the stream
+  # it also owns asks for `surrogates.stream_gpus`, which is 0 because a five-member MLP over
+  # nine inputs does not want a device.
+  #
+  # ~~while Model B's featuriser is a declared stand-in of width 2~~ -- **STRUCK 2026-12-02,
+  # stale since J9**: `FEATURISER_FOR_MODEL["pocket_preorg"]` is `pocket-geom-1`, nine columns
+  # of real pocket geometry, and `asteer.promotion`'s `standin_featuriser` rule is in its own
+  # words *"a rule with nothing to catch"*. Corrected because E6's pre-flight went looking for
+  # a blocker this line named and found it was not there -- the real ones are backlog 141-144
+  # (asteer plans/2026-12-02-e6-preflight-episode.md). The `stream_gpus: 0` decision is
+  # unchanged; only the reason given for it was wrong.
+  #
+  # No `max_wall_time_s`: a resident workflow ends with the campaign, and a bound here would
+  # cancel the stream the design chain is scoring against.
+  surrogate_lig_anchor:
+    spending_limit: {gpu_hours: 2.0, cpu_hours: 4.0}
+    resources: {cpus: 8, gpus: 1}
+    stale_timeout_s: 1800
+  surrogate_pocket_preorg:
+    spending_limit: {gpu_hours: 2.0, cpu_hours: 4.0}
+    resources: {cpus: 8, gpus: 1}
+    stale_timeout_s: 1800
+  surrogate_aff_delta:
+    # A GP recalibrated by ten to twenty points is seconds of CPU; asking for a device would
+    # hold one for the whole campaign and use none of it (`run_asd_surrogates_rome.py`).
+    spending_limit: {cpu_hours: 4.0}
+    resources: {cpus: 8}
+    stale_timeout_s: 1800
+
+# Which param of the label YAML receives the design's output directory,
+# "<stage>.<key>".  Named here because only the label spec knows its own chain,
+# and REFUSED AT LOAD if the spec does not declare that stage: this read
+# "score_designs.input_dir" until 2026-11-30, and `grep -rn score_designs IMPRESS/`
+# is zero hits, so every label task raised MissingRootInput (backlog 112).
+label_input_param: "md_label.design_dir"
+
+# HOW MANY OF A LAUNCH'S DESIGNS GET AN MD RUN (backlog 141). A design launch is one
+# IMPRESS-A campaign at `replicas: 4`, `max_cycles: 20` and produces many designs under one
+# root; `md_label` measures ONE complex, directly inside the directory it is handed. Until
+# this knob existed nobody chose which, the run root was passed through, and every label task
+# raised `ProtocolFailed`.
+#
+# A CAP, NOT A QUOTA. `workflows.select_designs` takes the Pareto front over this campaign's
+# own declared objectives -- `pareto_front`, the same function the executor uses, rather than
+# a weighted sum over objectives whose units differ -- orders it by the FIRST objective and
+# stops at this number. A front smaller than this is labelled whole.
+#
+# 4 prices a design launch at 4 x `md_label`'s MEASURED 0.602-0.793 GPU-h = 2.4-3.2, which
+# clears nothing on its own but accumulates against the `label` workflow's `spending_limit`
+# of 20.0 -- about six launches' worth. Nothing about it is frozen: it is the knob that
+# trades corpus growth against GPU-hours, and the measurement that moves it is how many
+# distinct scaffold clusters a launch's front actually spans (backlog 143 -- the launch now
+# REPORTS that, as `scaffold_pass` in its metrics, so the next read of this knob is evidence).
+#
+# AND A DESIGN WITH NO SEQUENCE IS NEVER COUNTED AGAINST IT (backlog 143). `assign_scaffolds`
+# runs over the launch's tree before the selection, and `select_designs` skips a node the pass
+# could not read: `holdout_indices` refuses a falsy group, so one ungrouped record makes the
+# WHOLE corpus unsplittable and every label already bought stops counting. The next candidate
+# takes its place, so this stays a cap on what is labelled and not on what is considered.
+#
+# **What a promotable Model B version actually needs, for whoever next raises this.** The gate
+# wants `min_holdout_n: 8` AND `min_holdout_groups: 4` IN THE HOLDOUT at `holdout_fraction:
+# 0.2`, and the split moves WHOLE clusters -- so four clusters must fit inside a fifth of the
+# corpus, which is ~20 x the typical cluster size. At pairs that is 40 designs, 24-32 GPU-h of
+# MD. Measured by `probes/e6_preflight.py`, which splits a 40-design corpus for real and reads
+# 32 train / 8 holdout over 4 clusters.
+# ~~4~~ -> 2 for the shakedown only. See this file's header for the arithmetic.
+design_top_k: 2
+# The objective in the label YAML whose best value is the design's score, or
+# "progress" for the digest's own scalar.  A label whose chain measured neither
+# writes no record rather than a zero.
+#
+# DECIDED 2026-12-01 (backlog 112 -> 115): a declared COMPOSITE of the three
+# measured quantities, and it is the composite that already existed -- J12's
+# `induced_fit_risk`, which ROME's `Bundle.risk` derives from Model B's
+# PREDICTIONS and `acquisition.py` already gates ABFE on.  This is the same
+# definition over a label's MEASURED triple, so the promotion bar and the
+# acquisition gate are one quantity in one unit.  It read `complex_plddt` until
+# then: a design-chain objective, so every label wrote no corpus record and the
+# outer loop never launched a round.
+score_key: induced_fit_risk
+
+# sigmoid(mean(z)) over the three, z = (x - centre) / range, weights (1,1,1)/3
+# declared and not fitted -- there is no `induced_fit_risk` ground truth
+# anywhere (decision L2), so a fitted weight would be evidence that is not there.
+#
+# THE SCALE IS DECLARED HERE AND DOES NOT MOVE, which is the point: the
+# alternatives were the promoted version's own scale (which changes at every
+# promotion, so two records stop being comparable) and the corpus's running
+# mean/sd (self-referential, and no scale at all for the first eight records).
+# A promotion bar must not move under the campaign's feet.
+#
+# The centres are K4's measured values (2026-11-24, a 4 ps CPU smoke on ONE
+# design: plans/2026-11-23-md-labels.md).  THE DIVISOR IS A RANGE AND NOT THE
+# MEASURED SIGMA, and that is forced by a measurement: rotamer_entropy came out
+# at 0.017 nat with a sigma of 0.018 -- larger than the value, one replica of
+# three at exactly 0.000 -- so dividing by sigma would spend a third of the
+# promotion signal on noise.
+#
+# What would move each: the spread of the three over the first real batch of
+# 15 ns labels (HPC only).  rotamer_entropy's range is the measure's own maximum
+# and will not move: ln 3 per chi angle, reached when a sidechain visits all
+# three rotamer bins equally (impress_a/md/analysis.py).
+score_composite:
+  terms:
+    preorg_rmsd:     {centre: 0.719, range: 2.0}      # A; ~1 A small, 2-3 A substantial
+    rotamer_entropy: {centre: 0.017, range: 1.0986}   # nat; ln 3, the measure's maximum
+    ligand_rmsf:     {centre: 0.491, range: 1.0}      # A; tenths held, an A or more loose
+
+# The controller (controller.AsdPolicy).
+policy:
+  # ~~3~~ -> 1: one design launch at a time, so its labels get the node. Shakedown only.
+  design_in_flight: 1
+  goal_promotions: 1
+  # ~~8~~ -> 2: the round REQUEST is a link being shaken down and 8 is out of reach in an
+  # hour. A round fired at 2 labels says the request path works and nothing else.
+  min_labels_per_round: 2
+# ~~min_records, trial_n, target_score, promote_margin, max_train_launches~~ and the whole
+# ~~rome:~~ block -- removed 2026-12-02 by backlog 127. They sized a training round and a
+# trial this campaign no longer runs, and `AsdPolicy` no longer declares them, so a config
+# that kept one would be refused with a TypeError naming it. Where those numbers live now:
+# `$ASD_MIN_SAMPLES_{A,B,C}` and `$ASD_TRAIN_GPUS_{A,B,C}`, read by the program that trains.
+
+# WHICH MODEL THIS CAMPAIGN MAY PROMOTE, and where its registry is (EIII.2).
+#
+# ~~**Commented out on purpose**: with this block absent the handler records
+# `handler_not_configured` on every trial, because the `train` block published a checkpoint
+# directory and not a `ModelManifest`.~~ -- struck 2026-12-02: there is no `train` block. The
+# publisher is `run_asd_surrogates_rome.py` and this campaign feeds it through `--label-store`.
+#
+# `registry_root` defaults to `<run_root>/registry`. Point it at `$ASD_REGISTRY_ROOT` to share
+# one registry with `run_asd_surrogates_rome.py`, which is where the real manifests come from.
+# `model_id` has no default and is checked against `asteer.promotion.PROPERTIES_FOR_MODEL` at
+# LOAD -- a campaign that discovers it cannot promote after an allocation exists is backlog
+# 112's failure in a new place.
+#
+# UNCOMMENTED 2026-12-02 by backlog 127: the block is now REQUIRED, because promoting is the
+# only thing this controller does with a model -- it declares no train workflow at all.
+promotion:
+  model_id: pocket_preorg     # lig_anchor | pocket_preorg | aff_delta
+  registry_root: ""           # empty: <run_root>/registry; set it to $ASD_REGISTRY_ROOT to
+                              # share one registry with run_asd_surrogates_rome.py, which is
+                              # where the manifests come from
+
+# The three surrogate workflows (backlog 127 option 3). `models` selects which come up;
+# `--surrogates` on the command line wins.
+#
+# **Two of the three have no labels and will report idle**, which is the honest state rather
+# than a stub: `abfe_label` is unimplemented (asteer backlog 132), `dg_abfe` is the only source
+# of `dg_corrected`, and both A and C regress on it. They own their streams and their `build`
+# raises a named refusal rather than serving a guess.
+#
+# `min_samples` is ROME's floor on a round's corpus, per model, and is NOT what decides when a
+# round happens: `auto_train=False`, and the controller asks (`policy.min_labels_per_round`).
+#
+# NARROWED TO ONE 2026-12-03, by the user's decision for E6 (asteer item 144). `AsdPolicy`'s
+# own docstring already named this setting -- *"for a run that should not pay for two idle
+# slots"* -- and the paragraph above is why: the other two have no labels to train on, so they
+# can only report idle, while `lig_anchor` holds a GPU for the whole campaign (`trainer_gpus`)
+# and both hold workflow slots. E6 asks ONE question, whether the loop closes on Model B, and
+# `pocket_preorg` is Model B. What it costs: E6 stops being evidence that three resident
+# streams coexist under Dragon -- which M2 (job 24694184) already showed, so it is not evidence
+# this run has to buy again. `min_samples` and `trainer_gpus` keep all three entries: they are
+# per-model constants, not a selection, and re-widening `models` should not also have to
+# remember them.
+surrogates:
+  # ~~[lig_anchor, pocket_preorg, aff_delta]~~
+  models: [pocket_preorg]
+  min_samples: {pocket_preorg: 20, aff_delta: 5, lig_anchor: 8}
+  trainer_gpus: {pocket_preorg: 1, aff_delta: 0, lig_anchor: 1}
+  stream_gpus: 0
+  poll_interval_s: 30.0
+  round_timeout_s: 1800.0
