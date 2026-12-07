@@ -397,6 +397,48 @@ def test_the_shipped_campaign_config_loads_and_the_budget_half_names_its_measure
         f"{cfg['spending']['gpu_hours']}")
 
 
+def test_the_shakedown_config_carries_the_SAME_label_wiring_as_production():
+    """The rehearsal's wiring is production's, or it rehearses the defect instead of the fix.
+
+    **Found 2026-12-07 in the submitting shell, before an allocation.** Backlog 167 added
+    `label_structure_param` to `campaign.yaml` and the test above pins it -- but the thing that
+    RUNS on a shakedown is `campaign_shakedown.yaml`, which did not carry it, so `md_label`
+    would have been handed `design_dir` alone and refused on boltz's directory exactly as job
+    `25064297` did, while the production config said 167 was fixed.
+
+    **The shakedown's standing rule is that it may differ in when to stop, how much to sample
+    and what things are called, and in nothing else** -- so the label WIRING keys are compared
+    rather than merely required, which is what `test_model_b_prior` already does for the prior
+    opt-in: *a rehearsal that skips the cold start rehearses nothing*. The sized-down keys
+    (`design_top_k`, `design_in_flight`, `min_labels_per_round`, the spending limits) are
+    deliberately NOT compared.
+    """
+    campaigns = _impress_campaigns()
+    if campaigns is None:
+        pytest.skip("IMPRESS/agent is not beside this checkout")
+    configs = ASD / "campaign_configs"
+    prod = yaml.safe_load((configs / "campaign.yaml").read_text())
+    shake = yaml.safe_load((configs / "campaign_shakedown.yaml").read_text())
+
+    for key in ("label_input_param", "label_structure_param", "score_key", "score_composite"):
+        assert shake.get(key) == prod.get(key), (
+            f"campaign_shakedown.yaml's {key} is {shake.get(key)!r} against production's "
+            f"{prod.get(key)!r}; the shakedown may size a run down, not rewire it")
+
+    # And it must LOAD against the spec the shakedown actually launches, by the same refusal
+    # that guards production (backlog 112): a key that names a stage the spec does not declare
+    # is refused here rather than on a node.
+    limit = (shake["workflows"]["label"] or {})["spending_limit"]
+    assert asd_workflows.validate_label_wiring(
+        str(campaigns / "asd-labels-md-shakedown.yaml"),
+        input_param=shake["label_input_param"],
+        structure_param=shake["label_structure_param"],
+        score_key=shake["score_key"],
+        composite=shake["score_composite"],
+        spending_limit=limit,
+    ) == "minimize"
+
+
 # ── The promotion comparison, in the score's own direction ───────────────────
 
 

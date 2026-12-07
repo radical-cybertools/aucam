@@ -139,6 +139,15 @@ workflows:
 # is zero hits, so every label task raised MissingRootInput (backlog 112).
 label_input_param: "md_label.design_dir"
 
+# WHICH STRUCTURE OF THAT DESIGN IS MEASURED (backlog 167). Same "<stage>.<key>" shape and the
+# same refusal at load. **Carried here verbatim from `campaign.yaml` and NOT a sized-down
+# value**: this file may differ from production in when to stop, how much to sample and what
+# things are called, and in nothing else -- and a wiring key missing from the rehearsal is a
+# rehearsal of the defect rather than of the fix. Job `25064297` spent an hour reaching
+# `md_label` and refusing it; without this line the next one would refuse it identically while
+# the production config said the bug was fixed.
+label_structure_param: "md_label.complex_path"
+
 # HOW MANY OF A LAUNCH'S DESIGNS GET AN MD RUN (backlog 141). A design launch is one
 # IMPRESS-A campaign at `replicas: 4`, `max_cycles: 20` and produces many designs under one
 # root; `md_label` measures ONE complex, directly inside the directory it is handed. Until
