@@ -284,3 +284,92 @@ def test_stderr_is_not_sent_somewhere_the_output_is_not():
         "an --error directive splits the streams from a command-line --output"
     )
     assert re.search(r"^#SBATCH --output", SBATCH, re.M), "the default output path is gone"
+
+
+# ── 166: the instrument, and where it is allowed to write ───────────────────────────────────
+#
+# Six runs of this campaign have stopped logging 10--31 minutes before their job ended, and
+# **2.0 node-hours of allocation have run after the last line was written**. Five candidates are
+# open and NONE is attributed; what separates them is one thing no run has produced, a stack of
+# the driver taken during the silence. These tests are about the instrument, not the cause.
+
+
+def test_the_stack_dumps_are_armed_whatever_the_invocation(tmp_path):
+    """**Always on, by the user's decision 2026-12-07.**
+
+    An instrument switched on when somebody suspects a problem is one that is never on when a
+    problem appears. A laptop run with no `--log-file` arms to stderr rather than not at all.
+    """
+    import faulthandler
+
+    try:
+        assert run_campaign.arm_stack_dumps("") == "stderr"
+        assert faulthandler.is_enabled()
+        target = str(tmp_path / "deep" / "asd.stacks")
+        assert run_campaign.arm_stack_dumps(target, 3600) == target
+        assert Path(target).exists(), "the directory is made rather than assumed"
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+
+
+def test_the_dump_file_is_held_past_the_call_that_opened_it(tmp_path):
+    """**The failure mode that would look exactly like success.**
+
+    `faulthandler` keeps the file DESCRIPTOR, not the object. Let the object fall out of scope
+    and CPython closes the fd under it: the log still says the instrument is armed, the timer
+    still fires, and nothing is ever written -- which is indistinguishable from the silence it
+    was installed to measure.
+    """
+    import faulthandler
+    import gc
+
+    target = str(tmp_path / "asd.stacks")
+    try:
+        run_campaign.arm_stack_dumps(target, 3600)
+        gc.collect()
+        assert run_campaign._STACK_DUMP is not None
+        assert not run_campaign._STACK_DUMP.closed
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+
+
+def test_the_instrument_writes_outside_the_run_root():
+    """Backlog 166's own measurement is that *the newest file anywhere under the run root is
+    `campaign.log` itself*, in all six silent runs. An instrument sampling every 30 s under
+    there would destroy the next instance of that measurement while claiming to investigate it.
+    """
+    for var in ("WATCHDOG_LOG", "STACK_DUMP"):
+        line = re.search(rf'^{var}="([^"]+)"', SBATCH, re.M)
+        assert line, f"{var} is not set in the job script"
+        assert "${CAMPAIGN_DIR}/logs/" in line.group(1), line.group(1)
+        assert "${ASD_ROOT}" not in line.group(1), f"{var} writes under the run root"
+
+
+def test_the_stack_dump_path_is_passed_and_not_merely_defaulted():
+    """It would default to `${CAMPAIGN_LOG}.stacks`, which is under `${ASD_ROOT}`."""
+    assert re.search(r'--stack-dump\s+"\$\{STACK_DUMP\}"', SBATCH)
+
+
+def test_the_watchdog_reads_the_driver_pid_from_the_log_and_not_from_the_shell():
+    """Under `dragon -s` the shell never holds the driver's pid -- the campaign is launched in
+    the FOREGROUND, so there is no `$!` for it at all, and `dragon` is not the process doing the
+    logging either way. `LOG_FORMAT` carries `%(process)d` on every line, which is how backlog
+    166 identified pids 2940254 and 810388 after the fact.
+
+    The pid is field **four**, because `%(asctime)s` carries a space.
+    """
+    assert "awk 'NF>=4 {print $4; exit}' \"${CAMPAIGN_LOG}\"" in SBATCH
+    assert "%(process)d" in run_campaign.LOG_FORMAT
+    # And the campaign really is launched in the foreground, so `$!` is not an option.
+    for engine in ("dragon -s run_campaign.py", "python run_campaign.py"):
+        launch = next(l for l in SBATCH.splitlines() if engine + ' "${ARGS[@]}"' in l)
+        assert not launch.rstrip().endswith("&"), launch
+
+
+def test_the_watchdog_is_stopped_on_the_timeout_path_too():
+    """Five of the six silent runs ended at the wall or at a cancel, so a cleanup that runs only
+    after a clean return is a cleanup that never runs on the case being studied."""
+    trap = next(l for l in SBATCH.splitlines() if l.startswith("trap "))
+    assert "WATCHDOG_PID" in trap
+    for signal in ("EXIT", "INT", "TERM"):
+        assert signal in trap, f"{signal} is not trapped: {trap}"

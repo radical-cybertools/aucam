@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import faulthandler
 import logging
 import os
 import sys
@@ -117,6 +118,52 @@ def _attach_log_file(path: str, level: int) -> None:
     # half of the repair and the handler is the other half.
     if root.level > level or root.level == logging.NOTSET:
         root.setLevel(level)
+
+
+#: Held at MODULE scope on purpose, and it is the whole of criterion 2. `faulthandler` keeps
+#: the file DESCRIPTOR, not the object: let the object fall out of scope and CPython closes the
+#: fd under it, so the timer goes on firing into a closed file and the instrument looks armed in
+#: the log and writes nothing. That failure mode is indistinguishable from the thing it was
+#: installed to measure, which is why it has a comment rather than a line.
+_STACK_DUMP: Any = None
+
+#: Every 60 s. Chosen against what is being measured rather than for tidiness: the silences
+#: measured in backlog 166 run 10--31 minutes, so this puts 10--31 samples inside one, and the
+#: earliest sample lands within a minute of the last log line. Cheap enough to leave on -- see
+#: the episode's cost table.
+STACK_DUMP_SECONDS = 60
+
+
+def arm_stack_dumps(path: str, seconds: int = STACK_DUMP_SECONDS) -> str:
+    """Dump every thread's stack on a timer, for the whole run. **Always on** (backlog 166).
+
+    Six runs of this campaign have stopped logging 10--31 minutes before their job ended, with
+    no terminal line and no error, and **2.0 node-hours of allocation have run after the last
+    line was written**. Five candidates are open and what separates them is one thing no run has
+    ever produced: a stack of the driver taken DURING the silence. `faulthandler`'s timer runs in
+    C and fires while the interpreter is blocked, which is exactly the condition in question;
+    `py-spy` is **not** in `ve/asd_campaign`, so nothing here may plan on it.
+
+    Armed unconditionally, including on a laptop with no `--log-file`, because an instrument that
+    is switched on when somebody suspects a problem is one that is never on when a problem
+    appears. `exit=False`: this REPORTS, it does not decide the run is over.
+
+    Returns where the dumps go, so the caller can say it in the log -- an instrument nobody can
+    find the output of has not been installed.
+    """
+    global _STACK_DUMP
+    target = "stderr"
+    stream = sys.stderr
+    if path:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        # Line-buffered and append: a dump interrupted by the wall should still be on disk, and
+        # a restart into the same file must not truncate what the previous attempt captured.
+        _STACK_DUMP = open(path, "a", buffering=1, encoding="utf-8")
+        stream = _STACK_DUMP
+        target = path
+    faulthandler.enable(file=stream, all_threads=True)
+    faulthandler.dump_traceback_later(seconds, repeat=True, file=stream, exit=False)
+    return target
 
 
 def _describe_log_sinks() -> str:
@@ -440,6 +487,16 @@ async def main(argv: list[str] | None = None) -> int:
         "running under a launcher that does not pass the head process's stderr "
         "through — Dragon does not, and job 24692415 lost its whole log that way.",
     )
+    ap.add_argument(
+        "--stack-dump",
+        default="",
+        help="where `faulthandler` writes its periodic all-thread stacks (backlog 166). "
+        "Empty: beside --log-file as <log>.stacks, or stderr when there is no log file. "
+        "Give it a path OUTSIDE the run root, so the dumps do not disturb the measurement "
+        "that the newest file under the run root is campaign.log itself.",
+    )
+    ap.add_argument("--stack-dump-interval", type=int, default=STACK_DUMP_SECONDS,
+                    help="seconds between stack dumps; 0 turns the instrument off")
     args = ap.parse_args(argv)
 
     # A stream handler AND, when asked, a file handler.
@@ -458,6 +515,18 @@ async def main(argv: list[str] | None = None) -> int:
     if args.log_file:
         _attach_log_file(args.log_file, level)
         log.info("logging to %s — %s", args.log_file, _describe_log_sinks())
+
+    # IMMEDIATELY AFTER LOGGING AND BEFORE ANYTHING ELSE, because the silence has never been
+    # observed to start at a distinguished point and an instrument armed after the backend is
+    # built cannot rule out the backend being built. Backlog 166.
+    if args.stack_dump_interval > 0:
+        dump_to = args.stack_dump or (f"{args.log_file}.stacks" if args.log_file else "")
+        log.info("stack dumps every %ss -> %s (backlog 166: always on)",
+                 args.stack_dump_interval,
+                 arm_stack_dumps(dump_to, args.stack_dump_interval))
+    else:
+        log.warning("stack dumps DISABLED by --stack-dump-interval 0; backlog 166 is "
+                    "unattributed and this run will not help")
     for d in (args.run_root, args.corpus, args.checkpoints):
         Path(d).mkdir(parents=True, exist_ok=True)
 

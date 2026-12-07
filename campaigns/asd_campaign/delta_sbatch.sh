@@ -183,6 +183,14 @@ export ASD_REGISTRY_ROOT="${ASD_REGISTRY_ROOT:-${ASD_ROOT}/registry}"
 # this is where the campaign's log actually survives — see run_campaign.py's
 # --log-file and asteer row 85.
 CAMPAIGN_LOG="${ASD_ROOT}/campaign.log"
+# BACKLOG 166'S INSTRUMENT, AND IT GOES OUTSIDE THE RUN ROOT ON PURPOSE. One of that row's
+# measurements is that in all six silent runs *the newest file anywhere under the run root is
+# `campaign.log` itself*; a watchdog writing every 30 s under there would destroy the next
+# instance of that measurement while claiming to investigate it. `logs/` is the job's own
+# directory, beside `asd_<jobid>.out`, and is not under `${ASD_ROOT}`.
+WATCHDOG_LOG="${CAMPAIGN_DIR}/logs/asd_${SLURM_JOB_ID:-local}.watchdog"
+# Where `faulthandler` writes its periodic all-thread stacks -- same directory, same reason.
+STACK_DUMP="${CAMPAIGN_DIR}/logs/asd_${SLURM_JOB_ID:-local}.stacks"
 CONFIG="${CONFIG:-campaign_configs/campaign.yaml}"
 mkdir -p "${RUN_ROOT}" "${CORPUS}" "${CHECKPOINTS}" "${AUCAM_CKPT}" \
          "${ASD_LABEL_ROOT}" "${ASD_REGISTRY_ROOT}"
@@ -310,8 +318,71 @@ ARGS=(
     # is about whether `import rome` can work at all, not about this flag.
     --name           "asd-${SLURM_JOB_ID:-local}"
     --log-file       "${CAMPAIGN_LOG}"
+    # Backlog 166. `run_campaign.py` arms the dumps whatever this says -- it would default to
+    # `${CAMPAIGN_LOG}.stacks`, which is under `${ASD_ROOT}` -- and naming it here is what puts
+    # them outside the run root beside the watchdog.
+    --stack-dump     "${STACK_DUMP}"
     --verbose
 )
+
+# ── Backlog 166: the watchdog ─────────────────────────────────────────────────
+# `faulthandler` says what the driver's threads were DOING; this says whether the
+# process was running at all, which is the first fork in that row's candidate tree
+# and the half a Python-level instrument cannot answer -- a process in `T` or `D`
+# has no Python to dump. It also gives the ddict tracebacks a clock: they reach
+# stdout UNTIMESTAMPED, so nothing on disk currently brackets them against the
+# silence.
+#
+# THE PID COMES FROM `campaign.log`, NOT FROM `$!`. Under `dragon -s` the shell's
+# `$!` is dragon's launcher, not the driver -- and `LOG_FORMAT` carries
+# `%(process)d` on every line, which is exactly how backlog 166 identified pids
+# 2940254 and 810388 after the fact. Reading it off the log works under both
+# engines and needs no cooperation from either.
+mkdir -p "$(dirname "${WATCHDOG_LOG}")"
+_watchdog() {
+    local pid="" waited=0 line
+    {
+        echo "# asd watchdog, backlog 166 -- 30 s samples, job ${SLURM_JOB_ID:-local}"
+        echo "# started $(date -Is) on $(hostname)"
+        echo "# columns: iso_time pid stat etimes cputime pcpu rss_kb threads wchan log_lines shm_kb"
+    } >> "${WATCHDOG_LOG}"
+    # The log does not exist until the driver has configured logging, which is a
+    # few seconds in. Five minutes is generous and bounded; giving up is reported.
+    while [ -z "${pid}" ] && [ "${waited}" -lt 300 ]; do
+        sleep 2; waited=$((waited + 2))
+        [ -s "${CAMPAIGN_LOG}" ] || continue
+        # `LOG_FORMAT` is "%(asctime)s %(levelname)-7s %(process)d ...", and asctime carries a
+        # SPACE -- "2026-12-07 10:03:21,553 INFO 3681037 asd: ..." -- so the pid is field FOUR.
+        # Checked against a real log rather than counted off the format string.
+        pid="$(awk 'NF>=4 {print $4; exit}' "${CAMPAIGN_LOG}" 2>/dev/null || true)"
+        case "${pid}" in (''|*[!0-9]*) pid="" ;; esac
+    done
+    if [ -z "${pid}" ]; then
+        echo "$(date -Is) NO-PID: no numeric pid in ${CAMPAIGN_LOG} after ${waited}s" \
+            >> "${WATCHDOG_LOG}"
+        return 0
+    fi
+    echo "$(date -Is) WATCHING pid=${pid}" >> "${WATCHDOG_LOG}"
+    while kill -0 "${pid}" 2>/dev/null; do
+        line="$(ps -o stat=,etimes=,time=,pcpu=,rss= -p "${pid}" 2>/dev/null | tr -s ' ')"
+        echo "$(date -Is) ${pid} ${line:-GONE}" \
+             "$(ls "/proc/${pid}/task" 2>/dev/null | wc -l)" \
+             "$(cat "/proc/${pid}/wchan" 2>/dev/null || echo -)" \
+             "$(wc -l < "${CAMPAIGN_LOG}" 2>/dev/null || echo 0)" \
+             "$(df -k /dev/shm 2>/dev/null | awk 'NR==2 {print $3}')" \
+            >> "${WATCHDOG_LOG}"
+        sleep 30
+    done
+    echo "$(date -Is) EXITED pid=${pid} is gone" >> "${WATCHDOG_LOG}"
+}
+_watchdog &
+WATCHDOG_PID=$!
+echo "WATCHDOG   : ${WATCHDOG_LOG} (pid ${WATCHDOG_PID}, 30 s samples -- asteer row 166)"
+echo "STACKS     : ${STACK_DUMP} (every 60 s, always on -- asteer row 166)"
+# ON EVERY PATH, AND THE `TIMEOUT` PATH IS THE ONE THAT MATTERS: five of the six
+# silent runs ended at the wall or at a cancel, so a cleanup that only runs after
+# a clean return is a cleanup that never runs on the case being studied.
+trap 'kill "${WATCHDOG_PID}" 2>/dev/null || true' EXIT INT TERM
 
 # `|| true`: the summary below is worth printing even when the campaign ends badly.
 # BUT THE CODE IS KEPT AND RE-RAISED AT THE END (2026-12-04). Swallowing it is
@@ -346,6 +417,11 @@ echo "Labels   : $(ls -1 "${ASD_LABEL_ROOT}"/*.json 2>/dev/null | wc -l) record(
 echo "Registry : ${ASD_REGISTRY_ROOT}"
 echo "Runs     : ${RUN_ROOT}"
 echo "Log      : ${CAMPAIGN_LOG} ($(wc -l < "${CAMPAIGN_LOG}" 2>/dev/null || echo 0) lines)"
+# Backlog 166. The two numbers to read together: if the stacks kept coming while
+# `campaign.log` stopped growing, the driver was alive and not logging, which is
+# a different finding from a driver that stopped.
+echo "Watchdog : ${WATCHDOG_LOG} ($(wc -l < "${WATCHDOG_LOG}" 2>/dev/null || echo 0) samples)"
+echo "Stacks   : ${STACK_DUMP} ($(grep -c 'Timeout (.*)!' "${STACK_DUMP}" 2>/dev/null || echo 0) dump(s))"
 # asteer row 63, answered from the job's own output rather than by reading the log
 # afterwards.  The pool is `max(1, Node.num_cpus // 2)` lowered to the cores the job's
 # affinity allows, so --cpus-per-task=64 should give 32.  Item 18 measured that.
