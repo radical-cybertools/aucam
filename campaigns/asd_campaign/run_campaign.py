@@ -332,6 +332,10 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
             stream_gpus=int(surrogate_cfg.get("stream_gpus", 0)),
             poll_interval_s=float(surrogate_cfg.get("poll_interval_s", interval)),
             round_timeout_s=float(surrogate_cfg.get("round_timeout_s", 1800.0)),
+            # Per model, because only Model B blocks a cold start. A dict rather than a flag
+            # so a campaign enabling it for `pocket_preorg` does not quietly ask for one on
+            # `aff_delta`, which `seed_prior_version` would refuse by name at run time.
+            seed_prior=bool((surrogate_cfg.get("seed_prior") or {}).get(model_id, False)),
         )
         for model_id in chosen
     }

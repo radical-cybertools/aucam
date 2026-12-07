@@ -276,3 +276,29 @@ surrogates:
   stream_gpus: 0
   poll_interval_s: 30.0
   round_timeout_s: 1800.0
+  # **THE COLD START** (2026-12-06, asteer plans/2026-12-06-model-b-prior-episode.md). With
+  # nothing promoted, `preorg_score` refuses and RAISES; a lineage whose stage raised is
+  # QC-FAIL with no gate, so nothing is rankable, nothing is selected, no label is written and
+  # Model B is never trained. Five jobs met that deadlock.
+  #
+  # So Model B starts with a FLAT PRIOR: constants, fitted on nothing, published as v0 and
+  # promoted through the ordinary gate under `PromotionBars(allow_prior_model=True)`. The
+  # pointer still names one concrete version and the decision still carries an id, so this uses
+  # CON-6 rather than routing around it, and the decision's rule reads `prior_model_allowed`
+  # wherever provenance is read.
+  #
+  # **What it does NOT do, and this matters for how a run is read.** A promoted prior does not
+  # answer E6's question. E6 asks whether a promoted MODEL B is consulted by the next design
+  # round; with a prior that becomes whether a promoted PRIOR is consulted -- the plumbing
+  # (corpus -> registry -> gate -> stream -> client -> FK), not the science. A later session
+  # must not read "the loop closed" as the scientific loop having closed.
+  #
+  # **What retires it, declared before it ran**: the first version clearing the gate's
+  # `min_holdout_n` (8) and `min_holdout_groups` (4) on measured `preorg_rmsd`. Those bars are
+  # not edited by this feature, so the exit cannot be renegotiated -- and `seed_prior_version`
+  # is a no-op the moment anything is promoted, so nothing has to be turned off by hand.
+  #
+  # Per model, because only Model B blocks a cold start. The measurement that makes a prior
+  # necessary: the whole project holds 12 MD runs over 4 designs in ONE group, against bars of
+  # 8 held-out points in 4 groups.
+  seed_prior: {pocket_preorg: true}

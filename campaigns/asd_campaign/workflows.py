@@ -1436,6 +1436,63 @@ def rome_example_dir(rome_root: str | None = None) -> str:
     )
 
 
+def seed_prior_version(model_id: str, registry_root: str) -> int | None:
+    """Promote a flat prior when `model_id`'s registry has nothing promoted. Idempotent.
+
+    Returns the version promoted, or `None` when something was already promoted -- which is
+    the restart case and the retirement case at once: once a fitted version has been promoted
+    this does nothing, for ever, without anybody editing a config.
+
+    **It goes through the ordinary gate.** `asteer.promotion.decide` is asked with
+    `allow_prior_model=True`, which is this campaign saying in its own code that it wants one,
+    and the decision it returns is what `registry.promote` applies. Nothing here writes a
+    pointer directly, so CON-6 is used rather than routed around: one concrete version, one
+    decision id, and `rule=prior_model_allowed` in the log for anyone reading provenance later.
+
+    **Only Model B has a prior**, because only Model B blocks a cold start: `preorg_score` is
+    the design chain's last stage and its refusal is what makes the lineage unrankable. A
+    campaign asking for one anywhere else is a config error and is refused by name rather than
+    silently ignored.
+    """
+    from asteer.contracts import PromotionDecision  # noqa: PLC0415
+    from asteer.promotion import PromotionBars, decide  # noqa: PLC0415
+    from asteer.registry import ModelRegistry  # noqa: PLC0415
+
+    if model_id != "pocket_preorg":
+        raise ValueError(
+            f"seed_prior was asked for {model_id!r} and only 'pocket_preorg' has one. Model B "
+            "is the design chain's last stage, so its refusal is what makes a cold lineage "
+            "unrankable; A and C block nothing by being absent"
+        )
+    registry = ModelRegistry(registry_root)
+    if (already := registry.promoted(model_id)) is not None:
+        log.info("[ASD] %s: v%s is already promoted; no prior seeded",
+                 model_id, already.version)
+        return None
+
+    from preorg_train_wrapper import write_prior  # noqa: PLC0415
+
+    version = write_prior(registry_root, model_id)
+    manifest = registry.read_manifest(model_id, version)
+    decision = decide(manifest, bars=PromotionBars(allow_prior_model=True))
+    if not decision.promoted:
+        raise RuntimeError(
+            f"the gate refused the prior it was asked for: {decision.outcome.value} "
+            f"({decision.rule}) -- {decision.reason}"
+        )
+    registry.promote(PromotionDecision(
+        decision_id=f"prior-{uuid.uuid4().hex[:12]}",
+        model_id=model_id,
+        to_version=version,
+        outcome=decision.outcome,
+        decided_at=datetime.now(UTC).isoformat(),
+        rationale=decision.reason,
+    ))
+    log.info("[ASD] %s: promoted a flat prior as v%s (rule=%s) -- the loop has something to "
+             "consult before the first label exists", model_id, version, decision.rule)
+    return version
+
+
 def make_surrogate_block(
     model_id: str,
     *,
@@ -1453,6 +1510,7 @@ def make_surrogate_block(
     # default of 30s: a client that gives up before the task it runs inside is allowed to
     # finish turns a slow stream into a failed design (asteer item 149).
     stream_timeout_s: float = 110.0,
+    seed_prior: bool = False,
     rome_root: str | None = None,
 ):
     """One **resident** workflow: this model's `rome.Manager`, its corpus and its stream.
@@ -1489,6 +1547,19 @@ def make_surrogate_block(
     (asteer backlog 132), `dg_abfe` is the only source of `dg_corrected`, and both A and C
     regress on it -- so two of these three will pump 0 every cycle and say so, while their
     streams' `build` raises a named refusal rather than serving a guess.
+
+    **`seed_prior` is the cold start, and it is off unless a campaign asks** (2026-12-06, asteer
+    `plans/2026-12-06-model-b-prior-episode.md`). With nothing promoted, `preorg_score` refuses
+    and raises; a lineage whose stage raised is QC-FAIL, so nothing is rankable, nothing is
+    selected, no label is written, and Model B is never trained -- the deadlock five jobs met.
+    On an empty registry this publishes a flat prior and promotes it through the ordinary gate
+    under `PromotionBars(allow_prior_model=True)`, so the pointer still names one concrete
+    version, the decision still carries an id, and the decision's rule reads
+    `prior_model_allowed` wherever provenance is read.
+
+    **Here and not in a setup script, because of backlog 149.** Both halves of `bind_stream`
+    existed and nothing in production called it, which cost three allocations. A prior that can
+    be promoted but is never seeded is that again.
     """
 
     async def surrogate(reporter: Any, context: dict | None = None, flow: Any = None) -> None:
@@ -1512,6 +1583,12 @@ def make_surrogate_block(
         base = {"tag": "surrogate", "model_id": model_id,
                 "workflow": surrogate_workflow(model_id)}
         asked = 0
+
+        # BEFORE `manager.start()`: the stream task resolves the promoted pointer when it
+        # loads, so a version promoted afterwards is one the running stream will not serve
+        # until something triggers a reload.
+        if seed_prior:
+            seed_prior_version(model_id, registry_root)
 
         await s.manager.start()
         # THE EDGE THAT CLOSES THE LOOP, AND IT HAD NO PRODUCTION CALLER (asteer item 149).
