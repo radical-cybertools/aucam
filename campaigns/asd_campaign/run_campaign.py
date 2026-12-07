@@ -272,6 +272,11 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
                 "label spec declares, and there is no default that could."
             )
     input_param, score_key = cfg["label_input_param"], cfg["score_key"]
+    # OPTIONAL, unlike the two above, and the asymmetry is deliberate: a campaign that does not
+    # name a structure key keeps the old behaviour exactly -- the tool resolves the complex from
+    # the design directory itself. There is no default that could be wrong here, because the
+    # absent case is a real configuration rather than an oversight.
+    structure_param = cfg.get("label_structure_param", "")
     # REFUSED HERE, before an engine exists: a stage the label spec does not declare, an
     # objective it does not report, or a spending limit below a declared stage cost. All
     # three used to surface as a per-label warning or a `transient` budget refusal retried
@@ -281,6 +286,7 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
     score_direction = validate_label_wiring(
         args.label_spec,
         input_param=input_param,
+        structure_param=structure_param,
         score_key=score_key,
         spending_limit=(wf.get("label") or {}).get("spending_limit"),
         composite=score_composite,
@@ -291,6 +297,7 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
         args.corpus,
         label_store=args.label_store,
         input_param=input_param,
+        structure_param=structure_param,
         score_key=score_key,
         composite=score_composite,
         model=args.model,

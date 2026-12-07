@@ -129,6 +129,7 @@ def validate_label_wiring(
     score_key: str,
     spending_limit: dict[str, float] | None = None,
     composite: dict[str, Any] | None = None,
+    structure_param: str = "",
 ) -> str:
     """Refuse a label wiring the spec cannot honour, and return the score's DIRECTION.
 
@@ -174,6 +175,19 @@ def validate_label_wiring(
         if not key:
             raise LabelWiringError(
                 f"label_input_param {input_param!r} has no '<stage>.<key>' key part")
+
+    # The same check for the structure key, for the same reason: a stage name that the label
+    # spec does not declare is backlog 112, and it is refused at LOAD rather than discovered
+    # when a task raises after an allocation already exists.
+    if structure_param:
+        stage, _, key = structure_param.partition(".")
+        if stage not in stages:
+            raise LabelWiringError(
+                f"label_structure_param {structure_param!r} names stage {stage!r}, which "
+                f"{spec_path} does not declare; its stages are {stages}")
+        if not key:
+            raise LabelWiringError(
+                f"label_structure_param {structure_param!r} has no '<stage>.<key>' key part")
 
     objectives = {o.name: o for o in spec.objectives}
     direction = "maximize"
@@ -378,13 +392,24 @@ def apply_model(spec: Any, model: dict[str, Any] | None) -> str | None:
 DEFAULT_TOP_K = 4
 
 #: The two output ports one design node carries, and the two structures a `LabelRecord` is
-#: about. **They do not collide, and that is a property of the tool specs rather than luck**:
-#: `ExecutionResults.artifacts_for` is `out.update(r.outputs)` over a node's tasks, so a port
-#: written twice keeps the last writer -- but `boltz_predict` declares `complex` while
-#: `packmin`, `fastrelax`, `filter_shape` and `preorg_score` all declare `structure`, and the
-#: last three are passthroughs of the second. So one node carries both, under two names.
-MEASURED_PORT = "structure"     # fastrelax.pdb: what `md_label` measures
-SCORED_PORT = "complex"         # boltz_predict's co-folded complex: what `preorg_score` scores
+#: about. **Both are `complex` since 2026-12-07, and that is a decision rather than an
+#: accident** (backlog 167): boltz's co-folded complex is the best representative of a design,
+#: so it is both what `preorg_score` scores and what `md_label` measures. They stay two names
+#: because they answer two different questions and could diverge again; a `LabelRecord` now
+#: carries the same path under both, which is true rather than redundant.
+#:
+#: **`structure` is what this used to read, and the reason it cannot is worth keeping.** The
+#: note here claimed the two ports *"do not collide, and that is a property of the tool specs
+#: rather than luck"*, because `packmin`, `fastrelax`, `filter_shape` and `preorg_score` all
+#: declare `structure` and the last three are passthroughs of the second. **That was false.**
+#: `preorg_score` declares no input in the campaign, so `compose/composer.py` wires it from
+#: `prior[-1]` by TYPE unification -- `boltz_predict.complex` is a `Complex`, as its
+#: `structure` port is -- and it passes that through. `artifacts_for` keeps the last writer, so
+#: `structure` holds boltz's file when `preorg_score` ran and fastrelax's when it raised, which
+#: it did in five of six jobs. **A port whose meaning depends on which stages survived is not a
+#: routing key.** `complex` is written by `boltz_predict` alone.
+MEASURED_PORT = "complex"       # boltz's co-folded complex: what `md_label` measures
+SCORED_PORT = "complex"         # the same file: what `preorg_score` scored
 
 
 def _property_string(node: Any, name: str) -> str:
@@ -1087,6 +1112,7 @@ def make_label_block(
     *,
     label_store: str = "",
     input_param: str,
+    structure_param: str = "",
     score_key: str,
     composite: dict[str, Any] | None = None,
     model: str = "D",
@@ -1101,12 +1127,18 @@ def make_label_block(
     unknown must not become a 0.0 in the corpus, or a candidate gets promoted on
     the strength of labels that measured nothing.
 
+    `structure_param` is the same `"<stage>.<key>"` shape and names where the
+    chosen structure ITSELF goes — `MEASURED_PORT`'s file, not its directory.
+    Empty, or with no `measured_structure` in the context, nothing is injected
+    and the tool resolves the complex from the directory as it always has.
+
     `input_param` is `"<stage>.<key>"` in the label YAML's — the one
     place the design's output directory is injected, named in the config rather
     than guessed here.  Empty: nothing is injected, which is only useful for a
     smoke run where the label chain ignores the design's outputs.
     """
     stage, _, key = input_param.partition(".")
+    structure_stage, _, structure_key = structure_param.partition(".")
 
     async def label(reporter: Any, context: dict | None = None, flow: Any = None) -> None:
         imp = _impress()
@@ -1125,6 +1157,14 @@ def make_label_block(
                 "label: no input_param configured — this run scores its own chain, not %s",
                 design_dir,
             )
+        # The structure ITSELF, when the campaign knows which one it means. Boltz writes eight
+        # models into `design_dir` and the adapter chose one by `complex_plddt`; without this
+        # the tool searches that directory and takes whichever name matches first, which is
+        # not a choice anybody made. Optional and INDEPENDENT of `input_param`: a campaign with
+        # nothing to say injects nothing and the tool resolves the complex itself, as before.
+        measured_structure = ctx.get("measured_structure")
+        if structure_param and measured_structure:
+            spec.params.setdefault(structure_stage, {})[structure_key] = measured_structure
 
         imp.narrow_budget(spec, ctx.get("spending_limit"))
         imp.fit_resources(spec, ctx.get("resources"))

@@ -292,6 +292,47 @@ def test_a_limit_that_clears_the_cost_but_not_the_interlock_is_also_refused(tmp_
     assert "18" in message, "the refusal has to name the limit that would work"
 
 
+def test_a_structure_stage_the_label_spec_does_not_declare_is_refused(tmp_path):
+    """Backlog 112's check, applied to the key backlog 167 added.
+
+    A stage name `spec.params` accepts and the graph does not is not discovered until a task
+    raises, by which time an allocation exists. A configuration error has to be a load error.
+    """
+    with pytest.raises(asd_workflows.LabelWiringError) as exc:
+        asd_workflows.validate_label_wiring(
+            _label_spec(tmp_path),
+            input_param="md_label.design_dir",
+            structure_param="score_designs.complex_path",
+            score_key="preorg_rmsd",
+        )
+    assert "score_designs" in str(exc.value) and "label_structure_param" in str(exc.value)
+
+
+def test_a_structure_param_with_no_key_half_is_refused(tmp_path):
+    with pytest.raises(asd_workflows.LabelWiringError, match="no '<stage>.<key>' key part"):
+        asd_workflows.validate_label_wiring(
+            _label_spec(tmp_path),
+            input_param="md_label.design_dir",
+            structure_param="md_label",
+            score_key="preorg_rmsd",
+        )
+
+
+def test_naming_no_structure_param_is_a_configuration_and_not_an_oversight(tmp_path):
+    """Left out, the tool resolves the complex from `design_dir` exactly as it always has.
+
+    There is no default that could be right here: a campaign that does not know which of a
+    directory's structures it means must not have one invented for it.
+    """
+    assert asd_workflows.validate_label_wiring(
+        _label_spec(tmp_path),
+        input_param="md_label.design_dir",
+        structure_param="",
+        score_key="preorg_rmsd",
+        spending_limit={"gpu_hours": 20.0, "cpu_hours": 4.0},
+    ) == "minimize"
+
+
 def test_the_smoke_wiring_still_loads(tmp_path):
     """`campaign_smoke.yaml`'s documented shape: inject nothing, score the digest's own
     scalar. An empty `input_param` skips the stage check and nothing else."""
@@ -327,12 +368,17 @@ def test_the_shipped_campaign_config_loads_and_the_budget_half_names_its_measure
     cfg = yaml.safe_load((ASD / "campaign_configs" / "campaign.yaml").read_text())
     assert cfg["label_input_param"] == "md_label.design_dir", "the stage half is fixed"
     assert cfg["score_key"] == "induced_fit_risk", "the score half is fixed"
+    # Backlog 167: WHICH structure of that design is measured. Boltz writes eight models into
+    # one directory and the adapter chose between them by `complex_plddt`; a name search would
+    # take whichever matched first, which is not a choice anybody made.
+    assert cfg["label_structure_param"] == "md_label.complex_path"
 
     spec = str(campaigns / "asd-labels-md.yaml")
     limit = (cfg["workflows"]["label"] or {})["spending_limit"]
     assert asd_workflows.validate_label_wiring(
         spec,
         input_param=cfg["label_input_param"],
+        structure_param=cfg["label_structure_param"],
         score_key=cfg["score_key"],
         composite=cfg["score_composite"],
         spending_limit=limit,

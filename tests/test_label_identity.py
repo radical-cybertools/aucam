@@ -19,6 +19,9 @@ not a test — but the *selection rule* is the shipped `pareto_front`, not a cop
 
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
+
 import sys
 from pathlib import Path
 
@@ -60,7 +63,7 @@ def _objective(name: str = PRIMARY, direction: str = "maximize") -> Objective:
 #: default because since backlog 143 `select_designs` SKIPS a node with no sequence -- one
 #: ungrouped row makes the whole corpus unsplittable -- so a node built without them is
 #: testing the refusal rather than the selection. `sequence=""` asks for that refusal.
-def _node(nid: str, score: float, *, structure: str = "", cofolded: str = "",
+def _node(nid: str, score: float, *, structure: str = "", relaxed: str = "",
           sequence: str | None = None, scaffold: str | None = None) -> DesignNode:
     node = DesignNode(id=nid)
     sequence = f"SEQUENCE{nid.upper()}" if sequence is None else sequence
@@ -79,12 +82,17 @@ def _node(nid: str, score: float, *, structure: str = "", cofolded: str = "",
         # where it came from, and a test that skipped it would be ranking on a property the
         # campaign could not have produced.
         source=PropertySource(name="test", authority=1))
+    # `structure=` is the file the label is ABOUT, and it goes on `MEASURED_PORT` -- which
+    # since backlog 167 is `complex`, boltz's co-folded prediction, written by `boltz_predict`
+    # alone. `relaxed=` is the OTHER port, the literal `structure` one that `packmin`,
+    # `fastrelax`, `filter_shape` and `preorg_score` all declare and whose value therefore
+    # depends on which of them survived. Nothing routes from it; a test names it to say so.
     if structure:
         node.artifacts[asd_workflows.MEASURED_PORT] = ArtifactRef(
             type=ArtifactType.COMPLEX, path=structure)
-    if cofolded:
-        node.artifacts[asd_workflows.SCORED_PORT] = ArtifactRef(
-            type=ArtifactType.COMPLEX, path=cofolded)
+    if relaxed:
+        node.artifacts["structure"] = ArtifactRef(
+            type=ArtifactType.COMPLEX, path=relaxed)
     return node
 
 
@@ -232,14 +240,58 @@ def test_selection_is_stable_across_two_reads_of_one_run():
     assert [c["node_id"] for c in first] == [c["node_id"] for c in second] == ["na", "nb"]
 
 
-def test_both_structures_are_reported_under_their_own_ports():
-    """They do not collide because `boltz_predict` declares `complex` and the rest `structure`."""
+def test_the_measured_structure_is_the_cofolded_complex_and_not_the_relaxed_one():
+    """**This test asserted the opposite until 2026-12-07, and the old claim was false.**
+
+    It was called `test_both_structures_are_reported_under_their_own_ports` and said *"they do
+    not collide because `boltz_predict` declares `complex` and the rest `structure`."* They do
+    collide: `preorg_score` declares no input in the campaign, so the composer wires it from
+    `prior[-1]` by TYPE unification -- boltz's `complex` -- and passes it through its own
+    `structure` port, which `artifacts_for` then keeps as the last writer. **`structure` held
+    boltz's file when `preorg_score` ran and fastrelax's when it raised, which it did in five of
+    six jobs.** A port whose meaning depends on which stages survived is not a routing key.
+
+    And under the user's decision the right subject was never fastrelax's file anyway: boltz's
+    co-folded complex is the best representative of a design, and `fastrelax` is a lightweight
+    stand-in for MD with no authority to override a purpose-built folding model. It keeps its
+    acceptance gates as the cheap filter protecting the expensive measurement.
+    """
     chosen = asd_workflows.select_designs(
-        _tree([_node("n1", 1.0, structure="/d/fastrelax.pdb", cofolded="/d/cofolded.cif")]),
+        _tree([_node("n1", 1.0, structure="/d/cofolded.cif", relaxed="/d/fastrelax.pdb")]),
         [_objective()], top_k=1)
 
-    assert chosen[0]["measured_structure"] == "/d/fastrelax.pdb"
+    assert asd_workflows.MEASURED_PORT == asd_workflows.SCORED_PORT == "complex"
+    assert chosen[0]["measured_structure"] == "/d/cofolded.cif"
     assert chosen[0]["scored_structure"] == "/d/cofolded.cif"
+    # The directory handed to `md_label` is the one holding THAT file, which is the whole of
+    # what backlog 167's 7 ms refusal was about.
+    assert chosen[0]["design_dir"] == "/d"
+
+
+def test_a_design_whose_preorg_score_raised_still_routes_to_the_cofolded_complex():
+    """The node that found backlog 163: `preorg_score` raised, so nothing rewrote `structure`.
+
+    Routed from `structure` this node measures fastrelax's pose; routed from `complex` it
+    measures the same file every other design is measured on. **Which stages survived must not
+    decide what a label is about.**
+    """
+    chosen = asd_workflows.select_designs(
+        _tree([_node("n1", 1.0, structure="/d/cofolded.cif", relaxed="/d/fastrelax.pdb"),
+               _node("n2", 2.0, structure="/d/cofolded.cif", relaxed="/d/cofolded.cif")]),
+        [_objective()], top_k=2)
+
+    assert {c["measured_structure"] for c in chosen} == {"/d/cofolded.cif"}
+
+
+def test_a_design_carrying_only_the_relaxed_structure_is_not_labelled():
+    """No `complex` port, no label -- and it says so rather than measuring whatever is there.
+
+    `boltz_predict` is the only writer of `complex`, so a node without it is one whose co-fold
+    did not run. Falling back to `structure` would make the label's subject depend on the
+    failure, which is the defect this routing exists to remove.
+    """
+    assert asd_workflows.select_designs(
+        _tree([_node("n1", 1.0, relaxed="/d/fastrelax.pdb")]), [_objective()], top_k=1) == []
 
 
 # ── 142: the vector the design was scored on ─────────────────────────────────────────────
@@ -371,3 +423,67 @@ def test_two_distinct_structures_record_two_vectors(tmp_path):
         "two different structures must not produce one vector; if they do, the featuriser "
         "is not reading the coordinates"
     )
+
+
+# ── 167: which structure of that design is measured ──────────────────────────────────────
+
+
+class _Sentinel(Exception):
+    """Stops `label()` the line after the injection, so the test reads the spec and no more."""
+
+
+def _label_block_params(monkeypatch, tmp_path, *, structure_param, context):
+    """Run `make_label_block`'s body as far as the injection and hand back `spec.params`.
+
+    The real function, not a re-implementation: `_impress` is the one seam, and stopping at
+    `narrow_budget` is the first call after the two injections.
+    """
+    spec = SimpleNamespace(campaign_id="label", root="", params={})
+
+    def _stub():
+        def _narrow(*_a, **_k):
+            raise _Sentinel
+        return SimpleNamespace(load_spec=lambda _p: spec, narrow_budget=_narrow)
+
+    monkeypatch.setattr(asd_workflows, "_impress", _stub)
+    block = asd_workflows.make_label_block(
+        "spec.yaml", str(tmp_path), str(tmp_path / "corpus.jsonl"),
+        input_param="md_label.design_dir", structure_param=structure_param,
+        score_key="induced_fit_risk")
+    with pytest.raises(_Sentinel):
+        asyncio.run(block(reporter=None, context=context))
+    return spec.params
+
+
+def test_the_chosen_structure_is_injected_beside_the_directory(monkeypatch, tmp_path):
+    """Both halves reach the same stage: the directory it may search, and the file it must use."""
+    params = _label_block_params(
+        monkeypatch, tmp_path, structure_param="md_label.complex_path",
+        context={"design_dir": "/d", "measured_structure": "/d/cofolded.cif"})
+
+    assert params["md_label"]["design_dir"] == "/d"
+    assert params["md_label"]["complex_path"] == "/d/cofolded.cif"
+
+
+def test_a_campaign_that_names_no_structure_key_injects_nothing(monkeypatch, tmp_path):
+    """The old behaviour exactly: the tool resolves the complex from the directory itself.
+
+    There is no default that could be right, so the absent case is a real configuration rather
+    than an oversight -- and it must not become `complex_path: ""` in the spec, which is the
+    shape that turns an unset option into a path the tool then checks.
+    """
+    params = _label_block_params(
+        monkeypatch, tmp_path, structure_param="",
+        context={"design_dir": "/d", "measured_structure": "/d/cofolded.cif"})
+
+    assert params["md_label"] == {"design_dir": "/d"}
+
+
+def test_a_context_with_no_chosen_structure_injects_nothing_either(monkeypatch, tmp_path):
+    """`select_designs` skips a node with no `complex` artifact, so this should not arise --
+    and if it did, injecting an empty path would refuse the measurement rather than fall back."""
+    params = _label_block_params(
+        monkeypatch, tmp_path, structure_param="md_label.complex_path",
+        context={"design_dir": "/d"})
+
+    assert params["md_label"] == {"design_dir": "/d"}
