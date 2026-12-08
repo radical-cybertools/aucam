@@ -1000,7 +1000,14 @@ def test_a_round_reports_its_own_cost(tmp_path, monkeypatch):
         _round(tmp_path, trainer_gpus=1)(reporter, {"resources": {"cpus": 8}}), timeout=5.0))
     report = reporter.emitted[-1]
     assert report["gpu_hours"] >= 0.0 and report["cpu_hours"] >= 0.0
-    assert report["cpu_hours"] == pytest.approx(8 * report["gpu_hours"], rel=1e-6)
+    # The two dimensions come from ONE elapsed time scaled by the declared resources, which
+    # is the relation worth pinning. `_billed` rounds each to 6 dp independently, so near zero
+    # the relation survives only to that granularity: `cpu_hours` carries up to 5e-7 of
+    # rounding error and `8 * gpu_hours` up to 8 x 5e-7, hence the derived absolute bound.
+    # Without it this asserts 0.0 +/- 1e-12 and fails for any round slow enough to be timed --
+    # which item 178's registry read made it, so the brittleness was exposed, not introduced.
+    assert report["cpu_hours"] == pytest.approx(
+        8 * report["gpu_hours"], rel=1e-6, abs=8 * 5e-7)
     assert report["status"] == "stopped"
 
 
@@ -1095,3 +1102,97 @@ def test_an_unreadable_design_spec_does_not_end_campaigns(tmp_path, caplog):
     with caplog.at_level("WARNING"):
         assert asd_workflows.scorer_for(str(tmp_path / "nope.yaml")) == ""
     assert any("will not end itself" in r.getMessage() for r in caplog.records)
+
+
+# -- the round's trainer counter (asteer item 178) ----------------------------------------
+
+
+def _publish_versions(registry_root: str, model_id: str, versions) -> None:
+    """Write real `vN/manifest.json` entries, so the test reads the registry and not a stub.
+
+    `_seed_trainer_version` goes through `ModelRegistry.versions`, and a stub of that is a
+    test of the stub: the thing under test is which NUMBER the registry on disk implies.
+    """
+    import json
+    import os
+    for v in versions:
+        d = os.path.join(registry_root, model_id, f"v{v}")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "manifest.json"), "w") as fh:
+            json.dump({"model_id": model_id, "version": v}, fh)
+
+
+def test_a_rounds_trainer_is_seeded_from_the_registry_not_from_its_fresh_ddict(tmp_path):
+    """ITEM 178, AND THIS TEST IS JOB `25108025`'s BUG.
+
+    `Trainer._publish` numbers a checkpoint `model_version + 1`, reading the counter from the
+    manager namespace. That was right while the trainer was resident; item 175 made training a
+    per-round workflow, so `build_training` allocates a FRESH namespace every round and the
+    counter reads 0 every time. In `25108025` two rounds both logged `published v1` while the
+    registry -- which numbers from disk -- correctly wrote v1 and v2.
+
+    **Mutation: drop the seeding and this reads 0, so ROME numbers the next checkpoint v1 --
+    a duplicate of one already on disk.**
+    """
+    pytest.importorskip("asteer.registry")
+    registry_root = str(tmp_path / "registry")
+    _publish_versions(registry_root, "pocket_preorg", [0, 1])
+    manager = _FakeManager()
+    s = SimpleNamespace(manager=manager)
+
+    latest = asd_workflows._seed_trainer_version(s, "pocket_preorg", registry_root)
+
+    assert latest == 1, "the newest published version on disk is v1"
+    assert manager.ns[MODEL_VERSION_KEY] == 1, (
+        "the trainer must number its next checkpoint v2, not v1 again")
+
+
+def test_the_seed_reads_the_newest_version_rather_than_the_count(tmp_path):
+    """A registry at v3 implies v4 next, whatever how many directories there are.
+
+    Counting would be the easy wrong implementation and would agree with `max` on a dense
+    registry -- so the fixture is deliberately SPARSE (v0 and v3, no v1 or v2), which is what
+    a registry looks like after any publish that did not land.
+    """
+    pytest.importorskip("asteer.registry")
+    registry_root = str(tmp_path / "registry")
+    _publish_versions(registry_root, "pocket_preorg", [0, 3])
+    manager = _FakeManager()
+
+    latest = asd_workflows._seed_trainer_version(
+        SimpleNamespace(manager=manager), "pocket_preorg", registry_root)
+
+    assert latest == 3, "two entries, but the newest is v3"
+    assert manager.ns[MODEL_VERSION_KEY] == 3
+
+
+def test_a_cold_registry_leaves_the_counter_alone_so_the_first_version_is_v0(tmp_path):
+    """The two numbering schemes differ by one at the very start, and that is not papered over.
+
+    `preorg_train_wrapper._next_version` gives **v0** to the first publish into an empty
+    registry, while `model_version + 1` cannot produce 0 at all. So on a cold registry the
+    counter is left at its own default rather than written to something that would make the
+    two agree -- there is no such value. In practice the prior is seeded as v0 before any
+    round (item 164), so the cold case is the one that does not occur.
+    """
+    pytest.importorskip("asteer.registry")
+    manager = _FakeManager()
+
+    latest = asd_workflows._seed_trainer_version(
+        SimpleNamespace(manager=manager), "pocket_preorg", str(tmp_path / "registry"))
+
+    assert latest == 0
+    assert manager.ns == {}, "nothing written: 0 is already the trainer's own default"
+
+
+def test_an_unreadable_registry_does_not_fail_the_round(tmp_path, caplog):
+    """A round that trains and publishes under a wrong LOG number beats no round at all, and
+    the registry -- which the promotion gate reads -- numbers the artifact either way."""
+    manager = _FakeManager()
+    s = SimpleNamespace(manager=manager)
+
+    with caplog.at_level("ERROR"):
+        latest = asd_workflows._seed_trainer_version(s, "pocket_preorg", "\0 not a path")
+
+    assert latest == 0
+    assert manager.ns == {}

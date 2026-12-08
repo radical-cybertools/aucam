@@ -1924,6 +1924,55 @@ class SurrogateService:
         return int(getattr(promoted, "version", 0) or 0)
 
 
+def _seed_trainer_version(s: Any, model_id: str, registry_root: str) -> int:
+    """Tell a round's fresh trainer what the newest published version is.
+
+    `Trainer.model_version` is *"the version of the newest published checkpoint"*
+    (`rome/trainer.py:547`), read from the manager namespace, and `_publish` numbers the next
+    checkpoint `model_version + 1` (`:351`). That held while the trainer was RESIDENT: one
+    namespace lived for the whole campaign and the counter advanced with it.
+
+    Item 175 made training a finite per-round workflow, so `build_training` allocates a fresh
+    namespace every round and the counter reads 0 every time -- job `25108025` logged
+    `published v1` twice while the registry correctly wrote v1 and v2, because the two numbers
+    come from different places. `preorg_train_wrapper._next_version` reads the registry on
+    disk (`max(versions) + 1`) and `registry.publish` refuses a duplicate, so the ARTIFACTS
+    were never at risk; what was wrong is every number ROME derives from its own counter --
+    the round's log line, which reads `s.recorder.version`, and `MODEL_VERSION_KEY`, which is
+    the stream's reload signal.
+
+    So the registry is the authority here too, exactly as it is for `_republish_promoted`.
+    Seeded BEFORE `start_training`, because `_publish` reads the counter when it numbers the
+    checkpoint. Never fatal: a round that trains and publishes under a wrong log number beats
+    no round, and the registry is what the gate reads.
+
+    **On the loop, and NOT bounded like `_republish_promoted` is -- the asymmetry is
+    deliberate.** This is one local filesystem read plus one namespace write, in a block that
+    already calls `asd.refresh(s)` unbounded four lines above and whose whole body is a
+    workflow running in CM's own process. Bounding this one line while the corpus rebuild
+    beside it is unbounded would buy nothing and claim something. Item 166's rule is narrower
+    than *"no ddict call on the loop"*: it moved the health poll off because `pending` is read
+    across a **concurrent popper**, which is the condition `claim()` creates and which does
+    not hold for a per-round manager's own namespace.
+    """
+    try:
+        from asteer.registry import ModelRegistry  # noqa: PLC0415
+        from rome import MODEL_VERSION_KEY  # noqa: PLC0415
+
+        existing = ModelRegistry(registry_root).versions(model_id)
+        latest = max(existing) if existing else 0
+        if latest:
+            s.manager.ns[MODEL_VERSION_KEY] = int(latest)
+        log.info("[ASD] %s: trainer seeded at the registry's newest version v%d",
+                 model_id, latest)
+        return int(latest)
+    except Exception as exc:  # noqa: BLE001
+        log.error("[ASD] %s: could not seed the trainer's version from the registry at %s: "
+                  "%s -- the round still runs and the registry still numbers the artifact",
+                  model_id, registry_root, exc)
+        return 0
+
+
 def make_round_block(
     model_id: str,
     *,
@@ -2008,6 +2057,10 @@ def make_round_block(
                 await reporter.emit(score=0.0, metrics=_billed(
                     {"corpus": 0, "status": "stopped", "reason": "nothing_owed"}))
                 return
+            # Item 178, and it goes HERE rather than at `build_training`: the counter is
+            # read when `_publish` numbers the checkpoint, and a round that returns
+            # `nothing_owed` above should not pay for a registry read it will not use.
+            _seed_trainer_version(s, model_id, registry_root)
             timed_out = False
             try:
                 await asyncio.wait_for(

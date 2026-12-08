@@ -191,9 +191,18 @@ CAMPAIGN_LOG="${ASD_ROOT}/campaign.log"
 WATCHDOG_LOG="${CAMPAIGN_DIR}/logs/asd_${SLURM_JOB_ID:-local}.watchdog"
 # Where `faulthandler` writes its periodic all-thread stacks -- same directory, same reason.
 STACK_DUMP="${CAMPAIGN_DIR}/logs/asd_${SLURM_JOB_ID:-local}.stacks"
+# asteer row 111: the GPU-busy share of billed GPU time. The four-arm production run measured
+# it (`delta_gpu_run.sh:531`) and found 76-82% of 64 billed GPU-hours had no GPU work in
+# flight; THIS campaign has never sampled it at all, so the same figure for the anchored chain
+# is unknown. Same directory and the same reason as the two above: outside the run root.
+GPU_SAMPLE="${CAMPAIGN_DIR}/logs/asd_${SLURM_JOB_ID:-local}.gpusample.csv"
 CONFIG="${CONFIG:-campaign_configs/campaign.yaml}"
+# `${CAMPAIGN_DIR}/logs` is in the list because all three instruments above write there and
+# NOTHING created it: it has existed only because `--output` points at it and the submitter
+# was told to `mkdir` it (line 10). A backgrounded `nvidia-smi > ...` into a missing directory
+# fails silently, which is the "armed and writing nothing" shape item 176 already met once.
 mkdir -p "${RUN_ROOT}" "${CORPUS}" "${CHECKPOINTS}" "${AUCAM_CKPT}" \
-         "${ASD_LABEL_ROOT}" "${ASD_REGISTRY_ROOT}"
+         "${ASD_LABEL_ROOT}" "${ASD_REGISTRY_ROOT}" "${CAMPAIGN_DIR}/logs"
 
 # ── System libraries ──────────────────────────────────────────────────────────
 # Resolved by asteer, not written down here. These three paths were hardcoded
@@ -405,6 +414,19 @@ _watchdog() {
     done
     echo "$(date -Is) EXITED pid=${pid} is gone" >> "${WATCHDOG_LOG}"
 }
+# Started before the campaign so the idle share covers startup too, which is where
+# `25108025` spent its first 14 minutes. `-l 10` matches the production run's interval, so
+# the two figures are comparable; without that they would be two different measurements.
+NVSMI_PID=""
+if command -v nvidia-smi >/dev/null 2>&1; then
+    nvidia-smi --query-gpu=index,utilization.gpu,utilization.memory,memory.used \
+               --format=csv,noheader -l 10 > "${GPU_SAMPLE}" 2>/dev/null &
+    NVSMI_PID=$!
+    echo "GPUSAMPLE  : ${GPU_SAMPLE} (pid ${NVSMI_PID}, 10 s samples -- asteer row 111)"
+else
+    echo "GPUSAMPLE  : SKIPPED -- no nvidia-smi on $(hostname)"
+fi
+
 _watchdog &
 WATCHDOG_PID=$!
 echo "WATCHDOG   : ${WATCHDOG_LOG} (pid ${WATCHDOG_PID}, 30 s samples -- asteer row 166)"
@@ -412,7 +434,7 @@ echo "STACKS     : ${STACK_DUMP} (on SIGUSR1 from the watchdog -- asteer rows 16
 # ON EVERY PATH, AND THE `TIMEOUT` PATH IS THE ONE THAT MATTERS: five of the six
 # silent runs ended at the wall or at a cancel, so a cleanup that only runs after
 # a clean return is a cleanup that never runs on the case being studied.
-trap 'kill "${WATCHDOG_PID}" 2>/dev/null || true' EXIT INT TERM
+trap 'kill "${WATCHDOG_PID}" 2>/dev/null || true; [ -n "${NVSMI_PID}" ] && kill "${NVSMI_PID}" 2>/dev/null || true' EXIT INT TERM
 
 # `|| true`: the summary below is worth printing even when the campaign ends badly.
 # BUT THE CODE IS KEPT AND RE-RAISED AT THE END (2026-12-04). Swallowing it is

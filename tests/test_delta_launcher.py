@@ -468,3 +468,37 @@ def test_the_watchdog_is_stopped_on_the_timeout_path_too():
     assert "WATCHDOG_PID" in trap
     for signal in ("EXIT", "INT", "TERM"):
         assert signal in trap, f"{signal} is not trapped: {trap}"
+
+
+# ── the GPU sampler (asteer row 111) ────────────────────────────────────────────────────────
+
+
+def test_the_gpu_sampler_writes_outside_the_run_root():
+    """ROW 166'S MEASUREMENT IS WHAT THIS PROTECTS.
+
+    That row's evidence is that in six silent runs *the newest file anywhere under the run
+    root is `campaign.log` itself*. An instrument appending every 10 s under `${ASD_ROOT}`
+    would destroy the next instance of that measurement while claiming to investigate a
+    different question -- so the sampler goes beside the watchdog and the stacks, in the job's
+    own `logs/`, for the reason already written above those two.
+    """
+    line = [ln for ln in SBATCH.splitlines() if ln.startswith("GPU_SAMPLE=")]
+    assert len(line) == 1, "exactly one definition, so there is one place to read it from"
+    assert "${CAMPAIGN_DIR}/logs/" in line[0], line[0]
+    assert "${ASD_ROOT}" not in line[0] and "${RUN_ROOT}" not in line[0], line[0]
+
+
+def test_the_sampler_is_stopped_on_every_exit_path():
+    """`TIMEOUT` is the path that matters: every shakedown so far has ended at the wall, so a
+    sampler reaped only on a clean return is one that leaks on the case being measured."""
+    trap = [ln for ln in SBATCH.splitlines() if "NVSMI_PID" in ln and "kill" in ln]
+    assert trap, "the trap must reap the sampler"
+    assert "EXIT INT TERM" in SBATCH
+
+
+def test_the_sampling_interval_matches_the_run_row_111_compares_against():
+    """Row 111's figures come from the four-arm production run, which sampled every 10 s
+    (`IMPRESS/agent/scripts/delta_gpu_run.sh`). A different interval here would produce a
+    number that cannot be read against the one the row already carries."""
+    assert "--format=csv,noheader -l 10" in SBATCH
+    assert "utilization.gpu" in SBATCH, "the utilisation column is the one row 111 reads"
