@@ -363,14 +363,44 @@ _watchdog() {
         return 0
     fi
     echo "$(date -Is) WATCHING pid=${pid}" >> "${WATCHDOG_LOG}"
+    # Backlog 176: this watchdog is now the TRIGGER for the stack dump, not just a record of
+    # the silence. The driver arms `faulthandler` on SIGUSR1 and no longer on a repeat timer,
+    # because the timer walks every Python thread's frame chain while those threads run and
+    # killed job 25094107 on its 52nd dump -- one dead run in two, measured. Firing on an
+    # observed stall means the frames are walked once per stall and never on a healthy run.
+    #
+    # STALL_FIRE=2 is 60 s with no new line, and the number comes from the thing being
+    # measured: `campaign.log` carries a 5-second [POLICY]/[SPEND] heartbeat, so this is twelve
+    # missed heartbeats. STALL_AGAIN=20 re-fires every 10 minutes while the stall persists --
+    # 166's silences ran 10-31 minutes, so a single dump would not show whether it moved.
+    local prev_lines=-1 lines=0 stall=0
+    local -i STALL_FIRE=2 STALL_AGAIN=20
     while kill -0 "${pid}" 2>/dev/null; do
         line="$(ps -o stat=,etimes=,time=,pcpu=,rss= -p "${pid}" 2>/dev/null | tr -s ' ')"
+        lines="$(wc -l < "${CAMPAIGN_LOG}" 2>/dev/null || echo 0)"
         echo "$(date -Is) ${pid} ${line:-GONE}" \
              "$(ls "/proc/${pid}/task" 2>/dev/null | wc -l)" \
              "$(cat "/proc/${pid}/wchan" 2>/dev/null || echo -)" \
-             "$(wc -l < "${CAMPAIGN_LOG}" 2>/dev/null || echo 0)" \
+             "${lines}" \
              "$(df -k /dev/shm 2>/dev/null | awk 'NR==2 {print $3}')" \
             >> "${WATCHDOG_LOG}"
+        # Never before the log has grown at all: an empty log is startup, not silence.
+        if [ "${lines}" -gt 0 ] && [ "${lines}" -eq "${prev_lines}" ]; then
+            stall=$((stall + 1))
+            if [ "${stall}" -eq "${STALL_FIRE}" ] || \
+               { [ "${stall}" -gt "${STALL_FIRE}" ] && \
+                 [ $(( (stall - STALL_FIRE) % STALL_AGAIN )) -eq 0 ]; }; then
+                if kill -USR1 "${pid}" 2>/dev/null; then
+                    echo "$(date -Is) STALL-DUMP pid=${pid} lines=${lines} stalled=$((stall * 30))s" \
+                        >> "${WATCHDOG_LOG}"
+                else
+                    echo "$(date -Is) STALL-DUMP-FAILED pid=${pid}" >> "${WATCHDOG_LOG}"
+                fi
+            fi
+        else
+            stall=0
+        fi
+        prev_lines="${lines}"
         sleep 30
     done
     echo "$(date -Is) EXITED pid=${pid} is gone" >> "${WATCHDOG_LOG}"
@@ -378,7 +408,7 @@ _watchdog() {
 _watchdog &
 WATCHDOG_PID=$!
 echo "WATCHDOG   : ${WATCHDOG_LOG} (pid ${WATCHDOG_PID}, 30 s samples -- asteer row 166)"
-echo "STACKS     : ${STACK_DUMP} (every 60 s, always on -- asteer row 166)"
+echo "STACKS     : ${STACK_DUMP} (on SIGUSR1 from the watchdog -- asteer rows 166, 176)"
 # ON EVERY PATH, AND THE `TIMEOUT` PATH IS THE ONE THAT MATTERS: five of the six
 # silent runs ended at the wall or at a cancel, so a cleanup that only runs after
 # a clean return is a cleanup that never runs on the case being studied.

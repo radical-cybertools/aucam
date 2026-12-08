@@ -31,6 +31,7 @@ import asyncio
 import faulthandler
 import logging
 import os
+import signal
 import sys
 from contextlib import suppress
 from pathlib import Path
@@ -130,26 +131,44 @@ def _attach_log_file(path: str, level: int) -> None:
 #: installed to measure, which is why it has a comment rather than a line.
 _STACK_DUMP: Any = None
 
-#: Every 60 s. Chosen against what is being measured rather than for tidiness: the silences
-#: measured in backlog 166 run 10--31 minutes, so this puts 10--31 samples inside one, and the
-#: earliest sample lands within a minute of the last log line. Cheap enough to leave on -- see
-#: the episode's cost table.
-STACK_DUMP_SECONDS = 60
+#: The periodic dump is OPT-IN and off by default, and the number is what the variable carries.
+#: Backlog 176: the repeat timer walks every Python thread's frame chain while those threads run
+#: -- `_Py_DumpTracebackThreads(current_tstate=0x0)` is CPython's marker for *holding no GIL*,
+#: which is the feature that lets it dump a deadlocked process and the reason it races a running
+#: one. Over the only two runs that carried it, **111 complete dumps, one fatal**: job `25094107`
+#: read a NULL `co_linetable` on the 52nd and died nine minutes from its wall. The same shape is
+#: opt-in one checkout over, at `IMPRESS/agent/scripts/delta_run_campaign.py` under
+#: `IMPRESS_A_DUMP_AFTER_S`. Set this only for a run whose purpose is the sampling.
+DUMP_EVERY_ENV = "ASD_DUMP_EVERY_S"
 
 
-def arm_stack_dumps(path: str, seconds: int = STACK_DUMP_SECONDS) -> str:
-    """Dump every thread's stack on a timer, for the whole run. **Always on** (backlog 166).
+def arm_stack_dumps(path: str, seconds: float | None = None) -> str:
+    """Arm every-thread stack dumps **on SIGUSR1**, for the whole run (backlog 166, 176).
 
-    Six runs of this campaign have stopped logging 10--31 minutes before their job ended, with
-    no terminal line and no error, and **2.0 node-hours of allocation have run after the last
-    line was written**. Five candidates are open and what separates them is one thing no run has
-    ever produced: a stack of the driver taken DURING the silence. `faulthandler`'s timer runs in
-    C and fires while the interpreter is blocked, which is exactly the condition in question;
-    `py-spy` is **not** in `ve/asd_campaign`, so nothing here may plan on it.
+    A C signal handler, so it fires while the interpreter is blocked -- which is the condition
+    in question -- and `py-spy` is **not** in `ve/asd_campaign`, so nothing here may plan on it.
+    `delta_sbatch.sh`'s watchdog sends the signal when `campaign.log` stops growing, so the
+    frames are walked **once per observed stall** rather than sixty times an hour.
 
     Armed unconditionally, including on a laptop with no `--log-file`, because an instrument that
     is switched on when somebody suspects a problem is one that is never on when a problem
-    appears. `exit=False`: this REPORTS, it does not decide the run is over.
+    appears. `enable()` costs nothing at all: it fires on a REAL fault and never walks a live
+    frame. `exit=False`: this REPORTS, it does not decide the run is over.
+
+    **`chain=False`, and that is not a style choice -- it is the difference between a dump and a
+    kill.** `chain=True` calls the PREVIOUS disposition after dumping, and with no previous
+    handler that disposition is `SIG_DFL`, whose default action for `SIGUSR1` is *terminate*.
+    Measured, both ways, in a child: `chain=True` dies `rc=138` (128 + 10) and `chain=False`
+    survives. So a watchdog signal sent to a stalled driver would have written the stack and
+    then killed the run -- backlog 176 a fourth time, through the fix for it.
+    `IMPRESS/agent/scripts/delta_run_campaign.py:140` carries `chain=True` and is latently
+    exposed the same way; nothing sends it the signal today.
+
+    **And `RADICAL_DEBUG` is named**, because `radical/utils/debug.py:464`-`:465` installs its
+    own `SIGUSR1` handler under that variable and prints to **stdout** rather than here: a
+    silent clobber that looks exactly like an armed instrument writing nothing, which is this
+    row's own failure mode. With `chain=False` that handler is replaced rather than chained to,
+    which is the safe direction.
 
     Returns where the dumps go, so the caller can say it in the log -- an instrument nobody can
     find the output of has not been installed.
@@ -165,8 +184,36 @@ def arm_stack_dumps(path: str, seconds: int = STACK_DUMP_SECONDS) -> str:
         stream = _STACK_DUMP
         target = path
     faulthandler.enable(file=stream, all_threads=True)
-    faulthandler.dump_traceback_later(seconds, repeat=True, file=stream, exit=False)
+    if hasattr(signal, "SIGUSR1"):
+        faulthandler.register(
+            signal.SIGUSR1, file=stream, all_threads=True, chain=False
+        )
+        target = f"{target} (on SIGUSR1)"
+    if os.environ.get("RADICAL_DEBUG"):
+        logging.getLogger("asd").warning(
+            "RADICAL_DEBUG is set: radical.utils installs its own SIGUSR1 handler and prints "
+            "to stdout, so stack dumps may not reach %s",
+            target,
+        )
+    if seconds is None:
+        seconds = float(os.environ.get(DUMP_EVERY_ENV, "0") or 0)
+    if seconds > 0:
+        # Opt-in only. See DUMP_EVERY_ENV: one run in two, measured.
+        faulthandler.dump_traceback_later(seconds, repeat=True, file=stream, exit=False)
+        target = f"{target} + every {seconds:g}s"
     return target
+
+
+def disarm_stack_dumps() -> None:
+    """Make a late `SIGUSR1` a no-op, once the campaign and the service are done.
+
+    **`SIG_IGN`, not `faulthandler.unregister`**: the default disposition of `SIGUSR1` is
+    *terminate*, so unregistering would turn a watchdog signal arriving during Dragon's teardown
+    into a kill -- which is backlog 176's own `FAILED 245:0` wearing a different hat. The cost is
+    that a stall in that last teardown is not diagnosable; the work is on disk by then.
+    """
+    if hasattr(signal, "SIGUSR1"):
+        signal.signal(signal.SIGUSR1, signal.SIG_IGN)
 
 
 def _describe_log_sinks() -> str:
@@ -558,7 +605,7 @@ async def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--stack-dump",
         default="",
-        help="where `faulthandler` writes its periodic all-thread stacks (backlog 166). "
+        help="where `faulthandler` writes its all-thread stacks on SIGUSR1 (backlog 166, 176). "
         "Empty: beside --log-file as <log>.stacks, or stderr when there is no log file. "
         "Give it a path OUTSIDE the run root, so the dumps do not disturb the measurement "
         "that the newest file under the run root is campaign.log itself.",
@@ -684,6 +731,9 @@ async def main(argv: list[str] | None = None) -> int:
         await service.stop()
         await flow.shutdown(skip_execution_backend=True)
         log.info("surrogate service stopped and the engine shut down")
+        # Backlog 176: past here only Dragon's own teardown is left, and a watchdog SIGUSR1
+        # arriving in it would walk live frames on a run whose work is already on disk.
+        disarm_stack_dumps()
     if engine_backends:
         # AuCaM leaves backends it was given to their owner, and so does the engine above.
         for backend in engine_backends:

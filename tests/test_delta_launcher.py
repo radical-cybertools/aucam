@@ -303,13 +303,84 @@ def test_the_stack_dumps_are_armed_whatever_the_invocation(tmp_path):
     import faulthandler
 
     try:
-        assert run_campaign.arm_stack_dumps("") == "stderr"
+        assert run_campaign.arm_stack_dumps("").startswith("stderr")
         assert faulthandler.is_enabled()
         target = str(tmp_path / "deep" / "asd.stacks")
-        assert run_campaign.arm_stack_dumps(target, 3600) == target
+        assert run_campaign.arm_stack_dumps(target).startswith(target)
         assert Path(target).exists(), "the directory is made rather than assumed"
     finally:
         faulthandler.cancel_dump_traceback_later()
+
+
+def test_no_timer_is_armed_by_default_and_the_signal_is(tmp_path, monkeypatch):
+    """**Backlog 176, and it is the whole episode.**
+
+    The repeat timer walks every Python thread's frame chain *while those threads run* --
+    `_Py_DumpTracebackThreads(current_tstate=0x0)` is CPython's marker for holding no GIL --
+    and over the only two runs that carried it, 111 complete dumps killed one of them. What
+    stays armed is the signal, which the watchdog fires on an observed stall.
+
+    **This test is also the `chain=False` guarantee, and it enforces it by surviving.**
+    `chain=True` calls the previous disposition after dumping; with no previous handler that is
+    `SIG_DFL`, whose default action for `SIGUSR1` is *terminate*. Measured in a child:
+    `chain=True` dies `rc=138` and `chain=False` survives. Flip it and this test does not fail,
+    it takes the whole pytest process down mid-run -- which is how it was found.
+    """
+    import faulthandler
+    import signal
+
+    monkeypatch.delenv(run_campaign.DUMP_EVERY_ENV, raising=False)
+    target = str(tmp_path / "asd.stacks")
+    try:
+        where = run_campaign.arm_stack_dumps(target)
+        assert "on SIGUSR1" in where
+        assert "every" not in where, "no periodic dump unless it was asked for"
+        # The signal is armed for real: raise it and the frames land in the file.
+        signal.raise_signal(signal.SIGUSR1)
+        written = Path(target).read_text()
+        assert "Current thread" in written or "Thread 0x" in written
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+        run_campaign.disarm_stack_dumps()
+        signal.signal(signal.SIGUSR1, signal.SIG_DFL)
+
+
+def test_the_timer_is_still_available_when_it_is_asked_for(tmp_path, monkeypatch):
+    """Made opt-in, not deleted -- the same shape as
+    `IMPRESS/agent/scripts/delta_run_campaign.py`'s `IMPRESS_A_DUMP_AFTER_S`. A run whose
+    PURPOSE is the periodic sampling can still have it, and pays the measured price knowingly.
+    """
+    import faulthandler
+
+    monkeypatch.setenv(run_campaign.DUMP_EVERY_ENV, "900")
+    target = str(tmp_path / "asd.stacks")
+    try:
+        assert "every 900s" in run_campaign.arm_stack_dumps(target)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+        run_campaign.disarm_stack_dumps()
+
+
+def test_a_late_signal_after_disarm_neither_dumps_nor_kills(tmp_path):
+    """**`SIG_IGN`, not `faulthandler.unregister`.**
+
+    The default disposition of `SIGUSR1` is *terminate*. Unregistering would turn a watchdog
+    signal arriving during Dragon's teardown into a kill -- backlog 176's own `FAILED 245:0`
+    wearing a different hat. This test would not survive that: it raises the signal at itself.
+    """
+    import faulthandler
+    import signal
+
+    target = str(tmp_path / "asd.stacks")
+    try:
+        run_campaign.arm_stack_dumps(target)
+        run_campaign.disarm_stack_dumps()
+        before = Path(target).read_text()
+        signal.raise_signal(signal.SIGUSR1)  # survives, and writes nothing
+        assert Path(target).read_text() == before
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+        signal.signal(signal.SIGUSR1, signal.SIG_DFL)
 
 
 def test_the_dump_file_is_held_past_the_call_that_opened_it(tmp_path):
