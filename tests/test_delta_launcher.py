@@ -345,6 +345,30 @@ def test_no_timer_is_armed_by_default_and_the_signal_is(tmp_path, monkeypatch):
         signal.signal(signal.SIGUSR1, signal.SIG_DFL)
 
 
+def test_the_parser_can_actually_be_built():
+    """**The one that cost job 25107803, 29 seconds into a one-hour allocation.**
+
+    Every other test here calls `arm_stack_dumps` directly, and the pre-flight's joint 0 reads
+    both files as TEXT and asks whether every flag the launcher passes is *defined*.
+    `--stack-dump-interval` was defined, and its `default=` named a constant that had just been
+    renamed -- so the parser raised `NameError` while being BUILT, before argparse ever saw
+    argv. Neither a direct call nor a text scan can see that; only running it can.
+
+    `--help` is the cheapest argv that exercises every `add_argument` call and every expression
+    inside a `default=`. In a child, because importing the campaign pulls `rome`.
+    """
+    import subprocess
+    import sys
+
+    script = Path(run_campaign.__file__)
+    done = subprocess.run(
+        [sys.executable, str(script), "--help"],
+        cwd=str(script.parent), capture_output=True, text=True, timeout=300,
+    )
+    assert done.returncode == 0, (done.stderr or done.stdout)[-800:]
+    assert "--stack-dump-interval" in done.stdout
+
+
 def test_the_timer_is_still_available_when_it_is_asked_for(tmp_path, monkeypatch):
     """Made opt-in, not deleted -- the same shape as
     `IMPRESS/agent/scripts/delta_run_campaign.py`'s `IMPRESS_A_DUMP_AFTER_S`. A run whose

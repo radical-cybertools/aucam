@@ -610,8 +610,12 @@ async def main(argv: list[str] | None = None) -> int:
         "Give it a path OUTSIDE the run root, so the dumps do not disturb the measurement "
         "that the newest file under the run root is campaign.log itself.",
     )
-    ap.add_argument("--stack-dump-interval", type=int, default=STACK_DUMP_SECONDS,
-                    help="seconds between stack dumps; 0 turns the instrument off")
+    ap.add_argument(
+        "--stack-dump-interval", type=float, default=None,
+        help="seconds between PERIODIC stack dumps. Default none: the dump is armed on "
+        "SIGUSR1, which delta_sbatch.sh's watchdog sends when campaign.log stops growing "
+        "(backlog 176). Set this only for a run whose PURPOSE is the periodic sampling -- it "
+        f"cost job 25094107 -- or export {DUMP_EVERY_ENV}. 0 is the same as the default.")
     args = ap.parse_args(argv)
 
     # A stream handler AND, when asked, a file handler.
@@ -634,14 +638,12 @@ async def main(argv: list[str] | None = None) -> int:
     # IMMEDIATELY AFTER LOGGING AND BEFORE ANYTHING ELSE, because the silence has never been
     # observed to start at a distinguished point and an instrument armed after the backend is
     # built cannot rule out the backend being built. Backlog 166.
-    if args.stack_dump_interval > 0:
-        dump_to = args.stack_dump or (f"{args.log_file}.stacks" if args.log_file else "")
-        log.info("stack dumps every %ss -> %s (backlog 166: always on)",
-                 args.stack_dump_interval,
-                 arm_stack_dumps(dump_to, args.stack_dump_interval))
-    else:
-        log.warning("stack dumps DISABLED by --stack-dump-interval 0; backlog 166 is "
-                    "unattributed and this run will not help")
+    # ALWAYS armed -- there is no longer an off switch, because the thing that is always on is
+    # now free: `enable()` fires on a real fault and `register(SIGUSR1)` waits to be asked.
+    # Only the PERIODIC dump is optional, and it is the part that cost job 25094107.
+    dump_to = args.stack_dump or (f"{args.log_file}.stacks" if args.log_file else "")
+    log.info("stack dumps -> %s (backlog 166, 176)",
+             arm_stack_dumps(dump_to, args.stack_dump_interval))
     for d in (args.run_root, args.corpus, args.checkpoints):
         Path(d).mkdir(parents=True, exist_ok=True)
 
