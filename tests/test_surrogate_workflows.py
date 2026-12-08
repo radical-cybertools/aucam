@@ -21,7 +21,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib.util
+import logging
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -586,3 +588,63 @@ def test_a_round_that_overruns_is_reported_rather_than_waited_on(tmp_path, monke
     reporter = _FakeReporter(inbox=[SimpleNamespace(name="train", payload={})])
     asyncio.run(_run_until(_block(tmp_path, round_timeout_s=0.05), reporter, reports=2))
     assert any(r["round_timeout"] for r in reporter.emitted)
+
+
+# ---------------------------------------------------------------------------
+# a health poll that hangs must not take the campaign with it
+# ---------------------------------------------------------------------------
+#
+# asteer item 166.  On 2026-12-07 (job 25077309) `manager.report()` stopped
+# returning inside this loop -- a Dragon ddict key scan over a sub-namespace the
+# stream task pops from.  Every coroutine that logs or reaps is on that loop, so
+# the campaign went quiet for 31 minutes with no error and no shutdown line, and
+# a finished `md_label.json` was never reaped: the round was missed by one label
+# that was on disk.  ROME no longer scans, but why that scan never returned is
+# NOT established, so the call is bounded.  This is that run as a unit test.
+
+
+class _HangingManager(_FakeManager):
+    """A manager whose health call never returns, as ROME's did on 2026-12-07."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = threading.Event()
+        self.release = threading.Event()   # never set by the test, as nothing set it there
+
+    def report(self) -> dict:
+        self.entered.set()
+        self.release.wait()                # blocks its thread forever
+        return super().report()
+
+
+def test_a_health_poll_that_never_returns_does_not_stop_the_campaign(
+        tmp_path, monkeypatch, caplog):
+    """THE PROPERTY IS THAT THE LOOP KEEPS GOING, not that the poll succeeds.
+
+    Remove the bound in `probe_off_loop` and this test hangs rather than fails,
+    which is exactly what the campaign did for 31 minutes of a one-hour
+    allocation.
+    """
+    manager = _HangingManager()
+    _stub_rome(monkeypatch, manager, owed=2, added=2)
+    reporter = _FakeReporter()
+    caplog.set_level(logging.ERROR)
+
+    asyncio.run(_run_until(_block(tmp_path, stream_probe_timeout_s=0.05),
+                           reporter, reports=3, timeout=10.0))
+
+    assert manager.entered.is_set(), "the poll was never made at all"
+    assert len(reporter.emitted) >= 3, "the loop stopped when the poll did"
+    # Still doing its real work -- reaping labels is what the silence cost.
+    assert reporter.emitted[-1]["owed"] == 2
+    assert any("the loop was NOT held" in r.message for r in caplog.records), \
+        "a bounded hang must say so, or it is another silence"
+    manager.release.set()
+
+
+def test_the_probe_pool_is_not_the_shared_default(tmp_path, monkeypatch):
+    """One dedicated worker, because a stranded one in the default pool brings the
+    silence back about twenty minutes later looking identical."""
+    pool = asd_workflows._probe_pool()
+    assert pool is asd_workflows._probe_pool(), "one pool per process"
+    assert pool._max_workers == 1

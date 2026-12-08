@@ -1327,6 +1327,63 @@ def _stream_future_states(manager: Any, model_id: str) -> str:
     return ",".join(states)
 
 
+_PROBE_POOL: Any = None
+"""A thread the health poll may lose, so the campaign never loses the loop.
+
+**ONE DEDICATED WORKER, NOT THE SHARED DEFAULT, AND THE REASON IS ARITHMETIC**
+(asteer item 166). `asyncio.to_thread` runs on the default executor, and a call
+that never returns strands the worker it is on; at this loop's 30 s poll the
+default `min(32, cpu + 4)` pool is exhausted inside about twenty minutes of the
+first hang, after which `to_thread` itself blocks the loop and the silence comes
+back -- later, and indistinguishable from the one it was meant to prevent. A
+dedicated single-worker pool is simply abandoned instead, and the campaign goes
+on reaping with one fewer diagnostic.
+
+Created lazily because importing this module must not cost a thread: the design
+client imports it, and so does every test.
+"""
+
+
+def _probe_pool() -> Any:
+    global _PROBE_POOL  # noqa: PLW0603 - one pool per process, by construction
+    if _PROBE_POOL is None:
+        from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+        _PROBE_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="asd-probe")
+    return _PROBE_POOL
+
+
+async def probe_off_loop(fn: Any, *args: Any, what: str, timeout: float = 15.0) -> Any:
+    """Call a blocking cross-process function without putting it on the event loop.
+
+    **WHY A DIAGNOSTIC NEEDS THIS AT ALL** (asteer item 166). ROME's `Namespace`
+    is a `MutableMapping`, so a shared-state read cannot be `await`ed and does not
+    look like I/O at the call site: `Manager.report()` reads as a snapshot of local
+    attributes and is a fan-out of cross-process round trips. On 2026-12-07 one of
+    them stopped returning inside this campaign's event loop (job 25077309), and
+    because every coroutine that logs or reaps lives on that loop, the campaign
+    went quiet for 31 minutes while a finished `md_label.json` sat unreaped -- the
+    round was missed by one label that was on disk.
+
+    The scan that hung is gone (ROME publishes the depth from the task that pops
+    the queue), **but why it never returned is NOT established**, and
+    `Manager.report()` still reads the corpus counters across processes. So this
+    bounds what is left: a hang costs one ERROR line and the loop keeps running.
+
+    Returns `None` on timeout, having said so at ERROR.
+    """
+    loop = asyncio.get_running_loop()
+    try:
+        return await asyncio.wait_for(
+            loop.run_in_executor(_probe_pool(), lambda: fn(*args)), timeout)
+    except TimeoutError:
+        # Said explicitly, because the distinction is the whole finding: a slow
+        # ddict and a stopped driver produced identical logs for six runs.
+        log.error("[ASD] %s did not return within %.0fs -- the loop was NOT held, "
+                  "the campaign is still running", what, timeout)
+        return None
+
+
 def watch_stream_tasks(manager: Any, model_id: str) -> int:
     """Log why each of this model's stream tasks ended. Returns how many are watched.
 
@@ -1550,6 +1607,10 @@ def make_surrogate_block(
     # default of 30s: a client that gives up before the task it runs inside is allowed to
     # finish turns a slow stream into a failed design (asteer item 149).
     stream_timeout_s: float = 110.0,
+    # How long the HEALTH POLL may take before the loop gives up on it and carries on
+    # (asteer item 166). Nothing waits on this answer: it is one log line, so the bound is
+    # short. It is not `stream_timeout_s`, which is what a DESIGN waits for a score.
+    stream_probe_timeout_s: float = 15.0,
     seed_prior: bool = False,
     rome_root: str | None = None,
 ):
@@ -1681,8 +1742,21 @@ def make_surrogate_block(
                 # reason was recorded nowhere on disk. This does not fix that; it makes the
                 # next run evidence instead of another silence. On the first pass and on
                 # every change, so a healthy stream costs one line and a sick one is loud.
+                #
+                # AND IT IS NOW ASKED OFF THIS THREAD, BOUNDED (asteer item 166). The
+                # `pending` sum this call used to compute scanned a ddict sub-namespace
+                # the stream TASK pops from, and on 2026-12-07 that scan stopped
+                # returning inside this loop -- 31 minutes of no logging, no reaping,
+                # and a finished `md_label.json` nobody collected. ROME now publishes
+                # the depth from the task that pops the queue, so `report()` scans
+                # nothing; `Manager.report()` still reads the corpus counters across
+                # processes, and why the first scan hung is NOT established, so what
+                # remains is bounded rather than trusted.
                 try:
-                    health = (s.manager.report().get("streams") or {}).get(model_id) or {}
+                    report = await probe_off_loop(
+                        s.manager.report, what=f"{model_id}: manager.report()",
+                        timeout=float(stream_probe_timeout_s))
+                    health = ((report or {}).get("streams") or {}).get(model_id) or {}
                     status = list(health.get("status") or [])
                     # ...AND WHAT ITS FUTURES SAY, WHICH IS NOT THE SAME THING AND IS THE
                     # CORRECTION THIS EPISODE OWES (asteer item 148). The block above was
@@ -1699,11 +1773,18 @@ def make_surrogate_block(
                     if status != last_status or futures != last_futures:
                         level = (log.info if status == ["RUNNING"] and "FAILED" not in futures
                                  else log.error)
+                        # `pending` is what a replica last SAW, so the line carries its
+                        # age: "0 pending" from a task that has never claimed is not the
+                        # same claim as "0 pending" measured a second ago, and a number
+                        # that cannot say which is how a diagnostic misleads.
+                        seen_at = health.get("pending_observed_at")
+                        age = ("never" if not seen_at
+                               else "%.0fs ago" % max(0.0, time.time() - float(seen_at)))
                         level("[ASD] %s: stream status %s futures %s -- %d task(s), "
-                              "%d pending, published v%d", model_id, status or "none",
+                              "%d pending (%s), published v%d", model_id, status or "none",
                               futures or "none",
                               int(health.get("tasks", 0) or 0),
-                              int(health.get("pending", 0) or 0),
+                              int(health.get("pending", 0) or 0), age,
                               int(health.get("model_version", 0) or 0))
                         last_status, last_futures = status, futures
                 except Exception as exc:  # noqa: BLE001
@@ -1739,6 +1820,17 @@ def make_surrogate_block(
                         timed_out = True
                         log.error("[ASD] %s: a round did not finish within %.0fs",
                                   model_id, round_timeout_s)
+                # DELIBERATELY STILL ON THIS THREAD, AND THE ASYMMETRY IS THE REASON
+                # (asteer item 166). `total_count` is `len(self._records.keys())` --
+                # another ddict key scan, every poll -- and so is the iteration inside
+                # `pump` above. Neither has ever been observed to block, and `_records`
+                # has NO CONCURRENT POPPER: eviction is off unless `max_records` is set
+                # (`rome/data.py` warns about exactly that), and `clear()` runs in this
+                # thread. So ROME's documented truncation condition does not hold for
+                # them, where it held for `_requests` the whole time. Moving these too
+                # would be acting on the hypothesis about why the scan hung, and that
+                # hypothesis is not established -- four invented mechanisms in a
+                # fortnight is why this line is a comment and not a change.
                 await reporter.emit(score=0.0, metrics={
                     **base,
                     "corpus": int(getattr(s.manager.data, "total_count", 0) or 0),
