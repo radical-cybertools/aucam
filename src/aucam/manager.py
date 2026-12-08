@@ -40,6 +40,24 @@ class CampaignManager:
     every route; AuCaM does not shut these backends down either::
 
         cm = CampaignManager(backend=[compute, local])
+
+    ``flow`` goes one step further and hands AuCaM an engine that is already
+    running.  AuCaM then uses it and **does not shut it down**, exactly as it
+    leaves a ``backend`` it was given to its owner — the caller created it, so
+    the caller ends it.  That is what a long-lived service alongside the
+    campaign needs: a backend's task-state callback is a single slot
+    (``rhapsody.backends.base.register_callback`` assigns ``_callback_func``),
+    so a second engine over the same backend would silently take this one's
+    task events, and AuCaM's charging and telemetry read exactly those::
+
+        flow = await WorkflowEngine.create(backend=backend)
+        service = await my_service.start(flow)     # outlives the campaign
+        cm = CampaignManager(backend=backend, flow=flow)
+
+    Telemetry stays the caller's business for an engine AuCaM did not create:
+    ``enable_telemetry`` is ignored with ``flow``, because starting a
+    collector on somebody else's engine and stopping it at the end of a
+    campaign it also did not own is not AuCaM's to do.
     """
 
     def __init__(
@@ -47,8 +65,10 @@ class CampaignManager:
         backend: Any | list[Any] = None,
         enable_telemetry: bool = False,
         telemetry_checkpoint_dir: str | None = None,
+        flow: Any = None,
     ) -> None:
         self._backend = backend
+        self._flow = flow
         self._enable_telemetry = enable_telemetry
         self._telemetry_checkpoint_dir = telemetry_checkpoint_dir
         self._running = False
@@ -61,7 +81,9 @@ class CampaignManager:
         """Run the campaign until it ends and return its :class:`CampaignOutcome`.
 
         Creates the AsyncFlow WorkflowEngine (and a local RHAPSODY backend if
-        none was given), runs the campaign, and shuts the engine down.  On
+        none was given), runs the campaign, and shuts the engine down.  With an
+        engine given to ``CampaignManager(flow=...)`` it runs on that one and
+        leaves it running, as it leaves a given ``backend`` alone.  On
         SIGTERM / SIGINT the campaign shuts down gracefully and the outcome has
         ``exit_reason="signal"``.
         """
@@ -73,11 +95,21 @@ class CampaignManager:
         from radical.asyncflow import WorkflowEngine
         from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
 
-        backend = self._backend if self._backend is not None else await ConcurrentExecutionBackend()
-        flow = await WorkflowEngine.create(backend=backend)
-        logger.info("[CM] WorkflowEngine ready")
+        # An engine we were handed is the caller's, start to finish: we neither
+        # build one nor shut it down, and the `finally` below reads the same
+        # flag so the two halves cannot drift apart.
+        owns_flow = self._flow is None
+        if owns_flow:
+            backend = (
+                self._backend if self._backend is not None else await ConcurrentExecutionBackend()
+            )
+            flow = await WorkflowEngine.create(backend=backend)
+            logger.info("[CM] WorkflowEngine ready")
+        else:
+            flow = self._flow
+            logger.info("[CM] running on the engine the caller gave us; it stays up afterwards")
         try:
-            if self._enable_telemetry:
+            if self._enable_telemetry and owns_flow:
                 await flow.start_telemetry(
                     checkpoint_path=self._telemetry_checkpoint_dir,
                     resource_poll_interval=1.0,
@@ -106,12 +138,13 @@ class CampaignManager:
             logger.info("[CM] %s: complete (exit=%s)", spec.name, outcome.exit_reason)
             return outcome
         finally:
-            telemetry = getattr(flow, "_telemetry", None)
-            if telemetry is not None:
-                await telemetry.stop()
-                logger.info("[CM] asyncflow telemetry stopped")
-            await flow.shutdown(skip_execution_backend=self._backend is not None)
-            logger.info("[CM] WorkflowEngine shut down")
+            if owns_flow:
+                telemetry = getattr(flow, "_telemetry", None)
+                if telemetry is not None:
+                    await telemetry.stop()
+                    logger.info("[CM] asyncflow telemetry stopped")
+                await flow.shutdown(skip_execution_backend=self._backend is not None)
+                logger.info("[CM] WorkflowEngine shut down")
             self._instance = None
             self._task = None
             self._running = False

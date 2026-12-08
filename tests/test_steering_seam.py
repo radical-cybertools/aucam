@@ -683,7 +683,7 @@ def test_the_shipped_campaign_builds_the_seam(tmp_path):
         checkpoint_dir=None,
         label_store=str(tmp_path / "labels"),
         # One surrogate, so the spec declares three workflows rather than five: this test is
-        # about the seam being built, and `make_surrogate_block` is covered on its own.
+        # about the seam being built, and `SurrogateService` is covered on its own.
         surrogates="pocket_preorg",
         model="D",
         no_guard=True,

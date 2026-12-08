@@ -32,6 +32,7 @@ import faulthandler
 import logging
 import os
 import sys
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -53,11 +54,13 @@ from controller import AsdPolicy  # noqa: E402
 from workflows import (  # noqa: E402
     DEFAULT_TOP_K,
     SURROGATE_MODELS,
+    SurrogateService,
     make_design_block,
     make_label_block,
-    make_surrogate_block,
+    make_round_block,
     rome_example_dir,
-    surrogate_workflow,
+    round_workflow,
+    scorer_for,
     validate_label_wiring,
 )
 
@@ -258,14 +261,63 @@ def _promotion_policy(cfg: dict[str, Any], run_root: str) -> dict[str, str]:
     }
 
 
-def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
+def surrogate_models(cfg: dict[str, Any], args: argparse.Namespace) -> tuple[str, ...]:
+    """Which models this run brings up. `--surrogates` wins over the config.
+
+    Lifted out of `build_spec` by asteer item 175, because two things now need it and they
+    must not be able to disagree: the ROUND workflows the campaign declares, and the SERVICE
+    the driver starts beside it. A model with a round and no stream would train something
+    nothing serves; a stream with no round would serve something nothing retrains.
+    """
+    surrogate_cfg = cfg.get("surrogates") or {}
+    chosen = tuple(args.surrogates.split(",")) if args.surrogates else tuple(
+        surrogate_cfg.get("models") or SURROGATE_MODELS)
+    if unknown := [m for m in chosen if m not in SURROGATE_MODELS]:
+        raise ValueError(
+            f"surrogates {unknown} are not models this project trains; it trains "
+            f"{list(SURROGATE_MODELS)} (D1), and `ligandmpnn` is a stage called at fixed weights"
+        )
+    return chosen
+
+
+def build_service(cfg: dict[str, Any], args: argparse.Namespace) -> SurrogateService:
+    """The inference service the DRIVER owns, not a workflow (asteer item 175).
+
+    Built here and started in `main` against the campaign's own engine, before the campaign
+    exists. It is not in `build_spec` because it is not part of the spec: AuCaM schedules
+    work with a cost, and serving a model for the length of a job has no cost AuCaM could
+    charge except its wall -- which is exactly what cancelled the stream at thirty minutes in
+    job `25094107`.
+    """
+    surrogate_cfg = cfg.get("surrogates") or {}
+    promotion = _promotion_policy(cfg, args.run_root)
+    interval = float(cfg.get("report_interval_s", 30.0))
+    return SurrogateService(
+        surrogate_models(cfg, args),
+        label_store=args.label_store,
+        registry_root=promotion.get("registry_root") or str(Path(args.run_root) / "registry"),
+        checkpoint_root=args.checkpoints,
+        output_dir=args.run_root,
+        min_samples=dict(surrogate_cfg.get("min_samples") or {}),
+        stream_gpus=int(surrogate_cfg.get("stream_gpus", 0)),
+        poll_interval_s=float(surrogate_cfg.get("poll_interval_s", interval)),
+        # Per model, because only Model B blocks a cold start. A dict rather than a flag so a
+        # campaign enabling it for `pocket_preorg` does not quietly ask for one on
+        # `aff_delta`, which `seed_prior_version` would refuse by name at run time.
+        seed_prior=dict(surrogate_cfg.get("seed_prior") or {}),
+    )
+
+
+def build_spec(
+    cfg: dict[str, Any], args: argparse.Namespace, service: SurrogateService | None = None
+) -> CampaignSpec:
     wf = cfg.get("workflows") or {}
     interval = float(cfg.get("report_interval_s", 30.0))
     # ~~rome_cfg~~ -- the `rome:` block sized the training round this campaign no longer
     # runs (backlog 127). The numbers it held now belong to the resident service, which
     # reads them from its own environment ($ASD_MIN_SAMPLES_*, $ASD_TRAIN_GPUS_*).
 
-    def workflow(name: str, block: Any, *, resident: bool = False) -> WorkflowConfig:
+    def workflow(name: str, block: Any) -> WorkflowConfig:
         own = dict(wf.get(name) or {})
         return WorkflowConfig(
             name=name,
@@ -284,13 +336,19 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
             # once its real cost on Delta is known.
             learn=bool(own.get("learn", False)),
             resources=own.get("resources") or {"cpus": 1},
-            # A resident workflow has no wall time of its own: it ends with the campaign, and
-            # a bound here would cancel the stream the design chain is scoring against.
-            max_wall_time_s=None if resident else own.get("max_wall_time_s"),
-            # Everything is launched by the controller, with a reason -- EXCEPT a resident
-            # surrogate, which is launched once at start and then holds its slot for the
-            # campaign. The controller never launches it; it sends it a `train` message.
-            launch_on_start=resident,
+            # ~~A resident workflow has no wall time of its own~~ -- EVERY WORKFLOW THIS
+            # CAMPAIGN DECLARES NOW HAS A WALL, because none of them is resident any more
+            # (asteer item 175). The sentence this comment used to carry was right and was
+            # the whole argument for the change: a bound here would cancel the stream the
+            # design chain is scoring against -- and `spending_limit` was that bound by
+            # another road, 8 cpus x 0.5 h against a 4.0 cpu_hours limit, which cancelled it
+            # at thirty minutes in job `25094107`. A workflow whose wall must not bound it is
+            # not a workflow; it is `SurrogateService`.
+            max_wall_time_s=own.get("max_wall_time_s"),
+            # Everything is launched by the controller, with a reason. Nothing is launched at
+            # start: the thing that was -- the resident surrogate -- is now started by the
+            # driver, before the campaign exists.
+            launch_on_start=False,
             # A design or label that stops reporting has stalled; the bound is a
             # multiple of the interval it reports on (AuCaM's own floor is 3x).
             stale_timeout_s=own.get("stale_timeout_s", 4 * interval),
@@ -367,15 +425,17 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
     # into is the registry the gate reads: one root, named once.
     promotion = _promotion_policy(cfg, args.run_root)
     surrogate_cfg = cfg.get("surrogates") or {}
-    chosen = tuple(args.surrogates.split(",")) if args.surrogates else tuple(
-        surrogate_cfg.get("models") or SURROGATE_MODELS)
-    if unknown := [m for m in chosen if m not in SURROGATE_MODELS]:
-        raise ValueError(
-            f"surrogates {unknown} are not models this project trains; it trains "
-            f"{list(SURROGATE_MODELS)} (D1), and `ligandmpnn` is a stage called at fixed weights"
-        )
-    surrogates = {
-        surrogate_workflow(model_id): make_surrogate_block(
+    chosen = surrogate_models(cfg, args)
+    scorer_model = scorer_for(args.design_spec)
+    # ~~ONE RESIDENT WORKFLOW PER MODEL~~ -- ONE ROUND WORKFLOW PER MODEL, asteer item 175.
+    # A resident workflow is charged the resources it holds times the time it has run, so
+    # `resources: {cpus: 8}` against `spending_limit: {cpu_hours: 4.0}` cancelled Model B's
+    # stream at exactly thirty minutes in job `25094107` and the six design launches after it
+    # all failed. What is declared here now is the thing that HAS a cost: one training round,
+    # finite, bounded by `round_timeout_s`, launched when the controller asks. Serving the
+    # model between rounds is `build_service` above, which the driver owns.
+    rounds = {
+        round_workflow(model_id): make_round_block(
             model_id,
             label_store=args.label_store,
             registry_root=promotion.get("registry_root") or str(Path(args.run_root) / "registry"),
@@ -383,13 +443,8 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
             output_dir=args.run_root,
             min_samples=int((surrogate_cfg.get("min_samples") or {}).get(model_id, 20)),
             trainer_gpus=int((surrogate_cfg.get("trainer_gpus") or {}).get(model_id, 1)),
-            stream_gpus=int(surrogate_cfg.get("stream_gpus", 0)),
             poll_interval_s=float(surrogate_cfg.get("poll_interval_s", interval)),
             round_timeout_s=float(surrogate_cfg.get("round_timeout_s", 1800.0)),
-            # Per model, because only Model B blocks a cold start. A dict rather than a flag
-            # so a campaign enabling it for `pocket_preorg` does not quietly ask for one on
-            # `aff_delta`, which `seed_prior_version` would refuse by name at run time.
-            seed_prior=bool((surrogate_cfg.get("seed_prior") or {}).get(model_id, False)),
         )
         for model_id in chosen
     }
@@ -416,13 +471,26 @@ def build_spec(cfg: dict[str, Any], args: argparse.Namespace) -> CampaignSpec:
                          "label_store": args.label_store,
                          # The models with a workflow are the models the gate may promote.
                          "surrogates": chosen,
+                         # WHAT ENDS THIS CAMPAIGN WHEN ITS SCORER GOES (asteer item 175).
+                         # Read off the DESIGN SPEC, because that is where it is true: an arm
+                         # whose stages include `preorg_score` cannot finish a round without
+                         # Model B, and the control arm and the mock chains declare no such
+                         # stage and must never be ended for missing it. Same test
+                         # `_await_stream` makes, one layer up.
+                         "scorer_model": scorer_model,
+                         "scorer_available": service.serving if service is not None else None,
                          **promotion})
         ),
-        # FIVE workflow types: design, one label, and one per surrogate. The architecture of
-        # record is six -- `md_label` and `abfe_label` are separate types -- and the second
-        # labeller is declared the day `abfe_label` does something ([132](#)); see the episode.
+        # FIVE workflow types: design, one label, and one ROUND per surrogate. The
+        # architecture of record is six -- `md_label` and `abfe_label` are separate types --
+        # and the second labeller is declared the day `abfe_label` does something ([132](#)).
+        #
+        # ~~`resident=True` for the surrogates~~ -- there is no resident workflow any more
+        # (asteer item 175). A round has a wall of its own and must have one: unlike a stream
+        # the design chain scores against, a round that never ends is a round nobody should
+        # wait for, which is what `round_timeout_s` already said inside the body.
         workflows=[workflow("design", design), workflow("label", label)]
-        + [workflow(name, block, resident=True) for name, block in surrogates.items()],
+        + [workflow(name, block) for name, block in rounds.items()],
         policy_interval_s=float(cfg.get("policy_interval_s", 5.0)),
         shutdown_timeout_s=float(cfg.get("shutdown_timeout_s", 300.0)),
         checkpoint_dir=args.checkpoint_dir,
@@ -531,7 +599,11 @@ async def main(argv: list[str] | None = None) -> int:
         Path(d).mkdir(parents=True, exist_ok=True)
 
     cfg = load_config(args.config)
-    spec = build_spec(cfg, args)
+    # The SERVICE first, the spec second: the spec's controller is handed `service.serving`,
+    # which is what lets the campaign end rather than spend its wall launching designs that
+    # cannot finish (asteer item 175). Built here, started below once there is an engine.
+    service = build_service(cfg, args)
+    spec = build_spec(cfg, args, service)
 
     # ROME'S EXAMPLE GOES ON THE PATH **BEFORE** THE BACKEND IS BUILT, AND THE ORDER IS THE
     # WHOLE POINT (asteer item 148). `rome_example_dir` exports `$PYTHONPATH` as well as
@@ -575,18 +647,45 @@ async def main(argv: list[str] | None = None) -> int:
             getattr(batch, "num_workers", "n/a") if batch is not None else "n/a",
         )
 
-    cm = CampaignManager(backend=engine_backends)
-    outcome = await cm.run(spec)
+    # ONE ENGINE, BUILT HERE, AND IT CANNOT BE TWO (asteer item 175). The service and the
+    # campaign share the engine because a backend's task-state callback is a SINGLE SLOT --
+    # `rhapsody/backends/base.py:119` assigns `_callback_func`, and the Dragon backend has
+    # one too (`execution/dragon.py:459`) -- so a second `WorkflowEngine` over this backend
+    # would silently take AuCaM's task events, which is what its charging and telemetry read.
+    # AuCaM uses what it is given and leaves it running, exactly as it leaves the backend.
+    from radical.asyncflow import WorkflowEngine  # noqa: PLC0415
 
-    log.info(
-        "exit=%s promotions=%s spent=%s",
-        outcome.exit_reason,
-        outcome.summary.get("promotions"),
-        outcome.spent,
-    )
-    log.info("summary: %s", outcome.summary)
+    flow = await WorkflowEngine.create(backend=engine_backends)
+    log.info("engine ready; starting the surrogate service BEFORE the campaign")
+
+    # BEFORE THE CAMPAIGN EXISTS, which is what removes backlog 149's startup race rather
+    # than waiting it out: the design client's binding is in place before any design launch
+    # can ask for it, so `_await_stream` can now only fail because the service died.
+    await service.start(flow)
+    poller = asyncio.create_task(service.poll(), name="surrogate-service")
+    try:
+        cm = CampaignManager(backend=engine_backends, flow=flow)
+        outcome = await cm.run(spec)
+
+        log.info(
+            "exit=%s promotions=%s spent=%s",
+            outcome.exit_reason,
+            outcome.summary.get("promotions"),
+            outcome.spent,
+        )
+        log.info("summary: %s", outcome.summary)
+    finally:
+        # The service outlives the campaign and this is where it stops -- after the campaign,
+        # because a label or design still winding down may still score, and before the engine,
+        # because its stream tasks run on it.
+        poller.cancel()
+        with suppress(asyncio.CancelledError):
+            await poller
+        await service.stop()
+        await flow.shutdown(skip_execution_backend=True)
+        log.info("surrogate service stopped and the engine shut down")
     if engine_backends:
-        # AuCaM leaves backends it was given to their owner.
+        # AuCaM leaves backends it was given to their owner, and so does the engine above.
         for backend in engine_backends:
             await backend.shutdown()
     return 0 if outcome.goal_reached else 1

@@ -202,7 +202,8 @@ def test_the_controller_regroups_the_corpus_before_it_asks_for_a_round(tmp_path,
     res = asd_controller.PolicyResult()
     ctrl._request_rounds(res)
 
-    assert [m.name for m in res.messages] == ["train", "train"]
+    assert sorted(r.workflow_type for r in res.launch_requests) == [
+        "train_lig_anchor", "train_pocket_preorg"]
     assert seen == [str(tmp_path)], "corpus-wide, so once -- not once per model"
 
 
@@ -231,7 +232,8 @@ def test_a_regrouping_that_fails_does_not_cost_the_round(tmp_path, monkeypatch):
     res = asd_controller.PolicyResult()
     ctrl._request_rounds(res)
 
-    assert [m.name for m in res.messages] == ["train", "train"]
+    assert sorted(r.workflow_type for r in res.launch_requests) == [
+        "train_lig_anchor", "train_pocket_preorg"]
 
 
 def test_no_label_store_is_logged_and_not_refused(tmp_path):
@@ -242,7 +244,7 @@ def test_no_label_store_is_logged_and_not_refused(tmp_path):
     res = asd_controller.PolicyResult()
     ctrl._request_rounds(res)
 
-    assert [m.name for m in res.messages] == ["train"]
+    assert [r.workflow_type for r in res.launch_requests] == ["train_pocket_preorg"]
 
 
 def _pass():

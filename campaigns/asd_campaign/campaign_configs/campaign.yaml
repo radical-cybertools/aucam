@@ -3,18 +3,28 @@
 
 # The allocation AuCaM schedules against (one Delta GPU node by default).
 capacity: {cpus: 64, gpus: 4}
-# 8 and not 4 since backlog 127 option 3: THREE surrogate workflows are resident, so they hold
-# three of these slots for the whole campaign, and at 4 the design and label workflows would
-# contend for the one left. D3's measurement (28 task slots to spare) is about asyncflow's
-# TASK admission; this is AuCaM's WORKFLOW admission -- a different level and a different unit,
-# which is the placement determination's whole point.
+# ~~8 and not 4 since backlog 127 option 3: THREE surrogate workflows are resident, so they
+# hold three of these slots for the whole campaign~~ -- **NOTHING IS RESIDENT SINCE asteer item
+# 175**, and the reason that sentence gave is exactly why: a workflow holding a slot for the
+# whole campaign is also charged for the whole campaign, which auto-cancelled Model B's stream
+# at thirty minutes in job 25094107. What wants slots now is design, label and whichever
+# ROUNDS the controller has asked for.
+#
+# **The number does not move, and that is deliberate**: 8 still fits, and lowering it would be
+# a tuning decision with nothing measured behind it. What changed is the headroom -- three
+# slots and the 2 GPUs the resident trainers declared are no longer held for the campaign's
+# life, so a label has more of the node to be admitted into. D3's measurement (28 task slots
+# to spare) is about asyncflow's TASK admission; this is AuCaM's WORKFLOW admission -- a
+# different level and a different unit, which is the placement determination's whole point.
 max_concurrent_workflows: 8
 # ~~1~~ -> 2, by the user's decision 2026-12-03 for E6 (asteer item 144). This caps running
 # instances PER WORKFLOW TYPE, so at 1 the `design_top_k: 4` designs a launch selects are
 # measured one after another: 4 x the measured 0.602-0.793 GPU-h a design (job 24877649) is
 # ~3.2 GPU-h of wall before a round can even be asked, inside a 4 h job that also has to
 # design and train. At 2 it is ~1.6. Two `md_label` tasks want 2 GPUs and 32 of 64 cores
-# (`md_label/spec.yaml:14`), which fits what the one resident trainer below leaves.
+# (`md_label/spec.yaml:14`), which the node has room for -- ~~what the one resident trainer
+# below leaves~~, there being no resident trainer since asteer item 175; a round holds its GPU
+# for the round and gives it back.
 # NOT 4: that wants every GPU on the node for labels alone, so AuCaM would admit fewer anyway
 # and the number would be aspirational rather than a setting.
 max_concurrency_per_workflow: 2
@@ -62,10 +72,23 @@ workflows:
     spending_limit: {gpu_hours: 20.0, cpu_hours: 4.0}
     resources: {cpus: 8, gpus: 1}
     max_wall_time_s: 3600
-  # ~~train~~ -- gone with the LigandMPNN round (127, D1). THREE SURROGATE WORKFLOWS take its
-  # place, one per model, each resident for the campaign. `gpus: 1` is the trainer's; the stream
-  # it also owns asks for `surrogates.stream_gpus`, which is 0 because a five-member MLP over
-  # nine inputs does not want a device.
+  # ~~train~~ -- gone with the LigandMPNN round (127, D1). ~~THREE SURROGATE WORKFLOWS take
+  # its place, one per model, each resident for the campaign.~~ -- **STRUCK 2026-12-08 BY
+  # BACKLOG 175, AND THE STRIKE IS THE WHOLE EPISODE.** A resident workflow is charged the
+  # resources it holds times the time it has run, so `resources: {cpus: 8}` against
+  # `spending_limit: {cpu_hours: 4.0}` is a stream that is auto-cancelled at exactly thirty
+  # minutes: job `25094107`, `cpu_hours=4.006 > 4`, `wall=1802.6s`, after which six design
+  # launches failed because every round on this arm ends in `preorg_score`. The paragraph
+  # below this one said *"No `max_wall_time_s`: a resident workflow ends with the campaign,
+  # and a bound here would cancel the stream the design chain is scoring against"* -- which
+  # was right, and the spending limit was that same bound by another road.
+  #
+  # **So what the campaign declares is the ROUND**, one per model, finite and launched when
+  # the controller asks; and serving the model between rounds is a SERVICE the driver owns
+  # for the length of the job (`run_campaign.build_service`), outside AuCaM's ledger because
+  # it is not a unit of work with a cost. `gpus: 1` here is the TRAINER's and nothing else;
+  # the stream's `surrogates.stream_gpus` is 0 because a five-member MLP over nine inputs
+  # does not want a device.
   #
   # ~~while Model B's featuriser is a declared stand-in of width 2~~ -- **STRUCK 2026-12-02,
   # stale since J9**: `FEATURISER_FOR_MODEL["pocket_preorg"]` is `pocket-geom-1`, nine columns
@@ -75,22 +98,33 @@ workflows:
   # (asteer plans/2026-12-02-e6-preflight-episode.md). The `stream_gpus: 0` decision is
   # unchanged; only the reason given for it was wrong.
   #
-  # No `max_wall_time_s`: a resident workflow ends with the campaign, and a bound here would
-  # cancel the stream the design chain is scoring against.
-  surrogate_lig_anchor:
-    spending_limit: {gpu_hours: 2.0, cpu_hours: 4.0}
+  # **EVERY NUMBER BELOW IS DERIVED FROM `surrogates.round_timeout_s`, WHICH ALREADY EXISTED.**
+  # A round is bounded at 1800 s inside its own body, so the most it can hold is 0.5 h x the
+  # resources it declares: `{gpu_hours: 0.5, cpu_hours: 4.0}`, taken with the same 25 % margin
+  # AuCaM itself applies to a type after a cancel (`_raise_after_limit_cancel`). It is NOT
+  # tuned to make a run finish, and it is not backlog 138's factor of ten: that rule is about
+  # `narrow_budget`, which has exactly two callers and both are IMPRESS campaigns -- a ROME
+  # round admits no IMPRESS pattern, so there is no 10 % interlock to clear. A round also
+  # REPORTS its own cpu/gpu-hours, which AuCaM prefers to resources x time, so this limit is
+  # a backstop rather than the charge.
+  #
+  # `max_wall_time_s` is the same bound with room for the manager to come up and wind down.
+  # `stale_timeout_s` is gone with residency: a round that reports once at the end is not a
+  # stalled service, and 1800 s was sized for one.
+  train_lig_anchor:
+    spending_limit: {gpu_hours: 0.625, cpu_hours: 5.0}
     resources: {cpus: 8, gpus: 1}
-    stale_timeout_s: 1800
-  surrogate_pocket_preorg:
-    spending_limit: {gpu_hours: 2.0, cpu_hours: 4.0}
+    max_wall_time_s: 2100
+  train_pocket_preorg:
+    spending_limit: {gpu_hours: 0.625, cpu_hours: 5.0}
     resources: {cpus: 8, gpus: 1}
-    stale_timeout_s: 1800
-  surrogate_aff_delta:
+    max_wall_time_s: 2100
+  train_aff_delta:
     # A GP recalibrated by ten to twenty points is seconds of CPU; asking for a device would
-    # hold one for the whole campaign and use none of it (`run_asd_surrogates_rome.py`).
-    spending_limit: {cpu_hours: 4.0}
+    # hold one for the length of the round and use none of it (`run_asd_surrogates_rome.py`).
+    spending_limit: {cpu_hours: 5.0}
     resources: {cpus: 8}
-    stale_timeout_s: 1800
+    max_wall_time_s: 2100
 
 # Which param of the label YAML receives the design's output directory,
 # "<stage>.<key>".  Named here because only the label spec knows its own chain,

@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_surrogate_workflows import (  # noqa: F401 -- the stubs are the harness
-    ASD, EXAMPLE, ROME, _block, _FakeManager, _FakeReporter, _run_until, _stub_rome,
+    ASD, EXAMPLE, ROME, _FakeManager, _FakeReporter, _polled, _service, _stub_rome,
     asd_workflows, needs_rome,
 )
 
@@ -106,20 +106,27 @@ def test_a_prior_is_refused_by_name_for_a_model_that_blocks_nothing(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# the edge -- the block, which is the part item 149 says must be asserted
+# the edge -- the SERVICE, which is the part item 149 says must be asserted
 # ---------------------------------------------------------------------------
+#
+# ~~the block~~: the seeding moved with the stream when the inference service left the
+# campaign (asteer item 175), and it had to -- a prior exists so that the FIRST design round
+# has something to score against, and the service is now what is up before that round starts.
+# Everything asserted below is unchanged in substance, which is the claim worth checking: the
+# ordering, the opt-in and the far end of the chain are properties of seeding and not of where
+# it ran.
 
 
-def test_the_block_seeds_only_when_the_campaign_asked(tmp_path, monkeypatch):
+def test_the_service_seeds_only_when_the_campaign_asked(tmp_path, monkeypatch):
     seen: list[tuple[str, str]] = []
     monkeypatch.setattr(asd_workflows, "seed_prior_version",
                         lambda m, r: seen.append((m, r)))
     _stub_rome(monkeypatch, _FakeManager())
-    asyncio.run(_run_until(_block(tmp_path), _FakeReporter(), reports=1))
-    assert seen == [], "a block nobody opted in for seeded a prior"
+    asyncio.run(_polled(_service(tmp_path), times=1))
+    assert seen == [], "a service nobody opted in for seeded a prior"
 
 
-def test_the_block_seeds_before_the_stream_starts(tmp_path, monkeypatch):
+def test_the_service_seeds_before_the_stream_starts(tmp_path, monkeypatch):
     """**Ordering is the assertion, not the call.** The stream task resolves the promoted
     pointer when it loads (`streams.load_promoted`), so a version promoted after
     `manager.start()` is one the running stream holds `Unavailable` against until something
@@ -140,7 +147,7 @@ def test_the_block_seeds_before_the_stream_starts(tmp_path, monkeypatch):
         await real_start()
 
     manager.start = start
-    asyncio.run(_run_until(_block(tmp_path, seed_prior=True), _FakeReporter(), reports=1))
+    asyncio.run(_polled(_service(tmp_path, seed_prior={"pocket_preorg": True}), times=1))
     assert order[:2] == ["seed", "start"]
 
 

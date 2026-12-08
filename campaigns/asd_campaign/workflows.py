@@ -840,6 +840,33 @@ MD_ARTIFACT = "md_label.json"
 PREORG_STAGE = "preorg_score"
 
 
+def scorer_for(design_spec_path: str) -> str:
+    """The model a design round on this arm cannot finish without, or `""` (asteer item 175).
+
+    The same question `_await_stream` asks of the spec it is handed, asked once at build time
+    so the controller can end a campaign whose scorer has gone without reading a spec itself.
+    **Read from the spec and not from a config flag**: the arm is what decides this, and a
+    campaign that answered it from a `policy:` key could be told the opposite of what it runs.
+
+    Refuses nothing and raises nothing on an unreadable spec: `""` means *this arm needs no
+    scorer*, which is the safe answer -- it can only cost a campaign the end this would have
+    given it, never give one it should not have had.
+    """
+    try:
+        from impress_a.tools import asteer_design_agents as design_client  # noqa: PLC0415
+
+        spec = _impress().load_spec(design_spec_path)
+        stages = [str(name) for name in (getattr(spec, "stages", None) or [])]
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not read %s to see whether it scores against Model B (%s); this "
+                    "campaign will not end itself if the stream goes", design_spec_path, exc)
+        return ""
+    # `design_client.MODEL_B` and not a literal: the id the gate promotes, the id the stream
+    # is bound under and the id this returns have to be one spelling, which is the rule
+    # `round_workflow` states for workflow names.
+    return str(design_client.MODEL_B) if PREORG_STAGE in stages else ""
+
+
 def read_label_spreads(label_dir: str) -> dict[str, dict[str, Any]]:
     """The per-metric `sigma` and `n_replicates` a label run measured, off its own artifact.
 
@@ -1277,15 +1304,20 @@ def make_label_block(
 
 # ── ROME ──────────────────────────────────────────────────────────────────────
 
-#: The three models this campaign promotes, and therefore the three surrogate workflows it
-#: declares (backlog 127 option 3, D3).
+#: The three models this campaign promotes, and therefore the three ROUND workflows it
+#: declares (backlog 127 option 3, D3; the serving half left the campaign with asteer item
+#: 175, and what stays a workflow is the decision to retrain).
 #:
 #: **`asteer.promotion.PROPERTIES_FOR_MODEL` is the authority and this is a copy**, because
 #: `asteer` may not be imported at this module's scope -- the rule `steering.py` follows for
 #: `asteer.fk`. A test asserts the two agree, which is the only thing that keeps a copy honest.
 SURROGATE_MODELS = ("lig_anchor", "pocket_preorg", "aff_delta")
 
-#: The message name the controller sends to ask one surrogate for a training round.
+#: ~~The message name the controller sends to ask one surrogate for a training round.~~
+#: **A round is a LAUNCH and no longer a message** (asteer item 175): there is no resident
+#: workflow left to address, and a round is a unit of work with a cost, which is what AuCaM
+#: schedules. Kept as the metric tag a round reports under, so a log or a summary written
+#: before this change still groups with one written after it.
 TRAIN_MESSAGE = "train"
 
 
@@ -1440,14 +1472,21 @@ def watch_stream_tasks(manager: Any, model_id: str) -> int:
     return watched
 
 
-def surrogate_workflow(model_id: str) -> str:
-    """The workflow name for one model: `surrogate_pocket_preorg`, and so on.
+def round_workflow(model_id: str) -> str:
+    """The workflow name for one model's training round: `train_pocket_preorg`, and so on.
 
     **One rule rather than a table.** The controller addresses a workflow and the promotion gate
     judges a model; a lookup between the two names would be a second place for them to disagree,
     which is the shape of the hazard D1 names about promotion messages one layer along.
+
+    ~~`surrogate_<model_id>`~~ until 2026-12-08. The name moved with the thing it names: a
+    `surrogate_*` workflow was resident and served the model, and a resident workflow is
+    charged for its wall, which killed the stream at thirty minutes (asteer item 175). What a
+    campaign declares now is the ROUND, and the stream is `SurrogateService`, which has no
+    workflow name because it is not a workflow. **A log from before that change says
+    `surrogate_pocket_preorg` and is not this.**
     """
-    return f"surrogate_{model_id}"
+    return f"train_{model_id}"
 
 
 def _prepend_pythonpath(entries: Sequence[str]) -> str:
@@ -1590,7 +1629,302 @@ def seed_prior_version(model_id: str, registry_root: str) -> int | None:
     return version
 
 
-def make_surrogate_block(
+class SurrogateService:
+    """The models this campaign scores against, served by the DRIVER and not by a workflow.
+
+    **This was a resident AuCaM workflow until 2026-12-08, and the accounting is why it is not
+    one any more** (asteer item 175). A workflow with no better source of truth is charged the
+    resources it holds times the time it has run (`_charge_rate`, `src/aucam/campaign.py:59`),
+    so `resources: {cpus: 8}` against `spending_limit: {cpu_hours: 4.0}` is a stream that dies
+    at exactly thirty minutes -- job `25094107`, `cpu_hours=4.006 > 4`, `wall=1802.6s`, after
+    which six design launches failed because every round on this arm ends in `preorg_score`.
+    That is arithmetic, not a flake, and it is identical in production.
+
+    **What AuCaM is for is the decision, and the decision stays**: *submit this model for
+    retraining* is a finite workflow with a real cost (`make_round_block`), which is what a
+    `spending_limit` can describe. Serving a model for the length of a job is not a unit of
+    work with a cost; it is a service, and it belongs to whoever owns the allocation.
+
+    **Three things make the split cheap, and all three were already true.** ROME's `Manager`
+    says streams *"can equally be started later ... or omitted entirely by workflows that only
+    want the data + training halves"*. `streams.load_promoted` *"takes the pointer as its
+    authority and the handed path as a trigger only"*, so weights come from the registry on
+    disk and a round in another process publishes into the same place. And `consumed/` is on
+    disk while the corpus is a view rebuilt from it (backlog 143), so a round needs no state
+    from this object.
+
+    **The binding is still a reference, because this still runs in CM's process.** A Python
+    workflow body never leaves it and IMPRESS runs every tool body as a local function task,
+    so `preorg_score` and this service share an address space (item 149). What changes is that
+    the binding now exists BEFORE the campaign starts, which removes 149's startup race rather
+    than waiting it out -- `_await_stream` stays, and can now only fail because the service did.
+    """
+
+    def __init__(
+        self,
+        models: Sequence[str],
+        *,
+        label_store: str,
+        registry_root: str,
+        checkpoint_root: str,
+        output_dir: str,
+        min_samples: dict[str, int] | None = None,
+        stream_gpus: int = 0,
+        poll_interval_s: float = 30.0,
+        # What the DESIGN client waits for one score, not what a round gets. Answers
+        # `preorg_score`'s declared `walltime_s: 120` rather than `RomeSurrogateStream`'s own
+        # default of 30s: a client that gives up before the task it runs inside is allowed to
+        # finish turns a slow stream into a failed design (asteer item 149).
+        stream_timeout_s: float = 110.0,
+        # How long the HEALTH POLL may take before the loop gives up on it and carries on
+        # (asteer item 166). Nothing waits on this answer: it is one log line, so the bound is
+        # short. It is not `stream_timeout_s`, which is what a DESIGN waits for a score.
+        stream_probe_timeout_s: float = 15.0,
+        seed_prior: dict[str, bool] | None = None,
+        rome_root: str | None = None,
+    ) -> None:
+        self.models = tuple(models)
+        self.label_store = label_store
+        self.registry_root = registry_root
+        self.checkpoint_root = checkpoint_root
+        self.output_dir = output_dir
+        self.min_samples = dict(min_samples or {})
+        self.stream_gpus = int(stream_gpus)
+        self.poll_interval_s = float(poll_interval_s)
+        self.stream_timeout_s = float(stream_timeout_s)
+        self.stream_probe_timeout_s = float(stream_probe_timeout_s)
+        self.seed_prior = dict(seed_prior or {})
+        self.rome_root = rome_root
+        self._surrogates: dict[str, Any] = {}
+        self._bound: set[str] = set()
+        self._served: dict[str, int] = {}
+        self._last_status: dict[str, list[str] | None] = {}
+        self._last_futures: dict[str, str | None] = {}
+
+    # -- lifecycle ---------------------------------------------------------
+
+    async def start(self, flow: Any) -> "SurrogateService":
+        """Bring every model's stream up and bind it, before the campaign exists.
+
+        The engine is the campaign's own, handed to `CampaignManager(flow=...)` afterwards.
+        **It cannot be a second engine over the same backend**: a backend's task-state
+        callback is a single slot (`rhapsody/backends/base.py:119` assigns `_callback_func`,
+        and `execution/dragon.py:459` has one too), so a second engine would silently take
+        AuCaM's task events -- which is what its charging and telemetry read.
+        """
+        rome_example_dir(self.rome_root)
+        import run_asd_surrogates_rome as asd  # noqa: PLC0415
+        # Imported here rather than reached through `asd`: that module imports `streams`
+        # inside its own functions, so it is not an attribute of it.
+        import streams as rome_streams  # noqa: PLC0415
+        from impress_a.tools import asteer_design_agents as design_client  # noqa: PLC0415
+
+        for model_id in self.models:
+            settings = asd.Settings(
+                output_dir=self.output_dir,
+                label_root=self.label_store,
+                registry_root=self.registry_root,
+                checkpoint_root=self.checkpoint_root,
+                min_samples={model_id: int(self.min_samples.get(model_id, 20))},
+                # NO `trainer_gpus`, and the omission is the point: `build_serving` never
+                # calls `_trainers`, so a number here would be a trainer's demand stated
+                # where no trainer runs. A round declares its own (`make_round_block`).
+                trainer_gpus={},
+                stream_gpus=self.stream_gpus,
+                poll_interval=self.poll_interval_s,
+            )
+            # BEFORE `manager.start()`: the stream task resolves the promoted pointer when it
+            # loads, so a version promoted afterwards is one the running stream will not serve
+            # until something triggers a reload (item 164, proved by mutation).
+            if self.seed_prior.get(model_id):
+                seed_prior_version(model_id, self.registry_root)
+
+            s = asd.build_serving(flow, settings, model_id)
+            await s.manager.start()
+            self._surrogates[model_id] = s
+            # THE EDGE THAT CLOSES THE LOOP, AND IT HAD NO PRODUCTION CALLER (item 149).
+            # `preorg_score` asks `stream_for(model_id)` for the stream serving Model B;
+            # nothing in five checkouts ever called `bind_stream`, so job 24974004 aborted
+            # with "no stream bound" WHILE ROME WAS SERVING.
+            design_client.bind_stream(
+                model_id, rome_streams.RomeSurrogateStream(
+                    s.manager.stream, model_id, timeout=self.stream_timeout_s))
+            self._bound.add(model_id)
+            self._served[model_id] = self._promoted_version(model_id)
+            log.info("[ASD] %s: stream bound for the design client (timeout %.0fs), serving "
+                     "promoted v%d -- the campaign has not started yet",
+                     model_id, self.stream_timeout_s, self._served[model_id])
+            watch_stream_tasks(s.manager, model_id)
+        return self
+
+    async def poll(self) -> None:
+        """Run `poll_once` until cancelled. The driver holds this as a task beside the run."""
+        while True:
+            await self.poll_once()
+            await asyncio.sleep(self.poll_interval_s)
+
+    async def stop(self) -> None:
+        """Unbind every model and wind its manager down. Safe to call twice."""
+        from impress_a.tools import asteer_design_agents as design_client  # noqa: PLC0415
+
+        for model_id, s in list(self._surrogates.items()):
+            # Unbound before the manager stops: a binding that outlived its stream would hand
+            # the design client a handle whose task is gone, and a timeout is a worse answer
+            # than a refusal that names the model.
+            if model_id in self._bound:
+                design_client.unbind_stream(model_id)
+                self._bound.discard(model_id)
+            try:
+                await asyncio.wait_for(s.manager.stop(), timeout=30.0)
+            except TimeoutError:
+                # `_rome_round`'s reason: a teardown that hangs on the way out would put the
+                # campaign back exactly where the bound just rescued it from.
+                log.error("[ASD] %s: ROME manager did not stop within 30s -- abandoning it",
+                          model_id)
+            except Exception as exc:  # noqa: BLE001
+                log.error("[ASD] %s: ROME manager did not stop cleanly: %s", model_id, exc)
+            self._surrogates.pop(model_id, None)
+
+    # -- what the controller asks ------------------------------------------
+
+    def serving(self, model_id: str) -> bool:
+        """Whether this model's stream is bound AND can still be asked.
+
+        **Bound is not the same as answerable, and that distinction is new here** (item 175,
+        decision 3). The resident block logged a dead stream at ERROR and left the binding in
+        place; a campaign could therefore spend its whole remaining wall discovering, one
+        design launch at a time, that the handle it holds has no task behind it. `poll_once`
+        unbinds when every replica has ended, so after that this is the honest answer and the
+        controller can end the campaign on it.
+        """
+        return model_id in self._bound
+
+    # -- the poll ----------------------------------------------------------
+
+    async def poll_once(self) -> None:
+        for model_id, s in list(self._surrogates.items()):
+            await self._report_health(model_id, s)
+            await self._republish_promoted(model_id, s)
+
+    async def _report_health(self, model_id: str, s: Any) -> None:
+        """One line per change: what the stream says about itself and what its futures say.
+
+        Both, because they disagree and the disagreement is the finding (item 148): `status`
+        is written INSIDE the task body (`rome/stream.py:808`), while the driver writes
+        `STARTING` BEFORE submitting it (`:517`), so a task that dies before its body runs
+        leaves `['STARTING']` there for ever. The pair `futures=FAILED status=['STARTING']`
+        says the body never ran.
+
+        **And the probe is off the loop and bounded** (item 166). The scan that hung is gone --
+        ROME publishes the queue depth from the task that pops it -- but `Manager.report()`
+        still reads the corpus counters across processes and WHY the first scan never returned
+        is not established, so what remains is bounded rather than trusted.
+        """
+        try:
+            report = await probe_off_loop(
+                s.manager.report, what=f"{model_id}: manager.report()",
+                timeout=self.stream_probe_timeout_s)
+            health = ((report or {}).get("streams") or {}).get(model_id) or {}
+            status = list(health.get("status") or [])
+            futures = _stream_future_states(s.manager, model_id)
+            if status != self._last_status.get(model_id) or futures != self._last_futures.get(
+                    model_id):
+                level = (log.info if status == ["RUNNING"] and "FAILED" not in futures
+                         else log.error)
+                # `pending` is what a replica last SAW, so the line carries its age: "0
+                # pending" from a task that has never claimed is not the same claim as "0
+                # pending" measured a second ago, and a number that cannot say which is how
+                # a diagnostic misleads.
+                seen_at = health.get("pending_observed_at")
+                age = ("never" if not seen_at
+                       else "%.0fs ago" % max(0.0, time.time() - float(seen_at)))
+                level("[ASD] %s: stream status %s futures %s -- %d task(s), %d pending (%s), "
+                      "published v%d", model_id, status or "none", futures or "none",
+                      int(health.get("tasks", 0) or 0),
+                      int(health.get("pending", 0) or 0), age,
+                      int(health.get("model_version", 0) or 0))
+                self._last_status[model_id] = status
+                self._last_futures[model_id] = futures
+            self._unbind_if_dead(model_id, s, futures)
+        except Exception as exc:  # noqa: BLE001
+            # A diagnostic must never be the thing that ends a run.
+            log.debug("[ASD] %s: stream status unavailable: %s", model_id, exc)
+
+    def _unbind_if_dead(self, model_id: str, s: Any, futures: str) -> None:
+        """Release the binding once no replica can serve a request.
+
+        Only when EVERY replica has ended, and only when there was at least one to read: a
+        single sick replica in a group still answers, and `_stream_future_states` returns ""
+        for a stream it could not ask at all, which is not evidence that it died.
+        """
+        if model_id not in self._bound or not futures:
+            return
+        states = futures.split(",")
+        if any(state in ("PENDING", "NO-FUTURE") for state in states):
+            return
+        from impress_a.tools import asteer_design_agents as design_client  # noqa: PLC0415
+
+        design_client.unbind_stream(model_id)
+        self._bound.discard(model_id)
+        log.error("[ASD] %s: EVERY STREAM REPLICA HAS ENDED (%s) -- unbound, so a design "
+                  "launch refuses by name instead of timing out, and the campaign can stop "
+                  "rather than spend its wall discovering this one launch at a time",
+                  model_id, futures)
+
+    async def _republish_promoted(self, model_id: str, s: Any) -> None:
+        """Tell a running stream that a newer version has been promoted.
+
+        **No new mechanism**: `Trainer._publish` (`rome/trainer.py:484`) made a checkpoint
+        visible by writing `MODEL_VERSION_KEY` into the manager namespace, and `StreamTask`
+        reads it there (`rome/stream.py:423`) to decide whether to reload. With training in a
+        separate workflow nothing writes that key any more, so the service writes it from the
+        registry -- which is the authority anyway, since `load_promoted` *"takes the pointer
+        as its authority and the handed path as a trigger only"*.
+
+        `MODEL_PATH_KEY` is deliberately NOT written: `surrogate_stream` sets the stream's
+        path to the registry root once, at startup, and it never moves -- so `_publish`'s own
+        ordering rule, *"the path is written before the version is bumped, so a stream task
+        that notices the new version always finds a valid path behind it"*, is satisfied by a
+        path that was there first and does not change.
+
+        Off the loop, through the same bound as the health poll: it is a driver-side
+        cross-process write, which is the class item 166 is about.
+        """
+        version = self._promoted_version(model_id)
+        if version <= self._served.get(model_id, 0):
+            return
+        from rome import MODEL_VERSION_KEY  # noqa: PLC0415
+
+        def _write() -> int:
+            s.manager.ns[MODEL_VERSION_KEY] = int(version)
+            # Returned rather than written and forgotten: `probe_off_loop` reports a timeout
+            # as `None`, so a call that also returned `None` could not be told from one that
+            # never came back.
+            return int(version)
+
+        if await probe_off_loop(
+                _write, what=f"{model_id}: publishing promoted v{version} to the stream",
+                timeout=self.stream_probe_timeout_s) is None:
+            # It said so at ERROR already. `_served` only advances on a write that returned,
+            # so the next poll tries again and a timeout costs one poll interval.
+            return
+        self._served[model_id] = version
+        log.info("[ASD] %s: promoted v%d announced to the stream -- it reloads from the "
+                 "registry on its next pass", model_id, version)
+
+    def _promoted_version(self, model_id: str) -> int:
+        """The version the registry says to serve, or 0 when nothing is promoted."""
+        try:
+            from asteer.registry import ModelRegistry  # noqa: PLC0415
+
+            promoted = ModelRegistry(self.registry_root).promoted(model_id)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("[ASD] %s: promoted pointer unreadable: %s", model_id, exc)
+            return self._served.get(model_id, 0)
+        return int(getattr(promoted, "version", 0) or 0)
+
+
+def make_round_block(
     model_id: str,
     *,
     label_store: str,
@@ -1599,77 +1933,40 @@ def make_surrogate_block(
     output_dir: str,
     min_samples: int = 20,
     trainer_gpus: int = 1,
-    stream_gpus: int = 0,
     poll_interval_s: float = 30.0,
     round_timeout_s: float = 1800.0,
-    # What the DESIGN client waits for one score, not what a round gets. Answers
-    # `preorg_score`'s declared `walltime_s: 120` rather than `RomeSurrogateStream`'s own
-    # default of 30s: a client that gives up before the task it runs inside is allowed to
-    # finish turns a slow stream into a failed design (asteer item 149).
-    stream_timeout_s: float = 110.0,
-    # How long the HEALTH POLL may take before the loop gives up on it and carries on
-    # (asteer item 166). Nothing waits on this answer: it is one log line, so the bound is
-    # short. It is not `stream_timeout_s`, which is what a DESIGN waits for a score.
-    stream_probe_timeout_s: float = 15.0,
-    seed_prior: bool = False,
     rome_root: str | None = None,
 ):
-    """One **resident** workflow: this model's `rome.Manager`, its corpus and its stream.
+    """ONE training round for one model, as a finite workflow (asteer item 175).
 
-    **Why a workflow and not a service beside the campaign** (backlog 127, option 3). CON-1
-    gives AuCaM the only `WorkflowEngine`; ROME's own plan says *"the host owns the body -- here
-    the body is AuCam's campaign, and the engine is injected"*; and `build_surrogates` refuses
-    `flow=None` because *"three engines over one allocation is three schedulers competing for the
-    same nodes with no policy between them"*. **D3 settled the count by measurement** on
-    2026-11-19 (jobs `24155998`/`24156746`: three resident streams plus vLLM fit with 28 task
-    slots to spare), so ROME's training here is three workflow types and not one with a model
-    argument.
+    **This is the decision AuCaM is for.** The controller asks for a round -- *"due is a
+    count, deliberately"* (`controller.py`) -- and a round is a unit of work with a cost, a
+    wall and an end, which is what a `spending_limit` can describe. Serving the model between
+    rounds is not, and is `SurrogateService`'s.
 
-    **`auto_train=False`, passed and not defaulted, and that is the reasoner's seam.** Left at
-    ROME's default (`rome/trainer.py:181`, `True`) the polling loop fires a round the moment the
-    corpus crosses `min_samples` -- which makes *"do the surrogates need updating"* a sample
-    count, and that question is the controller's. A round starts when a `train` message arrives
-    and nothing else starts one.
+    **It needs no state from the service and keeps none between rounds.** `refresh` rebuilds
+    this model's corpus from the label store in full, because *"the store is the corpus; the
+    DataManager is a materialised view of it"* (backlog 143), and `consumed/` persists on
+    disk, so a round that is a separate workflow -- or a separate job -- is the ordinary case
+    rather than a recovery path. The version it publishes reaches the running stream through
+    the registry, which `load_promoted` already treats as the authority.
 
-    **Messages are polled at the top of each iteration**, which is where `WorkflowReporter
-    .messages()` says to call it: *"call it where the workflow can act on them."* Not a
-    callback -- a handler runs inside the delivery path and a round is minutes. Two messages
-    arriving during one round therefore become one round rather than two, which is the
-    behaviour a reasoner asking twice should get.
+    **Rebuilt immediately before the round, and that ordering is backlog 143's.** The
+    controller re-groups the whole corpus on disk before asking; `DataManager` REJECTS a
+    duplicate rather than updating it, so a record an earlier round consumed would keep its
+    old cluster id and this round would split over a mixture of two groupings.
 
-    **Resident means it does not return.** It pumps, reports, sleeps, and holds its slot until
-    AuCaM cancels it at campaign end. `CancelledError` is caught only to let the `finally` stop
-    the manager, and is re-raised: a resident workflow that swallowed it would hold its slot
-    through shutdown, which is the failure `backend_shutdown_timeout_s` exists for one level up.
-    The stop is bounded at 30 s for `_rome_round`'s reason -- *"a teardown that hangs on the way
-    out would put the campaign back exactly where the timeout just rescued it from"*.
-
-    **A model with no labels reports idle and does not pretend.** `abfe_label` is unimplemented
-    (asteer backlog 132), `dg_abfe` is the only source of `dg_corrected`, and both A and C
-    regress on it -- so two of these three will pump 0 every cycle and say so, while their
-    streams' `build` raises a named refusal rather than serving a guess.
-
-    **`seed_prior` is the cold start, and it is off unless a campaign asks** (2026-12-06, asteer
-    `plans/2026-12-06-model-b-prior-episode.md`). With nothing promoted, `preorg_score` refuses
-    and raises; a lineage whose stage raised is QC-FAIL, so nothing is rankable, nothing is
-    selected, no label is written, and Model B is never trained -- the deadlock five jobs met.
-    On an empty registry this publishes a flat prior and promotes it through the ordinary gate
-    under `PromotionBars(allow_prior_model=True)`, so the pointer still names one concrete
-    version, the decision still carries an id, and the decision's rule reads
-    `prior_model_allowed` wherever provenance is read.
-
-    **Here and not in a setup script, because of backlog 149.** Both halves of `bind_stream`
-    existed and nothing in production called it, which cost three allocations. A prior that can
-    be promoted but is never seeded is that again.
+    **It reports what it spent.** AuCaM prefers a workflow's own figure to resources x time
+    (`_spent_so_far`), and a round that reports its GPU-hours is charged for the round instead
+    of for the slot -- which is the whole complaint item 175 is about, answered at the other
+    end as well.
     """
 
-    async def surrogate(reporter: Any, context: dict | None = None, flow: Any = None) -> None:
+    async def train_round(reporter: Any, context: dict | None = None, flow: Any = None) -> None:
         rome_example_dir(rome_root)
         import run_asd_surrogates_rome as asd  # noqa: PLC0415
-        # Imported here rather than reached through `asd`: that module imports `streams`
-        # inside its own functions, so it is not an attribute of it.
-        import streams as rome_streams  # noqa: PLC0415
 
+        ctx = context or {}
         settings = asd.Settings(
             output_dir=output_dir,
             label_root=label_store,
@@ -1677,188 +1974,73 @@ def make_surrogate_block(
             checkpoint_root=checkpoint_root,
             min_samples={model_id: int(min_samples)},
             trainer_gpus={model_id: int(trainer_gpus)},
-            stream_gpus=int(stream_gpus),
+            # NO `stream_gpus`: `build_training` starts no stream, and a number here would
+            # describe one that does not exist.
             poll_interval=float(poll_interval_s),
         )
-        s = asd.build_surrogate(flow, settings, model_id, auto_train=False)
-        base = {"tag": "surrogate", "model_id": model_id,
-                "workflow": surrogate_workflow(model_id)}
-        asked = 0
+        base = {"tag": "train", "model_id": model_id, "workflow": round_workflow(model_id)}
+        started = time.time()
+        cpus = float((ctx.get("resources") or {}).get("cpus", 0) or 0)
 
-        # BEFORE `manager.start()`: the stream task resolves the promoted pointer when it
-        # loads, so a version promoted afterwards is one the running stream will not serve
-        # until something triggers a reload.
-        if seed_prior:
-            seed_prior_version(model_id, registry_root)
+        def _billed(extra: dict[str, Any]) -> dict[str, Any]:
+            """The round's own cost, so AuCaM charges it rather than estimating it."""
+            hours = max(0.0, time.time() - started) / 3600.0
+            return {**base, **extra,
+                    "cpu_hours": round(cpus * hours, 6),
+                    "gpu_hours": round(float(trainer_gpus) * hours, 6)}
 
+        s = asd.build_training(flow, settings, model_id)
         await s.manager.start()
-        # THE EDGE THAT CLOSES THE LOOP, AND IT HAD NO PRODUCTION CALLER (asteer item 149).
-        # `preorg_score` asks `stream_for(model_id)` for the stream serving Model B; nothing
-        # in five checkouts ever called `bind_stream`, so job 24974004 aborted with
-        # "no stream bound for model 'pocket_preorg'" WHILE ROME WAS SERVING -- the job's own
-        # log carries `[ROME-STREAM] started inference stream 'pocket_preorg'` at the moment
-        # the client refused. A missing binding, not a sick stream.
-        #
-        # One process, so this is a reference and not a transport -- and the REASON given here
-        # until 2026-12-04 was wrong, so it is struck rather than quietly corrected. It read
-        # "AuCaM runs every Python workflow body in its own process (`aucam/campaign.py:826`)".
-        # Line 826 is the comment ABOVE the dispatch; the branch itself says the opposite at
-        # `campaign.py:837` -- "A Python workflow runs inside CM's process" -- and
-        # `_run_as_block` awaits it in-process. Only the `launch_cmd` branch leaves.
-        #
-        # So the conclusion holds and holds MORE simply: this body and the design client are
-        # the same process, because a Python workflow body never leaves it. IMPRESS likewise
-        # runs every tool body as a function task on the `local` route -- "a thread pool in the
-        # engine's own process" (`impress_a/exec/backend.py:40`). `backend: dragon` places the
-        # launched COMMANDS, never the Python bodies, which is why `l0_s7_preorg_score` appears
-        # in a job log with no `.apptainer`/`.python3` sibling.
-        #
-        # What DOES leave the process is the ROME stream task, and that is item 148: a fresh
-        # Dragon interpreter which must import by name what cloudpickle sent by reference.
-        #
-        # The timeout answers `preorg_score`'s declared `walltime_s: 120` rather than
-        # `RomeSurrogateStream`'s own default of 30s: a client that gives up before the task
-        # it runs inside is allowed to finish turns a slow stream into a failed design.
-        from impress_a.tools import asteer_design_agents as design_client  # noqa: PLC0415
-        design_client.bind_stream(
-            model_id, rome_streams.RomeSurrogateStream(
-                s.manager.stream, model_id, timeout=float(stream_timeout_s)))
-        log.info("[ASD] %s: stream bound for the design client (timeout %.0fs)",
-                 model_id, float(stream_timeout_s))
-        watch_stream_tasks(s.manager, model_id)
-        last_status: list[str] | None = None
-        last_futures: str | None = None
         try:
-            while True:
-                for msg in await reporter.messages():
-                    if msg.name == TRAIN_MESSAGE:
-                        asked += 1
-                        log.info("[ASD] %s: the controller asked for a round (%d)",
-                                 model_id, asked)
-                stats = asd.pump(s)
-                # WHAT THE STREAM SAYS ABOUT ITSELF (asteer item 148). In job 24974004 ROME
-                # printed two lines in twenty minutes -- "started inference stream" and
-                # nothing else -- while its task went to FAILED six seconds in, and the
-                # reason was recorded nowhere on disk. This does not fix that; it makes the
-                # next run evidence instead of another silence. On the first pass and on
-                # every change, so a healthy stream costs one line and a sick one is loud.
-                #
-                # AND IT IS NOW ASKED OFF THIS THREAD, BOUNDED (asteer item 166). The
-                # `pending` sum this call used to compute scanned a ddict sub-namespace
-                # the stream TASK pops from, and on 2026-12-07 that scan stopped
-                # returning inside this loop -- 31 minutes of no logging, no reaping,
-                # and a finished `md_label.json` nobody collected. ROME now publishes
-                # the depth from the task that pops the queue, so `report()` scans
-                # nothing; `Manager.report()` still reads the corpus counters across
-                # processes, and why the first scan hung is NOT established, so what
-                # remains is bounded rather than trusted.
-                try:
-                    report = await probe_off_loop(
-                        s.manager.report, what=f"{model_id}: manager.report()",
-                        timeout=float(stream_probe_timeout_s))
-                    health = ((report or {}).get("streams") or {}).get(model_id) or {}
-                    status = list(health.get("status") or [])
-                    # ...AND WHAT ITS FUTURES SAY, WHICH IS NOT THE SAME THING AND IS THE
-                    # CORRECTION THIS EPISODE OWES (asteer item 148). The block above was
-                    # shipped on 2026-12-04 and job 24981542 fired it EXACTLY ONCE in thirty
-                    # minutes: it logs on change, and `status` never changed. It never
-                    # changed because `status` is a DDict key written INSIDE the task body
-                    # (`rome/stream.py:720`, `:730`), while the driver writes `STARTING`
-                    # BEFORE submitting (`:442`) -- so a task that dies before its body runs
-                    # leaves `['STARTING']` there forever and nothing reconciles the future's
-                    # state back into it. Reporting both means the pair
-                    # `futures=FAILED status=['STARTING']` is readable in one line, and that
-                    # pair says something sharp: the body never ran.
-                    futures = _stream_future_states(s.manager, model_id)
-                    if status != last_status or futures != last_futures:
-                        level = (log.info if status == ["RUNNING"] and "FAILED" not in futures
-                                 else log.error)
-                        # `pending` is what a replica last SAW, so the line carries its
-                        # age: "0 pending" from a task that has never claimed is not the
-                        # same claim as "0 pending" measured a second ago, and a number
-                        # that cannot say which is how a diagnostic misleads.
-                        seen_at = health.get("pending_observed_at")
-                        age = ("never" if not seen_at
-                               else "%.0fs ago" % max(0.0, time.time() - float(seen_at)))
-                        level("[ASD] %s: stream status %s futures %s -- %d task(s), "
-                              "%d pending (%s), published v%d", model_id, status or "none",
-                              futures or "none",
-                              int(health.get("tasks", 0) or 0),
-                              int(health.get("pending", 0) or 0), age,
-                              int(health.get("model_version", 0) or 0))
-                        last_status, last_futures = status, futures
-                except Exception as exc:  # noqa: BLE001
-                    # A diagnostic must never be the thing that ends a run.
-                    log.debug("[ASD] %s: stream status unavailable: %s", model_id, exc)
-                timed_out = False
-                if asked:
-                    asked = 0
-                    # REBUILT FROM THE STORE, IMMEDIATELY BEFORE THE ROUND (backlog 143).
-                    # The controller re-grouped the whole corpus on disk before asking; the
-                    # DataManager REJECTS a duplicate rather than updating it, so a record
-                    # this trainer has already consumed would otherwise keep its old cluster
-                    # id and the round would split over a mixture of two groupings. Here and
-                    # not in `pump`: `pump` runs every poll and this is a round's cost.
-                    try:
-                        rebuilt = asd.refresh(s)
-                        log.info("[ASD] %s: corpus rebuilt from the store: %d row(s), "
-                                 "%d accepted", model_id, rebuilt["store_rows"],
-                                 rebuilt["accepted"])
-                    except Exception as exc:  # noqa: BLE001
-                        # Never fails a round: the trainer still holds the corpus it had, and
-                        # a round on a stale grouping beats no round at all.
-                        log.error("[ASD] %s: could not rebuild the corpus from the store: "
-                                  "%s -- training on what the manager already holds",
-                                  model_id, exc)
-                    try:
-                        await asyncio.wait_for(
-                            s.manager.start_training(force=True), timeout=round_timeout_s)
-                    except TimeoutError:
-                        # Bounded for `_rome_round`'s reason: in M2 (job 24534359) a round never
-                        # completed and the campaign sat on it to the 4-hour wall, spending 16
-                        # GPU-hours on about two seconds of work, with nothing logged.
-                        timed_out = True
-                        log.error("[ASD] %s: a round did not finish within %.0fs",
-                                  model_id, round_timeout_s)
-                # DELIBERATELY STILL ON THIS THREAD, AND THE ASYMMETRY IS THE REASON
-                # (asteer item 166). `total_count` is `len(self._records.keys())` --
-                # another ddict key scan, every poll -- and so is the iteration inside
-                # `pump` above. Neither has ever been observed to block, and `_records`
-                # has NO CONCURRENT POPPER: eviction is off unless `max_records` is set
-                # (`rome/data.py` warns about exactly that), and `clear()` runs in this
-                # thread. So ROME's documented truncation condition does not hold for
-                # them, where it held for `_requests` the whole time. Moving these too
-                # would be acting on the hypothesis about why the scan hung, and that
-                # hypothesis is not established -- four invented mechanisms in a
-                # fortnight is why this line is a comment and not a change.
-                await reporter.emit(score=0.0, metrics={
-                    **base,
-                    "corpus": int(getattr(s.manager.data, "total_count", 0) or 0),
+            try:
+                rebuilt = asd.refresh(s)
+                log.info("[ASD] %s: corpus rebuilt from the store: %d row(s), %d accepted",
+                         model_id, rebuilt["store_rows"], rebuilt["accepted"])
+            except Exception as exc:  # noqa: BLE001
+                # Never fails a round on its own: a round on a stale grouping beats no round,
+                # and a fresh manager with an empty corpus is caught by the count below.
+                log.error("[ASD] %s: could not rebuild the corpus from the store: %s",
+                          model_id, exc)
+            rows = int(getattr(s.manager.data, "total_count", 0) or 0)
+            if not rows:
+                log.warning("[ASD] %s: the store holds nothing this model has not trained on "
+                            "-- no round", model_id)
+                await reporter.emit(score=0.0, metrics=_billed(
+                    {"corpus": 0, "status": "stopped", "reason": "nothing_owed"}))
+                return
+            timed_out = False
+            try:
+                await asyncio.wait_for(
+                    s.manager.start_training(force=True), timeout=round_timeout_s)
+            except TimeoutError:
+                # Bounded for `_rome_round`'s reason: in M2 (job 24534359) a round never
+                # completed and the campaign sat on it to the 4-hour wall, spending 16
+                # GPU-hours on about two seconds of work, with nothing logged.
+                timed_out = True
+                log.error("[ASD] %s: a round did not finish within %.0fs", model_id,
+                          round_timeout_s)
+            version = int(getattr(s.recorder, "version", 0) or 0)
+            log.info("[ASD] %s: round over -- corpus %d, published v%d%s", model_id, rows,
+                     version, " (TIMED OUT)" if timed_out else "")
+            await reporter.emit(
+                score=0.0 if timed_out else 1.0,
+                metrics=_billed({
+                    "corpus": rows,
+                    "published_version": version,
                     "rounds_completed": int(
                         getattr(s.manager.trainer, "rounds_completed", 0) or 0),
-                    "published_version": int(getattr(s.recorder, "version", 0) or 0),
-                    "owed": int(stats.get("owed", 0) or 0),
-                    "added": int(stats.get("added", 0) or 0),
+                    "status": "stopped",
                     "round_timeout": timed_out,
-                })
-                await asyncio.sleep(poll_interval_s)
-        except asyncio.CancelledError:
-            # Caught only so the `finally` runs, then re-raised: AuCaM's cancellation is this
-            # workflow's stop signal, and swallowing it holds a slot through shutdown.
-            log.info("[ASD] %s: cancelled -- winding the manager down", model_id)
-            raise
+                }),
+            )
         finally:
-            # Unbound before the manager stops: a binding that outlived its stream would hand
-            # the design client a handle whose task is gone, and a timeout is a worse answer
-            # than a refusal that names the model.
-            design_client.unbind_stream(model_id)
             try:
                 await asyncio.wait_for(s.manager.stop(), timeout=30.0)
             except TimeoutError:
-                log.error("[ASD] %s: ROME manager did not stop within 30s -- abandoning it",
-                          model_id)
+                log.error("[ASD] %s: ROME manager did not stop within 30s after its round "
+                          "-- abandoning it", model_id)
 
-    return surrogate
+    return train_round
 
 
 

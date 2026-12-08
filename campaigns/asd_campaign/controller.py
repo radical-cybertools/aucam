@@ -40,6 +40,7 @@ sticky=True)` carrying `(model_id, version)` and never a path.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -97,7 +98,18 @@ class AsdPolicy:
     #: with `auto_train=False` means nothing trains: useful for a run that only exercises
     #: design and labelling, and wrong everywhere else.
     min_labels_per_round: int = 8
-    #: The campaign's goal. **Now the ONLY thing that ends this campaign from the inside**:
+    #: The model a design round on this arm cannot finish without, or "" when it needs none
+    #: (asteer item 175). `run_campaign.build_spec` sets it from the DESIGN SPEC's own stages
+    #: -- the same `preorg_score in spec.stages` test `_await_stream` makes -- because the
+    #: spec is where that is true; the control arm declares no such stage and a mock chain has
+    #: no stream at all, and neither may be ended for the lack of something it never asks.
+    scorer_model: str = ""
+    #: Asks whether that model can still be scored against: `SurrogateService.serving`, bound
+    #: by `run_campaign`. A callable rather than the service itself, so this module keeps
+    #: importing neither `impress_a` nor the service, and a test can pass a lambda.
+    scorer_available: Callable[[str], bool] | None = None
+    #: The campaign's goal. **Now the second of two things that end this campaign from the
+    #: inside**, the other being the scorer above:
     #: with the training round gone there is no launch budget left to exhaust, so the two
     #: remaining ends are this and the allocation (and the per-workflow spending limits, which
     #: are AuCaM's).
@@ -189,6 +201,10 @@ class AsdController(CampaignController):
         #: difference is what `_request_rounds` compares, so a model that has just trained is
         #: not asked again on the next cycle for the same labels.
         self._rounds_asked_at: dict[str, int] = {}
+        #: Said once, at ERROR, when the scorer goes: a campaign ending has one reason and
+        #: repeating it every five seconds through shutdown is noise over the thing that
+        #: matters.
+        self._scorer_gone = False
 
     # ── What finished ─────────────────────────────────────────────────────────
 
@@ -288,15 +304,51 @@ class AsdController(CampaignController):
         #    `auto_train=False`, so nothing else starts one.
         self._request_rounds(res)
 
-        # Ending: the goal.  **The only internal end left** (backlog 127): the launch budget
-        # that `_spent()` used to count was the training round's, and there is no round. A
-        # campaign that has promoted what it came to promote stops; otherwise the allocation
-        # or AuCaM's spending limits do it.
-        res.terminate = self.is_goal_reached()
+        # Ending: the goal, or the loss of the thing every design round ends in.  The launch
+        # budget `_spent()` used to count was the training round's and there is no round
+        # (backlog 127); a campaign that has promoted what it came to promote stops; otherwise
+        # the allocation or AuCaM's spending limits do it.
+        res.terminate = self.is_goal_reached() or self._scorer_is_gone()
         return res
 
+    def _scorer_is_gone(self) -> bool:
+        """Whether this arm has lost the model its design rounds end in (asteer item 175).
+
+        **Why ending beats carrying on.** Every design round on the steered arm ends in
+        `preorg_score`; with no stream to ask, a launch refuses in `_await_stream`'s 120 s and
+        the controller launches another, for as long as the allocation lasts. Job `25094107`
+        did exactly that for its last 21 minutes. There is nothing a further launch can
+        produce, so the honest end is to stop and say which model went.
+
+        **It asks the service, which is the only thing that knows.** `SurrogateService`
+        releases its binding once every replica has ended, so "bound" means "answerable" --
+        the resident block left a binding in place over a dead stream and logged it, which is
+        how one launch at a time was spent discovering it.
+
+        A campaign with no `scorer_model`, or one given nothing to ask, never ends this way.
+        """
+        if not self.p.scorer_model or self.p.scorer_available is None:
+            return False
+        try:
+            if self.p.scorer_available(self.p.scorer_model):
+                return False
+        except Exception as exc:  # noqa: BLE001
+            # A check that cannot answer is not evidence that the stream died, and ending a
+            # campaign on a broken probe is worse than running one on a stale answer.
+            log.debug("[ASD] could not ask whether %s is still served: %s",
+                      self.p.scorer_model, exc)
+            return False
+        if not self._scorer_gone:
+            self._scorer_gone = True
+            log.error(
+                "[ASD] %s is no longer served and every design round on this arm ends in it "
+                "-- ending the campaign rather than launching designs that cannot finish "
+                "(asteer item 175)", self.p.scorer_model,
+            )
+        return True
+
     def _request_rounds(self, res: PolicyResult) -> None:
-        """One `train` message per surrogate that is due. **Due is a count, deliberately.**
+        """One round launched per surrogate that is due. **Due is a count, deliberately.**
 
         The rule is labels written since that model's last round, against `min_labels_per_round`
         -- which is what the retired `_rome_round` path had through `min_records`, and it is here
@@ -328,13 +380,16 @@ class AsdController(CampaignController):
         for model_id in asked:
             since = self.labels_written - self._rounds_asked_at.get(model_id, 0)
             self._rounds_asked_at[model_id] = self.labels_written
-            res.messages.append(WorkflowMessage(
-                to=f"surrogate_{model_id}", name="train",
-                payload={"model_id": model_id, "labels_written": self.labels_written},
-                # NOT sticky: a round is an event, and a sticky `train` would be replayed to
-                # the workflow AuCaM relaunches after a restart and fire a round nobody asked
-                # for. The promotion message is sticky because it is a STATE.
-                sticky=False,
+            # ~~A `train` MESSAGE to a resident workflow~~ -- A LAUNCH, since asteer item 175.
+            # There is no resident workflow left to address: serving the model is a service
+            # the driver owns for the length of the job, because a resident workflow is
+            # charged its resources times its wall and died at thirty minutes. A round IS a
+            # unit of work with a cost and an end, which is the thing AuCaM schedules and the
+            # only thing a `spending_limit` can describe. The non-stickiness that mattered for
+            # the message is structural now: a launch happens once by being made.
+            res.launch_requests.append(LaunchRequest.make(
+                f"train_{model_id}",
+                context={"model_id": model_id, "labels_written": self.labels_written},
             ))
             log.info("[ASD] asked %s for a round (%d label(s) written, %d since its last)",
                      model_id, self.labels_written, since)
