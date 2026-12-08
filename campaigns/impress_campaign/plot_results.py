@@ -235,7 +235,7 @@ def plot_steering(steered: list[dict], baseline: list[dict], out: Path) -> None:
     ax_curve.grid(alpha=0.3, ls=":")
 
     fig.tight_layout()
-    fig.savefig(out / "01_steering_vs_baseline.png", dpi=150)
+    fig.savefig(out / "01_steering_vs_baseline.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -342,7 +342,7 @@ def plot_learning(events: list[dict], out: Path) -> None:
     ax_explore.grid(alpha=0.3, ls=":")
 
     fig.tight_layout()
-    fig.savefig(out / "02_bandit_learning.png", dpi=150)
+    fig.savefig(out / "02_bandit_learning.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -396,10 +396,13 @@ def plot_cancellation(events: list[dict], out: Path, baseline: list[dict] | None
 
     total_saved = sum(avoided)
     ax.set_xticks(x, labels, fontsize=9)
+    # Two lines, not one: with a single bar the figure is narrow and a
+    # one-line note is wider than the canvas, which older matplotlib crops
+    # even when the figure is saved with bbox_inches="tight".
     xlabel = "each bar is one cancelled run, independent of the others"
     if shutdown:
-        xlabel += f"  ({shutdown} more cancelled when the campaign ended: not shown)"
-    ax.set_xlabel(xlabel)
+        xlabel += f"\n({shutdown} more cancelled when the campaign ended: not shown)"
+    ax.set_xlabel(xlabel, fontsize=9)
     ax.set_ylabel(DIM)
     ax.set_title(
         f"Cancelling in flight returned {total_saved:.3f} {DIM} to the campaign",
@@ -422,11 +425,139 @@ def plot_cancellation(events: list[dict], out: Path, baseline: list[dict] | None
     ax.grid(axis="y", alpha=0.3, ls=":")
 
     fig.tight_layout()
-    fig.savefig(out / "03_cancellation_savings.png", dpi=150)
+    # bbox_inches: the note under the axes is wider than the figure, and
+    # tight_layout does not measure figure-level text, so it was cut off.
+    fig.savefig(out / "03_cancellation_savings.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
+
+
+# ── 4. Steering and cancelling, separated ─────────────────────────────────────
+
+
+def plot_mechanisms(runs: dict[str, list[dict]], out: Path) -> None:
+    """The four runs of the 2x2: steering on/off against cancel rules on/off.
+
+    Figures 1 and 3 each compare two runs, which leaves the obvious question
+    unanswered: the two mechanisms overlap, and how much each is worth depends
+    on whether the other is working.  A cancel rule earns its keep on a
+    campaign that keeps launching a type that cannot pay; steer away from that
+    type and there is little left to cancel.  Drawn only when all four runs
+    are on disk.
+    """
+    cells = {k: summarise(v) for k, v in runs.items()}
+    if any(c["results"] == 0 for c in cells.values()):
+        print("  04: skipped — a run reached no results")
+        return
+
+    fig, (ax, ax2) = plt.subplots(1, 2, figsize=(11.5, 4.6))
+    width = 0.34
+    x = np.arange(2)
+    # columns: steering off / on; bars within a column: rules off / on
+    off = [cells["even"]["per_result"], cells["bandit_only"]["per_result"]]
+    on = [cells["even_cancel"]["per_result"], cells["bandit"]["per_result"]]
+    b1 = ax.bar(x - width / 2, off, width, label="no cancel rules", color=BASELINE_C)
+    b2 = ax.bar(x + width / 2, on, width, label="with cancel rules", color=STEERED_C)
+    for bars in (b1, b2):
+        ax.bar_label(bars, fmt="%.4f", fontsize=8.5, padding=2)
+    ax.set_xticks(x, ["even split\n(no steering)", "bandit\n(steering)"])
+    ax.set_ylabel(f"{DIM} per result")
+    ax.set_title("What each mechanism is worth", fontsize=11)
+    ax.set_ylim(0, max(off + on) * 1.25)
+    ax.legend(fontsize=8.5)
+    ax.grid(axis="y", alpha=0.3, ls=":")
+
+    # The same four numbers as the two questions a reader actually has.
+    saved_unsteered = 100 * (off[0] - on[0]) / off[0]
+    saved_steered = 100 * (off[1] - on[1]) / off[1]
+    steer_norules = off[0] / off[1]
+    steer_rules = on[0] / on[1]
+    ax2.axis("off")
+    ax2.text(
+        0.0,
+        0.95,
+        "Cancelling in flight saves",
+        fontsize=11,
+        fontweight="bold",
+        va="top",
+    )
+    ax2.text(
+        0.04,
+        0.80,
+        f"{saved_unsteered:.0f}%  of an unsteered campaign\n{saved_steered:.0f}%  of a steered one",
+        fontsize=10.5,
+        va="top",
+        linespacing=1.6,
+    )
+    ax2.text(0.0, 0.52, "Steering saves", fontsize=11, fontweight="bold", va="top")
+    ax2.text(
+        0.04,
+        0.37,
+        f"{steer_norules:.2f}x  with no cancel rules\n{steer_rules:.2f}x  with them",
+        fontsize=10.5,
+        va="top",
+        linespacing=1.6,
+    )
+    ax2.text(
+        0.0,
+        0.10,
+        "The two overlap: steering away from a type that cannot pay\n"
+        "leaves little for a cancel rule to catch.",
+        fontsize=9.5,
+        style="italic",
+        va="top",
+        linespacing=1.5,
+    )
+
+    fig.suptitle(
+        "Steering and cancelling, separated — the same goal, four campaigns",
+        fontweight="bold",
+    )
+    fig.tight_layout()
+    fig.savefig(out / "04_mechanisms.png", dpi=150, bbox_inches="tight")
+    print("  04: steering vs cancelling, from all four runs")
+
+
+def print_arm_stats(events: list[dict]) -> None:
+    """Per-arm hit rate, for calibrating the difficulty of each arm.
+
+    The experiment needs three arms the scheduler can rank: one that pays, one
+    that pays sometimes, one that does not.  An arm that never clears a bar is
+    indistinguishable from the hopeless one, and the campaign then only has to
+    tell one live arm from two dead ones.  `make_specs.py --borderline` moves
+    that arm; this says where it landed.
+    """
+    done = completions(events)
+    print(
+        f"{'arm':22}{'launched':>9}{'finished':>9}{'cancelled':>10}{'with a result':>15}{'rate':>7}"
+    )
+    for a in TYPES:
+        mine = [e for e in done if wf_type(e) == a]
+        if not mine:
+            continue
+        cancelled = sum(1 for e in mine if was_cancelled(e))
+        hits = sum(1 for e in mine if produced_result(e))
+        print(
+            f"{TYPE_SHORT.get(a, a):22}{len(mine):>9}{len(mine) - cancelled:>9}"
+            f"{cancelled:>10}{hits:>15}{hits / len(mine):>6.0%}"
+        )
+    thin = [
+        TYPE_SHORT.get(a, a) for a in TYPES if 0 < len([e for e in done if wf_type(e) == a]) < 10
+    ]
+    print(
+        "\nAim for the middle arm somewhere around a third to two thirds: at 0% it is\n"
+        "a second hopeless arm, at 100% a second easy one."
+    )
+    if thin:
+        # A bandit run starves the arm it dislikes, which is the one being
+        # judged: five launches cannot tell 40% from 100%.
+        print(
+            "\nToo few runs to judge: " + ", ".join(thin) + ".\n"
+            "Read an even-split run instead -- runs/even.jsonl from GOAL_N=30 gives\n"
+            "every arm about thirty."
+        )
 
 
 def main() -> None:
@@ -435,8 +566,25 @@ def main() -> None:
     )
     p.add_argument("--telemetry", required=True, help="JSONL from the steered run")
     p.add_argument("--baseline", help="JSONL from an unsteered run (--policy even), for figure 1")
+    p.add_argument(
+        "--steered-no-rules",
+        help="JSONL from the bandit with no cancel rule; with --baseline-rules, draws figure 4",
+    )
+    p.add_argument(
+        "--baseline-rules",
+        help="JSONL from an even split with the cancel rule; with --steered-no-rules, figure 4",
+    )
     p.add_argument("--out", default="figures", help="output directory for PNG figures")
+    p.add_argument(
+        "--stats",
+        action="store_true",
+        help="print the per-arm hit rate and draw nothing (calibrating make_specs.py)",
+    )
     args = p.parse_args()
+
+    if args.stats:
+        print_arm_stats(load(args.telemetry))
+        return
 
     started = time.time()
     out = Path(args.out)
@@ -449,6 +597,18 @@ def main() -> None:
         print("  01: skipped — pass --baseline (a --policy even run) to compare against")
     plot_learning(events, out)
     plot_cancellation(events, out, load(args.baseline) if args.baseline else None)
+    if args.baseline and args.steered_no_rules and args.baseline_rules:
+        plot_mechanisms(
+            {
+                "bandit": events,
+                "even": load(args.baseline),
+                "bandit_only": load(args.steered_no_rules),
+                "even_cancel": load(args.baseline_rules),
+            },
+            out,
+        )
+    else:
+        print("  04: skipped — needs all four runs (--steered-no-rules, --baseline-rules)")
 
     # Only what is actually on disk from this invocation: the plot_* helpers skip
     # (and say why) when the telemetry cannot answer their question, and naming a

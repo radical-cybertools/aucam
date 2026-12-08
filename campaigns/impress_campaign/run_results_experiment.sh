@@ -42,4 +42,6 @@ run even        --policy even                        # baseline: neither
 run bandit_only                                      # the bandit alone
 run even_cancel --policy even --cost-cancel 0.008    # the cancel rule alone
 
-python plot_results.py --telemetry runs/bandit.jsonl --baseline runs/even.jsonl --out figures
+python plot_results.py --telemetry runs/bandit.jsonl --baseline runs/even.jsonl \
+    --steered-no-rules runs/bandit_only.jsonl --baseline-rules runs/even_cancel.jsonl \
+    --out figures

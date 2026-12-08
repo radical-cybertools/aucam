@@ -90,6 +90,19 @@ connection, and a workflow finishing while its report is read — which
 nothing else exercises: the Delta campaigns (DDSim, IMPRESS) run over
 Dragon, not Redis.
 
+## Campaigns
+
+A campaign under `campaigns/` is self-contained: its code, its config, and
+its figures. The figures a campaign's README shows live in that campaign's
+own `figures/` directory and are committed there, not under `docs/figures/`,
+so a reader has everything in one place and a plot script's default output
+path is the same place the README reads from.
+
+Commit the figures the README actually shows. A sweep usually draws more
+than that, and the rest stay untracked where `git status` can see them —
+which is the point: a figure is committed because a page refers to it, not
+because a run happened to produce it.
+
 ## Notes
 
 - `docs/known-gaps.md` is committed: what is not implemented yet, and

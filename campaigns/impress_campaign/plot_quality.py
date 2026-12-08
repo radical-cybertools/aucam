@@ -108,7 +108,7 @@ def plot_trajectories(events_off: list[dict], events_on: list[dict], bar: float,
     ]
     fig.legend(handles=handles, loc="lower center", ncol=6, fontsize=8.5, frameon=False)
     fig.tight_layout(rect=(0, 0.06, 1, 1))
-    fig.savefig(out / "q1_run_trajectories.png", dpi=150)
+    fig.savefig(out / "q1_run_trajectories.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -176,7 +176,7 @@ def plot_learning(events: list[dict], out: Path) -> None:
     bottom.axhline(top_y * 0.96, color="#999", lw=0.6, ls=":")
     bottom.grid(alpha=0.3, ls=":")
     fig.tight_layout()
-    fig.savefig(out / "q2_bandit_learning.png", dpi=150)
+    fig.savefig(out / "q2_bandit_learning.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -249,7 +249,7 @@ def plot_cost(all_events: dict[str, list[dict]], bar: float, out: Path) -> None:
     ax.legend(fontsize=9, frameon=False, loc="upper right")
     ax.grid(axis="y", alpha=0.3, ls=":")
     fig.tight_layout()
-    fig.savefig(out / "q3_cost_of_n_designs.png", dpi=150)
+    fig.savefig(out / "q3_cost_of_n_designs.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
 
 
