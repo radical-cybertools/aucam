@@ -28,14 +28,15 @@ FIGS = HERE / "figures"
 
 #: The arms, in the order they are drawn: name, label, colour.
 ARMS = [
-    ("selector", "ROSE\nAlgorithmSelector\nper target", "#9b8fe0"),
-    ("parallel", "ROSE\nparallel learners,\nstop at first success", "#6250d6"),
-    ("campaign", "AuCaM\nsteering ROSE\nlearners", "#2a78d6"),
+    ("parallel", "ROSE\nstatic split,\nstop at first success", "#6250d6"),
+    ("campaign-controller", "AuCaM\ncontroller\nkills", "#7fb2ea"),
+    ("campaign-bandit", "AuCaM\nbandit\nassigns cpus", "#4a94e0"),
+    ("campaign-both", "AuCaM\nbandit +\ncontroller", "#1f62b8"),
 ]
 
 #: Settings that describe the problem.  Every run of a sweep shares these, so
 #: runs that disagree come from different sweeps and must not be averaged.
-SIGNATURE = ("targets", "max_iter", "n_labeled", "noise", "capacity")
+SIGNATURE = ("targets", "max_iter", "n_labeled", "criterion_noise", "capacity", "sim_seconds")
 
 plt.rcParams.update(
     {
@@ -76,8 +77,8 @@ def cpu_hours(run: dict) -> float:
     return float(run.get("spent", {}).get("cpu_hours") or 0.0)
 
 
-def wall_minutes(run: dict) -> float:
-    return float(run.get("wall_s") or 0.0) / 60
+def wall_seconds(run: dict) -> float:
+    return float(run.get("wall_s") or 0.0)
 
 
 def simulations(run: dict) -> float:
@@ -89,7 +90,7 @@ PANELS = [
     ("Targets delivered, validated", "of 3", delivered, "{:.1f}"),
     ("CPU-hours spent", "cpu-h", cpu_hours, "{:.3f}"),
     ("Simulations run", "labelled points", simulations, "{:.0f}"),
-    ("Time to finish", "minutes", wall_minutes, "{:.1f}"),
+    ("Time to all targets", "seconds", wall_seconds, "{:.0f}"),
 ]
 
 
@@ -100,7 +101,7 @@ def main() -> None:
         sys.exit("no results — run ./run_experiments.sh first")
     n_targets = max(len(r.get("targets") or []) for rs in runs.values() for r in rs)
 
-    fig, axes = plt.subplots(1, len(PANELS), figsize=(4.2 * len(PANELS), 4.6))
+    fig, axes = plt.subplots(1, len(PANELS), figsize=(1.2 * len(arms) * len(PANELS) + 2, 4.8))
     for ax, (title, unit, fn, fmt) in zip(axes, PANELS, strict=True):
         for x, (name, _, colour) in enumerate(arms):
             values = [fn(r) for r in runs[name]]
@@ -120,7 +121,7 @@ def main() -> None:
 
     reps = ", ".join(f"{name} ×{len(runs[name])}" for name, _, _ in arms)
     fig.suptitle(
-        f"{n_targets} surrogates, one allocation — means over repeats ({reps})",
+        f"{n_targets} validated surrogates on one allocation — mean ± sd over repeats ({reps})",
         x=0.01,
         ha="left",
         fontweight="bold",

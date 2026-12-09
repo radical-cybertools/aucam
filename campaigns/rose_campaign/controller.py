@@ -1,31 +1,45 @@
 """Campaign controllers: the AuCaM campaign, and the bookkeeping the baselines share.
 
-**The campaign** (``MultiTargetController``) has to deliver a validated
-surrogate for every target, on one shared allocation.  Each cycle it:
+**The campaign** (``SliceController``) must deliver a validated surrogate for
+every target, as soon as possible, on one fixed capacity.  It runs one
+learner per (target, strategy) — nine — in **slices**: a slice is a short
+ROSE run of a few iterations, after which the learner ends and reports, and
+its next slice continues from its data.  A slice's cpus set its batch
+(``batch_per_cpu``): more cpus, more simulations per iteration, a lower error
+sooner.  Each open target's share of the cpus is the capacity over the
+targets still open, so a delivered target's cpus go to the others.  Between
+slices AuCaM decides who runs, how big, and who stops, by one of three
+policies (``controller.policy``):
 
-1. **Cancels learners that are behind** — a learner whose best MSE is
-   ``dominance_factor`` times worse than another learner on its target had
-   reached by the same iteration, once both are past ``probe_iterations`` —
-   and, through a ``CostCancelRule`` per target, learners that keep spending
-   without improving.  ROSE's own criterion only ever fires on success, so on
-   its own a learner that is never going to get there runs to ``max_iter``.
-2. **Holds a target while a surrogate is validated.**  A learner that meets
-   ROSE's criterion releases a validation workflow (``WorkflowDependency``);
-   the target's other learners are PAUSED meanwhile, then CANCELLED if the
-   surrogate passes (the target's goal is met and its queue is cleared) or
-   RESUMED if it fails.
-3. **Starts learners where they are needed**, with the strategy that is
-   doing best on that target so far and **warm-started from the most
-   advanced learner's data**, so the simulations a cancelled or failed
-   learner paid for are kept — when a target has nothing running, or a
-   surrogate failed validation.  A target that is done needs nothing more,
-   so the capacity it used goes to the targets still open.
+* ``controller`` — every learner on a target gets an equal part of its
+  share, and **the controller kills** learners that are far behind.  Each
+  learner reports its improvement rate (decades of error per 100
+  simulations); once every learner on a target has run ``kill_after``
+  iterations, the controller projects from it how many simulations each
+  still needs to reach the bar, and kills those needing more than
+  ``kill_factor`` times the best projection.  A learner levelling off above
+  the bar projects to never and goes first.  The rest share the cpus.
+* ``bandit`` — after a first slice at an equal part of its target's share
+  (so the bandit has a result from every arm, gathered at once), every
+  learner asks for its target's whole share, far more than fits, and
+  **AuCaM's bandit** (``BanditSchedulingPolicy``) picks which
+  slices run: each (target, strategy) is an arm, rewarded by the share of
+  the way to its bar a slice covered per cpu-hour (``slice_reward``).
+  Nothing is killed; a poor learner just loses the race for cpus.
+* ``both`` — the bandit picks, and the controller kills.
+
+**Validation, alongside.**  A slice that meets ROSE's criterion releases a
+validation of its surrogate on fresh data (``WorkflowDependency``); the
+other learners carry on.  If it passes, the target's goal is met: its
+running slices are cancelled and its queued ones dropped.  If it fails,
+that learner continues with a stricter criterion.
 
 The campaign ends when every target's goal — a validated surrogate under its
-bar — is met (one ``Goal`` per target), or when the allocation runs out.
+bar, one ``Goal`` per target — is met.
 
 **The baselines** (``BaselineController``) run one ROSE learner group per
-target and only keep records: ROSE makes every decision.
+target on a fixed share of the cpus and only keep records: ROSE makes every
+decision.
 """
 
 from __future__ import annotations
@@ -40,9 +54,7 @@ from workflows import labelled
 from aucam import (
     CampaignController,
     CampaignDecision,
-    CostCancelRule,
     Goal,
-    LaunchPriority,
     LaunchRequest,
     PolicyResult,
     WorkflowResult,
@@ -50,53 +62,76 @@ from aucam import (
 
 logger = logging.getLogger(__name__)
 
-#: The modes: AuCaM steering, and the two ROSE baselines.
-MODES = ("campaign", "selector", "parallel")
+#: The modes: AuCaM steering, and the ROSE baseline.
+MODES = ("campaign", "parallel")
+POLICIES = ("controller", "bandit", "both")
 
 
-def learn_type(target: str) -> str:
-    return f"learn_{target}"
+def arm_type(target: str, strategy: str) -> str:
+    """The workflow type of one learner: one bandit arm."""
+    return f"learn_{target}_{strategy}"
 
 
 def validate_type(target: str) -> str:
     return f"validate_{target}"
 
 
-def _target_of(workflow_type: str) -> str:
-    return workflow_type.split("_", 1)[1]
+def converged(result: WorkflowResult) -> bool:
+    """A slice that ended on ROSE's criterion: what releases a validation."""
+    m = result.final_metrics or {}
+    return result.returncode == 0 and bool(m.get("criterion_met"))
+
+
+def slice_reward(scale: float, bars: dict[str, float]):
+    """The bandit's reward for one finished workflow, in [0, 1].
+
+    For a learner's slice: the share of the way to its target's bar it
+    covered, ``log(before / after) / log(before / bar)``, per cpu-hour it
+    used, as ``1 - exp(-rate / scale)``.  Measured against the distance to
+    the bar, so a hard target's slices are not outscored for being hard.  A
+    cancelled slice still counts what it did.  Validations score 1, so they
+    run as soon as they can.
+    """
+
+    def reward(result: WorkflowResult) -> float:
+        if result.workflow_type.startswith("validate_"):
+            return 1.0
+        m = result.final_metrics or {}
+        before, after = m.get("mse_before") or m.get("first_mse"), m.get("best_mse")
+        bar = bars.get(m.get("target") or "")
+        cpu_h = float((result.spent or {}).get("cpu_hours") or 0.0)
+        if not (isinstance(before, float) and isinstance(after, float) and bar) or cpu_h <= 0:
+            return 0.0
+        if after <= 0 or before <= bar:
+            return 1.0 if after <= bar else 0.0
+        covered = min(1.0, max(0.0, math.log(before / after) / math.log(before / bar)))
+        return 1.0 - math.exp(-covered / cpu_h / scale)
+
+    return reward
 
 
 @dataclass
-class _Learner:
-    """What the controller knows about one learner, live or finished."""
+class _Arm:
+    """One learner: a target and a strategy, across its slices."""
 
-    wf_id: str
     target: str
     strategy: str
-    # best MSE so far after each iteration (index 0 = iteration 1)
-    curve: list[float] = field(default_factory=list)
-    workdir: str | None = None
-    done: bool = False
-
-    @property
-    def best(self) -> float:
-        return self.curve[-1] if self.curve else math.inf
-
-    def best_by(self, iteration: int) -> float:
-        """Best MSE it had reached by `iteration` (1-based)."""
-        if not self.curve:
-            return math.inf
-        return self.curve[min(iteration, len(self.curve)) - 1]
+    data: str | None = None  # the directory its next slice continues from
+    history: list = field(default_factory=list)  # [(points labelled, best mse)] per iteration
+    best: float = math.inf
+    iterations: int = 0
+    slices: int = 0
+    busy: bool = False  # a slice queued or running
+    killed: bool = False
+    criterion: float | None = None  # ROSE's threshold, if stricter than the bar
+    validating: bool = False  # its surrogate is being validated: wait for the verdict
 
 
 @dataclass
 class _Target:
     name: str
     threshold: float
-    status: str = "open"  # open | validating | done
-    validating: list[str] = field(default_factory=list)  # learner ids awaiting validation
-    paused: set[str] = field(default_factory=set)
-    relaunches: int = 0
+    done: bool = False
     val_mse: float | None = None
 
 
@@ -106,59 +141,44 @@ class _Records:
     def __init__(self) -> None:
         self.records: list[dict] = []
 
-    def record(self, result: WorkflowResult) -> dict:
+    def record(self, result: WorkflowResult, **extra: Any) -> dict:
         m = result.final_metrics or {}
         rec = {
             "workflow_id": result.workflow_id,
             "workflow_type": result.workflow_type,
-            "target": m.get("target") or _target_of(result.workflow_type),
+            "target": m.get("target"),
             "strategy": m.get("strategy"),
             "returncode": result.returncode,
             "reason": result.reason,
             "wall_time_s": result.wall_time_s,
             "spent": dict(result.spent or {}),
+            "resources": dict(result.resources or {}),
             "best_mse": m.get("best_mse"),
             "val_mse": m.get("val_mse"),
             "iterations": m.get("iteration"),
             "new_labels": m.get("new_labels"),
-            "warm_start": m.get("warm_start"),
+            **extra,
         }
         self.records.append(rec)
         return rec
 
 
-class MultiTargetController(CampaignController):
-    """AuCaM's campaign: every target validated, on one shared allocation."""
+class SliceController(CampaignController):
+    """AuCaM's campaign: every target validated, as soon as possible."""
 
-    def __init__(self, cfg: Any, *, order: list[str] | None = None) -> None:
-        c = cfg.controller
-        rules = [
-            CostCancelRule(
-                learn_type(t.name),
-                max_without_improvement={"cpu_hours": c.stall_cpu_hours},
-                direction="maximize",  # the score is -log10(mse)
-                min_delta=c.stall_min_delta,
-            )
-            for t in cfg.targets
-        ]
-        super().__init__(rules=rules)
+    def __init__(self, cfg: Any) -> None:
+        super().__init__()
         self.cfg = cfg
         self.targets = {t.name: _Target(t.name, t.mse_threshold) for t in cfg.targets}
-        self.learners: dict[str, _Learner] = {}
-        self._started = False
-        self._order = order or [t.name for t in cfg.targets]
+        self.arms = {
+            arm_type(t.name, s): _Arm(t.name, s) for t in cfg.targets for s in cfg.rose.strategies
+        }
         self._log = _Records()
         self.events: list[dict] = []  # what the controller decided, and why
-        self._pending: list[Any] = []  # requests decided in on_complete()
-        self._warm: dict[str, str] = {}  # learner id → the directory it started from
-        self._continued: dict[str, set[str]] = {}  # data directory → strategies continued from it
-        self._stalled: set[str] = set()  # learners cancelled for not improving
 
     @property
     def records(self) -> list[dict]:
         return self._log.records
-
-    # ── goals ────────────────────────────────────────────────────────────────
 
     def goals(self) -> list[Goal]:
         """One per target: a surrogate that passed validation under its bar."""
@@ -166,8 +186,7 @@ class MultiTargetController(CampaignController):
             Goal(
                 name=t.name,
                 # Its own metric name per target: AuCaM's "no data for this
-                # goal" check is kept per metric, so goals sharing one name
-                # would warn about each other every cycle.
+                # goal" check is kept per metric.
                 metric=f"val_mse_{t.name}",
                 threshold=t.mse_threshold,
                 direction="minimize",
@@ -177,145 +196,193 @@ class MultiTargetController(CampaignController):
             for t in self.cfg.targets
         ]
 
-    # ── launching ────────────────────────────────────────────────────────────
-
-    def _request(self, target: str, strategy: str, *, warm: str | None = None, why: str) -> Any:
-        self.events.append(
-            {
-                "event": "launch",
-                "target": target,
-                "strategy": strategy,
-                "warm_start": warm,
-                "why": why,
-            }
-        )
-        logger.info(
-            "[CAMPAIGN] launch %s/%s%s — %s", target, strategy, " (warm start)" if warm else "", why
-        )
-        return LaunchRequest.make(
-            learn_type(target),
-            LaunchPriority.HIGH if warm else LaunchPriority.NORMAL,
-            context={"strategy": strategy, "warm_start": warm},
-            requester="campaign",
-        )
-
-    def _first_round(self) -> list[Any]:
-        """One learner per (target, strategy), a target's learners together.
-
-        The capacity holds fewer than all of them, so the last target waits,
-        exactly as it does in the baselines, which get the same target order.
-        Starting a target's learners together is what lets them be compared
-        at the same iteration; the waiting target starts as soon as
-        cancelled learners free their cpus, not when a whole target is done.
-        """
-        return [
-            self._request(t, s, why="first round")
-            for t in self._order
-            for s in self.cfg.rose.strategies
-        ]
-
-    def _best_on(self, target: str) -> _Learner | None:
-        """The learner with the lowest MSE on `target` so far, running or not."""
-        mine = [lr for lr in self.learners.values() if lr.target == target and lr.curve]
-        return min(mine, key=lambda lr: lr.best, default=None)
-
-    def _ranking(self, target: str) -> list[str]:
-        """Strategies by the best MSE any of their learners reached on `target`."""
-        best: dict[str, float] = {}
-        for lr in self.learners.values():
-            if lr.target == target and lr.curve:
-                best[lr.strategy] = min(best.get(lr.strategy, math.inf), lr.best)
-        return sorted(self.cfg.rose.strategies, key=lambda s: best.get(s, math.inf))
-
-    def _relaunch(self, target: str, why: str, source: _Learner | None = None) -> list[Any]:
-        """Continue `target` from its most advanced data.
-
-        With the strategy doing best on the target — unless that strategy
-        has already been continued from this very data, which means it got
-        stuck there: then the next one in the ranking.  A strategy that
-        stalls usually has a blind spot (``uncertainty`` keeps sampling where
-        its neighbours disagree and never looks at a gap), and another one
-        working on the same data covers it.
-        """
-        st = self.targets[target]
-        if st.relaunches >= self.cfg.controller.max_relaunches:
-            return []
-        lead = source or self._best_on(target)
-        if lead is None or lead.workdir is None:
-            return []
-        tried = self._continued.setdefault(lead.workdir, set())
-        ranking = [s for s in self._ranking(target) if s not in tried]
-        if lead.strategy not in tried and lead.wf_id not in self._stalled:
-            strategy = lead.strategy
-        else:
-            others = [s for s in ranking if s != lead.strategy]
-            strategy = (others or ranking or [lead.strategy])[0]
-        tried.add(strategy)
-        st.relaunches += 1
-        return [self._request(target, strategy, warm=lead.workdir, why=why)]
-
     # ── the policy cycle ─────────────────────────────────────────────────────
 
+    def _share(self) -> float:
+        """Cpus per open target: the capacity, less what is kept for
+        validations, over the targets still open."""
+        capacity = float(self.cfg.budget.capacity.get("cpus", 1))
+        # Kept free for validations, which then never wait for a cpu.
+        capacity -= len(self.targets) * float(self.cfg.workflows.validator_resources.get("cpus", 0))
+        return capacity / max(1, sum(not t.done for t in self.targets.values()))
+
+    def _cpus(self, arm: _Arm, live: list[_Arm]) -> float:
+        """Cpus for `arm`'s next slice (`live`: the learners on its target)."""
+        share = self._share()
+        if self.cfg.controller.policy == "controller" or not arm.slices:
+            # An equal part of the target's share.  In the bandit policies
+            # too for a learner's first slice: the bandit needs one result
+            # from every arm before it can choose, and getting them all at
+            # once is the cheapest way.
+            return round(share / len(live), 2)
+        return round(share, 2)  # bandit, both: more than fits; the bandit picks
+
+    def _remaining(self, a: _Arm, bar: float) -> float:
+        """Simulations `a` still needs to reach `bar`, projected from its
+        improvement rate; inf if it is not improving."""
+        from workflows import improvement_rate  # noqa: PLC0415
+
+        best = a.history[-1][1] if a.history else math.inf
+        if best <= bar:
+            return 0.0
+        rate = improvement_rate([tuple(h) for h in a.history])
+        if not rate or rate <= 0 or not math.isfinite(best):
+            return math.inf
+        return 100 * math.log10(best / bar) / rate
+
+    def _kill(
+        self, st: _Target, live: list[_Arm], decisions: dict, reasons: dict, wf_types: dict
+    ) -> None:
+        """Kill the learners on `st` projected to need far more simulations
+        than the best, once every one of them has run ``kill_after``
+        iterations.  Never the last one."""
+        c = self.cfg.controller
+        if c.policy == "bandit" or len(live) < 2:
+            return
+        if any(len(a.history) < c.kill_after for a in live):
+            return
+        need = {id(a): self._remaining(a, st.threshold) for a in live}
+        lead = min(live, key=lambda a: need[id(a)])
+        if not math.isfinite(need[id(lead)]):
+            return  # nobody is improving: nothing to compare against
+        for a in live:
+            if a is lead or need[id(a)] <= c.kill_factor * need[id(lead)]:
+                continue
+            a.killed = True
+            why = (
+                f"behind: needs ~{need[id(a)]:.0f} more simulations, "
+                f"{lead.strategy} ~{need[id(lead)]:.0f}"
+            )
+            t = arm_type(a.target, a.strategy)
+            for wf_id, wt in wf_types.items():
+                if wt == t:
+                    decisions[wf_id] = CampaignDecision.CANCEL
+                    reasons[wf_id] = why
+            self.events.append(
+                {
+                    "event": "kill",
+                    "target": a.target,
+                    "strategy": a.strategy,
+                    "why": why,
+                    "leader": lead.strategy,
+                }
+            )
+            logger.info("[CAMPAIGN] %s/%s killed — %s", a.target, a.strategy, why)
+
+    def _slice(self, arm: _Arm) -> int:
+        lengths = self.cfg.controller.slice_iterations
+        return lengths[min(arm.slices, len(lengths) - 1)]
+
     def decide(self, obs: dict) -> PolicyResult:
-        live = obs.get("live_reports") or {}
         wf_types: dict[str, str] = obs.get("wf_types") or {}
         q = obs["queue_snapshot"]
-
-        self._track(live, wf_types)
-        # CostCancelRule: learners spending without improving.  Not the ones
-        # held while their target is validated: holding is not stalling.
-        held = set().union(*(t.paused for t in self.targets.values()))
-        result = self._apply_rules(
-            self._rules, {**obs, "wf_types": {w: t for w, t in wf_types.items() if w not in held}}
-        )
-        decisions, reasons = result.decisions, result.reasons
-        for wf_id in decisions:
-            reasons.setdefault(wf_id, "stalled: spending without improving")
-            self._stalled.add(wf_id)
-        requests: list[Any] = [] if self._started else self._first_round()
-        self._started = True
-        requests += self._pending
-        self._pending = []
-        pending = {r.workflow_type for r in requests}
+        decisions: dict[str, CampaignDecision] = {}
+        reasons: dict[str, str] = {}
+        requests: list[Any] = []
         cancel_queued: dict[str, int] = {}
 
-        running = {
-            wf_id: self.learners[wf_id]
-            for wf_id, wt in wf_types.items()
-            if wt.startswith("learn_") and wf_id in self.learners
-        }
-        launched = {w for w, wt in wf_types.items() if wt.startswith("learn_")}
-        for name, st in self.targets.items():
-            mine = {w: lr for w, lr in running.items() if lr.target == name}
-            # Running at all, reported yet or not.
-            on_target = {w for w in launched if wf_types[w] == learn_type(name)}
-            if st.status == "done":
-                for wf_id in on_target:
-                    decisions[wf_id] = CampaignDecision.CANCEL
-                    reasons[wf_id] = f"{name} delivered"
-                if q.by_type.get(learn_type(name)):
-                    cancel_queued[learn_type(name)] = q.by_type[learn_type(name)]
-                continue
-            if st.status == "validating":
-                for wf_id in mine:
-                    if wf_id not in st.paused and wf_id not in decisions:
-                        decisions[wf_id] = CampaignDecision.PAUSE
-                        st.paused.add(wf_id)
-                continue
-            # open
-            for wf_id in list(st.paused):
-                if wf_id in mine and wf_id not in decisions:
-                    decisions[wf_id] = CampaignDecision.RESUME
-            st.paused.clear()
-            self._cancel_dominated(mine, decisions, reasons)
-            alive = [w for w in on_target if decisions.get(w) is not CampaignDecision.CANCEL]
-            if (
-                not alive
-                and not q.by_type.get(learn_type(name))
-                and learn_type(name) not in pending
-            ):
-                requests += self._relaunch(name, "nothing left running on this target")
+        # What the learners report mid-slice: their best-so-far curve.
+        for wf_id, report in (obs.get("live_reports") or {}).items():
+            a = self.arms.get(wf_types.get(wf_id, ""))
+            h = (getattr(report, "metrics", None) or {}).get("history")
+            if a is not None and h and len(h) > len(a.history):
+                a.history = [tuple(x) for x in h]
+                a.best = min(a.best, a.history[-1][1])
 
+        for name, st in self.targets.items():
+            mine = [a for t, a in self.arms.items() if a.target == name]
+            if st.done:
+                for wf_id, wt in wf_types.items():
+                    if wt in self.arms and self.arms[wt].target == name:
+                        decisions[wf_id] = CampaignDecision.CANCEL
+                        reasons[wf_id] = f"{name} delivered"
+                for a in mine:
+                    t = arm_type(a.target, a.strategy)
+                    if q.by_type.get(t):
+                        cancel_queued[t] = q.by_type[t]
+                continue
+            running_types = set(wf_types.values())
+            for a in mine:
+                t = arm_type(a.target, a.strategy)
+                if a.killed:
+                    # Killed: free its cpus now, not when its slice ends.
+                    for wf_id, wt in wf_types.items():
+                        if wt == t:
+                            decisions[wf_id] = CampaignDecision.CANCEL
+                            reasons[wf_id] = "killed"
+                    if q.by_type.get(t):
+                        cancel_queued[t] = q.by_type[t]
+                elif a.busy and t not in running_types and not q.by_type.get(t):
+                    # Its request was dropped by AuCaM (e.g. it no longer fit
+                    # the budget): free the learner to ask again.
+                    a.busy = False
+            live = [a for a in mine if not a.killed]
+            self._kill(st, live, decisions, reasons, wf_types)
+            live = [a for a in live if not a.killed]
+            for a in live:
+                if a.busy or a.validating:
+                    continue
+                cpus = self._cpus(a, live)
+                n = self._slice(a)
+                a.busy = True
+                requests.append(
+                    LaunchRequest.make(
+                        arm_type(a.target, a.strategy),
+                        context={
+                            "iterations": n,
+                            "warm_start": a.data,
+                            "criterion": a.criterion,
+                            "mse_before": a.best if math.isfinite(a.best) else None,
+                            "history": a.history,
+                        },
+                        resources={"cpus": cpus},
+                        # Its own limit, sized to this slice: the one AuCaM
+                        # would learn for the type comes from past slices of
+                        # any size.
+                        spending_limit={
+                            "cpu_hours": round(
+                                cpus * n * self.cfg.controller.seconds_per_iteration / 3600, 4
+                            )
+                        },
+                        # The default requester, "policy_agent": AuCaM feeds a
+                        # finished workflow's reward to the bandit only for
+                        # requests from it, so any other name would leave the
+                        # bandit choosing blind.
+                    )
+                )
+                self.events.append(
+                    {
+                        "event": "slice",
+                        "target": a.target,
+                        "strategy": a.strategy,
+                        "cpus": cpus,
+                        "iterations": n,
+                        "slice": a.slices + 1,
+                        "best_before": a.best if math.isfinite(a.best) else None,
+                    }
+                )
+                logger.info(
+                    "[CAMPAIGN] %s/%s: slice %s, %s iterations on %s cpus (best so far %s)",
+                    a.target,
+                    a.strategy,
+                    a.slices + 1,
+                    n,
+                    cpus,
+                    f"{a.best:.2e}" if math.isfinite(a.best) else "-",
+                )
+
+        # Round robin across targets, so no target's requests all queue
+        # behind another's.
+        by_target: dict[str, list[Any]] = {}
+        for r in requests:
+            by_target.setdefault(self.arms[r.workflow_type].target, []).append(r)
+        lanes = list(by_target.values())
+        requests = [
+            lane[i]
+            for i in range(max(map(len, lanes), default=0))
+            for lane in lanes
+            if i < len(lane)
+        ]
         return PolicyResult(
             decisions=decisions,
             launch_requests=requests,
@@ -323,142 +390,80 @@ class MultiTargetController(CampaignController):
             reasons=reasons,
         )
 
-    def _track(self, live: dict, wf_types: dict) -> None:
-        for wf_id, report in live.items():
-            wt = wf_types.get(wf_id, "")
-            if not wt.startswith("learn_"):
-                continue
-            m = getattr(report, "metrics", None) or {}
-            lr = self.learners.get(wf_id)
-            if lr is None:
-                lr = self.learners[wf_id] = _Learner(
-                    wf_id, _target_of(wt), m.get("strategy") or "?"
-                )
-            if m.get("warm_start"):
-                self._warm.setdefault(wf_id, m["warm_start"])
-            it, best = m.get("iteration"), m.get("best_mse")
-            if isinstance(it, int) and isinstance(best, float) and it > len(lr.curve):
-                lr.curve.extend([best] * (it - len(lr.curve)))
-            if m.get("workdir"):
-                lr.workdir = m["workdir"]
-            if lr.workdir is None:
-                lr.workdir = str(self.cfg.rose.workdir(wf_id))
-
-    def _cancel_dominated(self, mine: dict, decisions: dict, reasons: dict) -> None:
-        """Cancel learners clearly behind another learner on the same target."""
-        c = self.cfg.controller
-        for wf_id, lr in mine.items():
-            n = len(lr.curve)
-            if n < c.probe_iterations or wf_id in decisions:
-                continue
-            others = [
-                o
-                for o in self.learners.values()
-                if o.target == lr.target and o.wf_id != wf_id and len(o.curve) >= c.probe_iterations
-            ]
-            if not others:
-                continue
-            ref = min(others, key=lambda o: o.best_by(n))
-            if lr.best > c.dominance_factor * ref.best_by(n):
-                # Keep at least one learner on the target running.
-                alive = [
-                    w
-                    for w in mine
-                    if w != wf_id and decisions.get(w) is not CampaignDecision.CANCEL
-                ]
-                if not alive and ref.done:
-                    continue
-                decisions[wf_id] = CampaignDecision.CANCEL
-                reasons[wf_id] = (
-                    f"behind: best mse {lr.best:.2e} after {n} iterations, "
-                    f"{ref.strategy} had {ref.best_by(n):.2e}"
-                )
-                self.events.append(
-                    {
-                        "event": "cancel",
-                        "target": lr.target,
-                        "strategy": lr.strategy,
-                        "why": reasons[wf_id],
-                    }
-                )
-
     # ── completions ──────────────────────────────────────────────────────────
 
     def on_complete(self, result: WorkflowResult) -> None:
         super().on_complete(result)
-        rec = self._log.record(result)
         wt = result.workflow_type
-        target = self.targets.get(rec["target"])
-        if target is None:
-            return
+        m = result.final_metrics or {}
 
-        if wt.startswith("learn_"):
-            m = result.final_metrics or {}
-            # Simulations it ran, counted from its directory: a learner
-            # AuCaM cancels never sends its final report.
+        if wt in self.arms:
+            a = self.arms[wt]
+            st = self.targets[a.target]
             own = self.cfg.rose.workdir(result.workflow_id)
-            warm = self._warm.pop(result.workflow_id, None)
-            rec["warm_start"] = warm
-            rec["new_labels"] = max(0, labelled(own) - (labelled(warm) if warm else 0))
-            lr = self.learners.get(result.workflow_id) or _Learner(
-                result.workflow_id, target.name, m.get("strategy") or "?"
+            warm = m.get("warm_start")
+            self._log.record(
+                result,
+                target=a.target,
+                strategy=a.strategy,
+                new_labels=max(0, labelled(own) - (labelled(warm) if warm else 0)),
+                slice=a.slices + 1,
             )
-            self.learners[result.workflow_id] = lr
-            lr.done = True
-            lr.workdir = m.get("workdir") or str(self.cfg.rose.workdir(result.workflow_id))
+            a.busy = False
+            if labelled(own):  # it got far enough to leave data to continue from
+                a.data = str(own)
+                a.slices += 1
+                a.iterations += int(m.get("iteration") or 0)
             best = m.get("best_mse")
-            if isinstance(best, float) and best < lr.best:
-                lr.curve.append(best)
-            if converged(result, target.threshold) and target.status != "done":
-                # The DAG launches its validation; hold the target meanwhile.
-                target.status = "validating"
-                target.validating.append(result.workflow_id)
+            if isinstance(best, float):
+                a.best = min(a.best, best)
+            if m.get("history") and len(m["history"]) >= len(a.history):
+                a.history = [tuple(x) for x in m["history"]]
+            if converged(result) and not st.done:
+                a.validating = True
                 logger.info(
-                    "[CAMPAIGN] %s: %s converged (%.2e) — validating",
-                    target.name,
-                    result.workflow_id,
-                    best,
+                    "[CAMPAIGN] %s/%s converged (%.2e) — validating", a.target, a.strategy, best
                 )
 
         elif wt.startswith("validate_"):
-            m = result.final_metrics or {}
-            val, source = m.get("val_mse"), m.get("source")
-            if source in target.validating:
-                target.validating.remove(source)
-            passed = isinstance(val, float) and val <= target.threshold
+            self._log.record(result)
+            name = wt.split("_", 1)[1]
+            st = self.targets[name]
+            val = m.get("val_mse")
+            source = m.get("source") or ""
+            passed = isinstance(val, float) and val <= st.threshold
+            for a in self.arms.values():
+                if a.target == name and a.data and source and a.data.endswith(source):
+                    a.validating = False
             self.events.append(
-                {"event": "validation", "target": target.name, "val_mse": val, "passed": passed}
+                {"event": "validation", "target": name, "val_mse": val, "passed": passed}
             )
-            if passed:
-                target.status, target.val_mse = "done", val
-                logger.info("[CAMPAIGN] %s delivered: validated mse %.2e", target.name, val)
-            elif target.status == "validating" and not target.validating:
-                target.status = "open"
-                logger.info(
-                    "[CAMPAIGN] %s: validation FAILED (%.2e > %.2e) — resuming",
-                    target.name,
-                    val or math.nan,
-                    target.threshold,
-                )
-                # Keep learning from the surrogate that nearly made it.
-                lead = self.learners.get(source)
-                self._pending.extend(self._relaunch(target.name, "validation failed", lead))
+            if passed and not st.done:
+                st.done, st.val_mse = True, val
+                logger.info("[CAMPAIGN] %s delivered: validated mse %.2e", name, val)
+            elif not passed:
+                # Continue that learner with a stricter criterion, so it keeps
+                # learning instead of stopping on the same pass.
+                for a in self.arms.values():
+                    if a.target == name and a.data and source and a.data.endswith(source):
+                        a.criterion = (a.criterion or st.threshold) * (
+                            self.cfg.controller.stricter_after_failed_validation
+                        )
+                logger.info("[CAMPAIGN] %s: validation failed (%s)", name, val)
+        else:
+            self._log.record(result)
 
     def get_summary(self) -> dict:
         return {
-            "delivered": {n: t.status == "done" for n, t in self.targets.items()},
+            "delivered": {n: t.done for n, t in self.targets.items()},
             "val_mse": {n: t.val_mse for n, t in self.targets.items()},
-            "relaunches": {n: t.relaunches for n, t in self.targets.items()},
+            "policy": self.cfg.controller.policy,
+            "slices": {t: a.slices for t, a in self.arms.items()},
+            "killed": [t for t, a in self.arms.items() if a.killed],
             "completed": dict(self.completed),
             "cancelled": dict(self.cancelled),
             "failed": dict(self.failed),
         }
-
-
-def converged(result: WorkflowResult, threshold: float) -> bool:
-    """A learner that finished with ROSE's criterion met: what releases validation."""
-    best = (result.final_metrics or {}).get("best_mse")
-    return result.returncode == 0 and isinstance(best, (int, float)) and best <= threshold
 
 
 class BaselineController(CampaignController):

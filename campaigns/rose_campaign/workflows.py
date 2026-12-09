@@ -1,38 +1,39 @@
-"""The workflows: ROSE learners, a validation stage, and the two baselines.
+"""The workflows: ROSE learners on the mock (mock_learner.py), a validation stage,
+and the ROSE baselines.
 
 Every builder returns a block function AuCaM launches as one workflow.  A
 block builds its ROSE learner on **AuCaM's own** AsyncFlow engine: AuCaM
-passes ``flow=`` to any block declaring a ``flow`` parameter, and that is the
-same argument ROSE's learners take, so ROSE's tasks register on the engine
-already running the campaign.  No second engine, no nesting.
+passes ``flow=`` to any block declaring a ``flow`` parameter, the same
+argument ROSE's learners take, so ROSE's tasks run on the engine already
+running the campaign.  The tasks are Python functions run in-process
+(``as_executable=False``): an iteration costs the mock's ``sim_seconds``
+and nothing else, the same in every arm.
 
 Campaign mode (AuCaM steers):
 
-* ``make_learner`` — one ``SequentialActiveLearner`` per workflow; its
-  strategy and an optional warm start come from the launch context, so the
-  controller decides both.  Reports every iteration and honours PAUSE,
-  RESUME and CANCEL between iterations.
-* ``make_validator`` — scores a converged learner's surrogate on fresh data.
-  AuCaM launches it after a learner of its target converges
-  (``WorkflowDependency``), with that learner's id as ``context["source"]``.
+* ``make_learner`` — one slice of one learner (a target and a strategy): a
+  ``SequentialActiveLearner`` run for ``context["iterations"]``, continuing
+  from the learner's previous slice (``context["warm_start"]``), with a
+  batch sized by the cpus AuCaM gave it (``context["resources"]``).  Every
+  iteration it reports its error and its **improvement rate** — decades of
+  error per 100 simulations, from its own best-so-far curve — which ROSE
+  itself does not compute or use, and the controller kills on.
+* ``make_validator`` — scores a converged slice's surrogate on fresh data
+  (the true curve, without the criterion's noise).  AuCaM launches it after
+  a slice meets ROSE's criterion (``WorkflowDependency``), with that slice's
+  id as ``context["source"]``; the learners carry on meanwhile.
 
-Baselines (ROSE decides, AuCaM only runs and accounts):
+The baseline (ROSE decides, AuCaM only runs and accounts):
 
-* ``make_selector_baseline`` — ROSE's ``AlgorithmSelector`` on one target:
-  every strategy as its own pipeline, each to its own criterion or
-  ``max_iter``, then ROSE picks one.
 * ``make_parallel_baseline`` — ROSE's ``ParallelActiveLearner`` on one
-  target, one learner per strategy, and the few lines a ROSE user writes to
-  stop them all once one converges.
-
-Both baselines score what they deliver with the same validation as campaign
-mode, after the fact: they do not act on it, but the comparison counts a
-surrogate as delivered only if it passes, in every arm.
+  target on a fixed share of the cpus, one learner per strategy splitting
+  that share's batch, and the few lines a ROSE user writes to stop them all
+  once one converges.
+It scores what it delivers with the same validation, after the fact.
 
 **Score polarity.**  The criterion metric is MSE, where lower is better, but
 AuCaM reads a score as higher-is-better, so a block emits
-``score=-log10(mse)`` and the raw value under ``metrics``.  Read goals off
-the metric.
+``score=-log10(mse)`` and the raw values under ``metrics``.
 
 **No block calls ``learner.shutdown()``.**  ROSE's is
 ``await self.asyncflow.shutdown()``, which tears down the engine it was handed
@@ -41,45 +42,45 @@ the metric.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
-import pickle
 from pathlib import Path
 from typing import Any
+
+import mock_learner as mock
+from mock_learner import labelled
 
 from aucam import CampaignDecision, WorkflowReporter
 
 logger = logging.getLogger(__name__)
 
-SIM_OUT = "sim_output.pkl"  # tasks/_common.py: the labelled set and the pool
-
-# ── helpers ──────────────────────────────────────────────────────────────────
+__all__ = ["labelled", "make_learner", "make_parallel_baseline", "make_validator"]
 
 
 def _fit_score(mse: Any) -> float | None:
-    """MSE as a higher-is-better score, or None if unusable.
-
-    ``-log10(mse)``: one unit per decade of error, so a step of 0.02 is a 5%
-    cut in MSE anywhere on the curve.  None at an MSE of 0, which would
-    otherwise be an unbeatable best.
-    """
+    """MSE as a higher-is-better score (-log10), or None if unusable."""
     try:
         value = float(mse)
     except (TypeError, ValueError):
         return None
-    if value != value or value <= 0:  # NaN, or not an error measure
+    if value != value or value <= 0:
         return None
     return -math.log10(value)
 
 
-def labelled(workdir: Path | str) -> int:
-    """How many labelled points (simulations) a learner directory holds."""
-    try:
-        with open(Path(workdir) / SIM_OUT, "rb") as f:
-            (x, _), _ = pickle.load(f)
-        return len(x)
-    except (OSError, ValueError, pickle.UnpicklingError, EOFError):
-        return 0
+def improvement_rate(history: list[tuple[int, float]], window: int = 1) -> float | None:
+    """Decades of error per 100 simulations over the last `window` iterations,
+    from a learner's best-so-far curve [(points labelled, best mse), ...].
+
+    The signal the controller kills on.  Per simulation, not per iteration,
+    so learners on different batch sizes compare fairly."""
+    if len(history) <= window:
+        return None
+    (n0, m0), (n1, m1) = history[-1 - window], history[-1]
+    if n1 <= n0 or m0 <= 0 or m1 <= 0:
+        return None
+    return 100 * math.log10(m0 / m1) / (n1 - n0)
 
 
 def _register_tasks(
@@ -89,118 +90,131 @@ def _register_tasks(
     workdir: Path,
     *,
     strategy: str | None = None,
-    algorithms: list[str] | None = None,
     warm_start: str | None = None,
+    batch: int = 10,
+    threshold: float | None = None,
 ) -> None:
-    """Register ROSE's four task slots as shell commands for one target.
+    """Register ROSE's four task slots as in-process functions on the mock.
 
-    Everything is scoped to `workdir`, this workflow's own directory: the
-    task scripts chain through pickle files, so learners sharing one
-    directory would overwrite each other.  A LearnerConfig may point a
-    learner at a subdirectory, and the strategy, and wins.
+    A LearnerConfig's kwargs (``workdir``, ``strategy``) reach every task,
+    so learners inside one ParallelActiveLearner keep their own state and
+    strategy.
     """
+    rose = cfg
 
-    @learner.simulation_task
-    async def simulation(*args, task_description={"shell": True}, **kwargs):  # noqa: B006
-        return cfg.task_cmd("sim", workdir, **{**cfg.sim_kwargs(target, warm_start), **kwargs})
+    def where(kw: dict) -> Path:
+        return Path(kw.get("workdir") or workdir)
 
-    @learner.training_task
-    async def training(*args, task_description={"shell": True}, **kwargs):  # noqa: B006
-        return cfg.task_cmd("train", workdir, **kwargs)
+    def curve(kw: dict, default: str | None = None) -> mock.Curve:
+        return target.curve(kw.get("strategy") or default or strategy, rose)
 
-    if algorithms:
-        # AlgorithmSelector: one active-learning task per competing algorithm.
-        for name in algorithms:
+    @learner.simulation_task(as_executable=False)
+    async def simulation(*args, **kw):
+        return {"labelled": mock.start(where(kw), rose.n_labeled, warm_start)}
 
-            @learner.active_learn_task(name=name)
-            async def _algo(*args, task_description={"shell": True}, _n=name, **kwargs):  # noqa: B006
-                return cfg.task_cmd(
-                    "active", workdir, **{**cfg.active_kwargs(target, _n), **kwargs}
-                )
-    else:
+    @learner.training_task(as_executable=False)
+    async def training(*args, **kw):
+        return None  # the mock's error depends only on the points labelled
 
-        @learner.active_learn_task
-        async def active_learn(*args, task_description={"shell": True}, **kwargs):  # noqa: B006
-            return cfg.task_cmd(
-                "active", workdir, **{**cfg.active_kwargs(target, strategy), **kwargs}
-            )
+    async def label(kw: dict) -> dict:
+        # One batch of simulations, side by side: the same time whatever
+        # its size.
+        await asyncio.sleep(rose.sim_seconds)
+        return {"labelled": mock.add(where(kw), batch)}
 
-    # ROSE's own stop criterion, at the target's bar: a learner whose
-    # surrogate is good enough stops itself, in every arm.
-    @learner.as_stop_criterion(metric_name=cfg.metric_name, threshold=target.mse_threshold)
-    async def criterion(*args, task_description={"shell": True}, **kwargs):  # noqa: B006
-        return cfg.task_cmd("check_mse", workdir, **{**cfg.criterion_kwargs(target), **kwargs})
+    @learner.active_learn_task(as_executable=False)
+    async def active_learn(*args, **kw):
+        return await label(kw)
+
+    bar = threshold if threshold is not None else target.mse_threshold
+
+    @learner.as_stop_criterion(metric_name=rose.metric_name, threshold=bar, as_executable=False)
+    async def criterion(*args, **kw):
+        # ROSE's criterion: the error with the measurement's noise.
+        return mock.measured(curve(kw), where(kw), rose.criterion_noise, rose.seed)
 
 
-async def _validate(flow: Any, cfg: Any, target: Any, model_dir: Path | str) -> float | None:
-    """Run tasks/validate.py on `model_dir` as a task on the campaign's engine."""
-
-    async def validation(*args, task_description={"shell": True}):  # noqa: B006
-        return cfg.task_cmd("validate", model_dir, **cfg.validate_kwargs(target))
-
-    out = await flow.executable_task(validation)()
-    try:
-        return float(str(out).strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        logger.warning("[validate] %s: unreadable output %r", model_dir, out)
-        return None
+def validate(cfg: Any, target: Any, strategy: str, model_dir: Path | str) -> float:
+    """The validation stage: the surrogate's true error, on fresh data."""
+    return mock.true_error(target.curve(strategy, cfg.rose), model_dir)
 
 
 # ── campaign mode ────────────────────────────────────────────────────────────
 
 
-def make_learner(cfg: Any, target: Any):
-    """One SequentialActiveLearner per workflow, on `target`.
+def make_learner(cfg: Any, target: Any, strategy: str):
+    """One slice of the learner for (`target`, `strategy`).
 
-    ``context`` (from the controller's LaunchRequest): ``strategy``, and
-    ``warm_start`` — another learner's directory to start from instead of a
-    fresh draw, so simulations already paid for are reused.
+    ``context``: ``iterations`` in this slice; ``warm_start``, the learner's
+    previous slice to continue from (none for its first); ``criterion``,
+    ROSE's threshold for this slice; ``history``, its best-so-far curve so
+    far; and, from AuCaM, ``resources`` — the cpus this slice was given,
+    which set its batch.
     """
 
     async def learner_block(reporter: WorkflowReporter, context: dict, flow) -> None:
         from rose.al.active_learner import SequentialActiveLearner  # noqa: PLC0415
 
         rose = cfg.rose
-        strategy = context.get("strategy") or rose.strategies[0]
         warm = context.get("warm_start")
+        cpus = float((context.get("resources") or {}).get("cpus", 1))
+        batch = rose.batch_for(cpus)
+        iterations = int(context.get("iterations") or rose.max_iter)
         workdir = rose.workdir(reporter.wf_id)
         inherited = labelled(warm) if warm else 0
+        history = [tuple(h) for h in (context.get("history") or [])]
         tag = f"{target.name}/{strategy}:{reporter.wf_id}"
 
         learner = SequentialActiveLearner(flow)
-        _register_tasks(learner, rose, target, workdir, strategy=strategy, warm_start=warm)
-        common = {"target": target.name, "strategy": strategy, "warm_start": warm}
+        _register_tasks(
+            learner,
+            rose,
+            target,
+            workdir,
+            strategy=strategy,
+            warm_start=warm,
+            batch=batch,
+            threshold=context.get("criterion"),
+        )
+        common = {
+            "target": target.name,
+            "strategy": strategy,
+            "warm_start": warm,
+            "cpus": cpus,
+            "batch": batch,
+            "mse_before": context.get("mse_before"),
+        }
 
-        best: float | None = None
-        iterations = 0
+        best = min((m for _, m in history), default=None)
+        first: float | None = None
+        done, met = 0, False
         # No learner.shutdown(): it would tear down AuCaM's shared engine.
-        async for state in learner.start(max_iter=rose.max_iter):
-            iterations += 1
+        async for state in learner.start(max_iter=iterations):
+            done += 1
             mse = state.metric_value
-            score = _fit_score(mse)
-            if score is not None and (best is None or float(mse) < best):
-                best = float(mse)
+            if _fit_score(mse) is not None:
+                first = float(mse) if first is None else first
+                best = float(mse) if best is None else min(best, float(mse))
+            history.append((labelled(workdir), best))
+            rate = improvement_rate(history)
             await reporter.emit(
                 score=_fit_score(best),
                 metrics={
                     **common,
-                    "mse": float(mse) if score is not None else None,
+                    "mse": mse,
                     "best_mse": best,
-                    "iteration": iterations,
-                    "should_stop": bool(state.should_stop),
+                    "labelled": history[-1][0],
+                    "improvement_rate": rate,
+                    "history": history,
+                    "iteration": done,
                 },
-                iteration=iterations,
+                iteration=done,
             )
-            logger.info("[%s] iteration %s: mse=%s (best %s)", tag, iterations, mse, best)
             if state.should_stop:
-                break  # ROSE's criterion met; leave before polling for signals
-
-            signal = await reporter.poll()
-            if signal is CampaignDecision.PAUSE:
-                logger.info("[%s] PAUSE after iteration %s", tag, iterations)
-                signal = await reporter.wait_for_resume()
-            if signal is CampaignDecision.CANCEL:
-                logger.info("[%s] CANCEL after iteration %s", tag, iterations)
+                met = True
+                break  # ROSE's criterion met
+            if await reporter.poll() is CampaignDecision.CANCEL:
+                logger.info("[%s] CANCEL after iteration %s", tag, done)
                 break
 
         # The last report is the workflow's final_metrics.
@@ -209,25 +223,32 @@ def make_learner(cfg: Any, target: Any):
             metrics={
                 **common,
                 "best_mse": best,
-                "iteration": iterations,
+                "first_mse": first,
+                "criterion_met": met,
+                "iteration": done,
+                "history": history,
+                "improvement_rate": improvement_rate(history),
                 "workdir": str(workdir),
                 "labelled": labelled(workdir),
                 "new_labels": max(0, labelled(workdir) - inherited),
             },
-            iteration=iterations,
+            iteration=done,
         )
 
-    learner_block.__name__ = f"learn_{target.name}"
+    learner_block.__name__ = f"learn_{target.name}_{strategy}"
     return learner_block
 
 
 def make_validator(cfg: Any, target: Any):
-    """Score the surrogate of the learner that released this workflow."""
+    """Score the surrogate of the slice that released this workflow."""
 
-    async def validator_block(reporter: WorkflowReporter, context: dict, flow) -> None:
-        source = context.get("source")
-        model_dir = cfg.rose.workdir(source)
-        val = await _validate(flow, cfg.rose, target, model_dir)
+    async def validator_block(reporter: WorkflowReporter, context: dict) -> None:
+        source = context.get("source") or ""
+        # The slice's id holds its workflow type, learn_<target>_<strategy>.
+        prefix = f"learn_{target.name}_"
+        wtype = next((p for p in source.split(".") if p.startswith(prefix)), prefix)
+        strategy = wtype[len(prefix) :]
+        val = validate(cfg, target, strategy, cfg.rose.workdir(source))
         await reporter.emit(
             score=_fit_score(val),
             metrics={
@@ -238,12 +259,12 @@ def make_validator(cfg: Any, target: Any):
             },
         )
         logger.info(
-            "[validate %s] %s: %s (bar %s) — %s",
+            "[validate %s] %s: %.2e (bar %s) — %s",
             target.name,
             source,
             val,
             target.mse_threshold,
-            "passed" if val is not None and val <= target.mse_threshold else "FAILED",
+            "passed" if val <= target.mse_threshold else "FAILED",
         )
 
     validator_block.__name__ = f"validate_{target.name}"
@@ -253,60 +274,13 @@ def make_validator(cfg: Any, target: Any):
 # ── baselines ────────────────────────────────────────────────────────────────
 
 
-def make_selector_baseline(cfg: Any, target: Any):
-    """ROSE's AlgorithmSelector on one target.
-
-    Every strategy runs as its own pipeline until its criterion is met or
-    ``max_iter``; then ROSE picks the one with the fewest iterations (ties:
-    lowest final metric).  Nothing is observable until it returns.
-    """
-
-    async def selector_block(reporter: WorkflowReporter, context: dict, flow) -> None:
-        from rose.al.selector import AlgorithmSelector  # noqa: PLC0415
-
-        rose = cfg.rose
-        workdir = rose.workdir(reporter.wf_id)
-        selector = AlgorithmSelector(flow)
-        _register_tasks(selector, rose, target, workdir, algorithms=rose.strategies)
-        configs = {s: rose.own_dir_config(workdir / f"algo-{s}") for s in rose.strategies}
-        # No selector.shutdown(): it would tear down AuCaM's shared engine.
-        result = await selector.start(max_iter=rose.max_iter, algorithm_configs=configs)
-
-        chosen = result.get("best_algorithm")
-        stats = result.get("best_stats") or {}
-        # AlgorithmSelector keeps a pipeline's criterion value as "last_result".
-        mse = stats.get("last_result")
-        model_dir = workdir / f"algo-{chosen}"
-        val = await _validate(flow, rose, target, model_dir)
-        iterations = {
-            s: (r or {}).get("iterations")
-            for s, r in (result.get("algorithm_results") or {}).items()
-        }
-        await reporter.emit(
-            score=_fit_score(val),
-            metrics={
-                "target": target.name,
-                "strategy": chosen,
-                "best_mse": mse,
-                "val_mse": val,
-                "iterations_by_strategy": iterations,
-                "iteration": sum(n or 0 for n in iterations.values()),
-                "labelled": sum(labelled(workdir / f"algo-{s}") for s in rose.strategies),
-                "new_labels": sum(labelled(workdir / f"algo-{s}") for s in rose.strategies),
-            },
-        )
-        logger.info("[select %s] chose %s: mse %s, validated %s", target.name, chosen, mse, val)
-
-    selector_block.__name__ = f"select_{target.name}"
-    return selector_block
-
-
 def make_parallel_baseline(cfg: Any, target: Any):
     """ROSE's ParallelActiveLearner on one target, stopped at the first success.
 
-    One learner per strategy.  The ``break`` below is all a ROSE user needs
-    to end every learner once one converges: ROSE closes the stream and stops
-    the others.  This is ROSE doing everything it can for itself.
+    One learner per strategy, sharing the target's fixed cpus.  The ``break``
+    below is all a ROSE user needs to end every learner once one converges:
+    ROSE closes the stream and stops the others.  This is ROSE doing
+    everything it can for itself.
     """
 
     async def parallel_block(reporter: WorkflowReporter, context: dict, flow) -> None:
@@ -314,8 +288,10 @@ def make_parallel_baseline(cfg: Any, target: Any):
 
         rose = cfg.rose
         workdir = rose.workdir(reporter.wf_id)
+        cpus = float((context.get("resources") or {}).get("cpus", 1))
+        batch = rose.batch_for(cpus / len(rose.strategies))
         learner = ParallelActiveLearner(flow)
-        _register_tasks(learner, rose, target, workdir)
+        _register_tasks(learner, rose, target, workdir, batch=batch)
         dirs = [workdir / f"learner-{s}" for s in rose.strategies]
         configs = [rose.own_dir_config(d, s) for d, s in zip(dirs, rose.strategies, strict=True)]
 
@@ -342,27 +318,27 @@ def make_parallel_baseline(cfg: Any, target: Any):
 
         if winner is None and best:  # nobody converged: keep the best
             winner = min(best, key=best.get)
-        model_dir = dirs[winner] if winner is not None else dirs[0]
-        val = await _validate(flow, rose, target, model_dir)
+        chosen = rose.strategies[winner] if winner is not None else rose.strategies[0]
+        val = validate(cfg, target, chosen, dirs[rose.strategies.index(chosen)])
         await reporter.emit(
             score=_fit_score(val),
             metrics={
                 "target": target.name,
-                "strategy": rose.strategies[winner] if winner is not None else None,
+                "strategy": chosen,
                 "best_mse": best.get(winner) if winner is not None else None,
                 "val_mse": val,
                 "iteration": states,
-                "labelled": sum(labelled(d) for d in dirs),
                 "new_labels": sum(labelled(d) for d in dirs),
             },
             iteration=states,
         )
         logger.info(
-            "[parallel %s] %s: mse %s, validated %s",
+            "[parallel %s] %s after %s learner-iterations: validated %.2e (bar %s)",
             target.name,
-            rose.strategies[winner] if winner is not None else None,
-            best.get(winner) if winner is not None else None,
+            chosen,
+            states,
             val,
+            target.mse_threshold,
         )
 
     parallel_block.__name__ = f"parallel_{target.name}"

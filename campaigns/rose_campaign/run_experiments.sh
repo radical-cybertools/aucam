@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# The three arms, repeated, then the figure.
+# The four arms, repeated, then the figure.
 #
 #   ./run_experiments.sh              # 5 repeats of each
 #   REPEATS=10 ./run_experiments.sh   # more
 #
-# Every arm gets the same targets, capacity, learners and per-learner
-# max_iter, and repeat i uses seed i in every arm, which sets the order the
-# targets start in (the capacity does not hold them all at once).  The
-# learners' random draws are independent between arms:
+# Every arm gets the same targets, capacity and learners, and repeat i uses
+# seed i in every arm, which sets the order the targets start in:
 #
-#   selector  ROSE AlgorithmSelector on each target: every strategy to its
-#             criterion or max_iter, then ROSE picks one
-#   parallel  ROSE ParallelActiveLearner on each target, stopped as soon as
-#             one learner converges — ROSE doing everything it can
-#   campaign  AuCaM steering ROSE learners across all the targets
+#   parallel             ROSE ParallelActiveLearner on each target, on an equal
+#                        static share of the cpus, stopped as soon as one
+#                        learner converges — ROSE doing everything it can
+#   campaign-controller  AuCaM: equal cpus, the controller kills learners
+#                        projected to be far behind
+#   campaign-bandit      AuCaM: the bandit assigns the cpus
+#   campaign-both        AuCaM: the bandit assigns, the controller kills
 #
 # A target counts as delivered only if its surrogate passes the same
 # validation in every arm.  Results land in results/, logs in logs/, the
@@ -34,13 +34,12 @@ if [ -z "${KEEP_RESULTS:-}" ] && compgen -G "results/*.json" > /dev/null; then
     echo "archived the previous sweep to $archive"
 fi
 
-run() {  # run MODE REPEAT
-    local mode=$1 i=$2
-    local tag="${mode}-r${i}"
-    printf '%s  %-14s ' "$(date +%T)" "$tag"
-    if python run_campaign.py --mode "$mode" --seed "$i" --name "$tag" \
+run() {  # run TAG REPEAT ARGS...
+    local tag="$1-r$2"; shift 2
+    printf '%s  %-24s ' "$(date +%T)" "$tag"
+    if python run_campaign.py "$@" --name "$tag" \
         --results-out "results/$tag.json" > "logs/$tag.log" 2>&1; then
-        grep -oE 'exit_reason=[a-z_]+ spent=\{[^}]*\}' "logs/$tag.log" | tail -1
+        grep -oE 'exit_reason=[a-z_]+ spent=\{[^}]*\} wall=[0-9.]+' "logs/$tag.log" | tail -1
     else
         echo "FAILED — see logs/$tag.log"
         grep -E 'exit=|Error|Traceback' "logs/$tag.log" | tail -2 | sed 's/^/    /'
@@ -48,8 +47,9 @@ run() {  # run MODE REPEAT
 }
 
 for i in $(seq 1 "$REPEATS"); do
-    for mode in selector parallel campaign; do
-        run "$mode" "$i"
+    run parallel "$i" --mode parallel --seed "$i"
+    for policy in controller bandit both; do
+        run "campaign-$policy" "$i" --mode campaign --policy "$policy" --seed "$i"
     done
 done
 

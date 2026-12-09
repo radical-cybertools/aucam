@@ -1,146 +1,180 @@
 # ROSE campaign
 
-Several surrogates, one allocation: what AuCaM adds to ROSE.
+Three surrogates on one allocation: what AuCaM adds to ROSE.
 
 [ROSE](https://github.com/radical-cybertools/ROSE) runs **learners**: it
 builds a surrogate by active learning, deciding what to simulate next, and
-stops a learner once a criterion task scores its surrogate under a bar. It
-can also run several strategies on one problem: `AlgorithmSelector` races
-them and picks one, and `ParallelActiveLearner` runs them side by side.
+stops a learner once its criterion — the surrogate's error — is under a bar.
+It can run several learners side by side (`ParallelActiveLearner`) and stop
+them all once one succeeds.
 
-AuCaM runs the **campaign** those learners belong to. Here the campaign has
-to deliver a validated surrogate for each of three targets, on one shared
-allocation, and nobody knows in advance which strategy each target needs.
+AuCaM runs the **campaign** those learners belong to. Here the campaign must
+deliver a validated surrogate for each of three targets, on one fixed set of
+cpus, as soon as possible — and nobody knows in advance which strategy each
+target needs. What ROSE cannot do on its own, and AuCaM does:
 
-## Why this campaign
+- **compare learners while they run and kill those far behind**, on a signal
+  ROSE does not compute — each learner's improvement rate;
+- **move cpus to the most promising learners** with a scheduler that learns
+  which ones they are, and from targets that are done to targets that are not;
+- **validate each surrogate** on fresh data as a separate stage, alongside
+  the learners.
 
-An earlier version of this campaign had one target and one claim: stop every
-learner once any of them reaches the bar. ROSE already does that. A ROSE
-user writes `break` in `async for state in learner.start(...)` when
-`state.should_stop`, and ROSE stops the rest. So that version showed nothing
-ROSE cannot do for itself.
+![Three validated surrogates on one allocation](figures/experiments.png)
 
-This version asks for what is outside one learner group's scope: several
-targets sharing one allocation, a validation step the result has to pass,
-and decisions taken across learners and targets while they run. ROSE's
-baselines are given everything ROSE has, including that `break`.
+## The campaign
 
-## The targets
+Three targets, each with its own bar, and three acquisition strategies
+(`random`, `coverage`, `uncertainty`). How fast each strategy learns each
+target, at one cpu (10 simulations per iteration):
 
-The response is `tanh(sharpness · (x − 0.5))` plus noise; each target has
-its own bar. Measured by `calibrate_targets.py`, 40 seeds per strategy, with
-ROSE's criterion at the bar and 12 iterations:
+| target | bar (MSE) | `random` | `coverage` | `uncertainty` |
+|---|---|---|---|---|
+| smooth | 5e-4 | 6 iterations | 9 | 14 |
+| front | 5e-4 | 12 | 18 | 7 |
+| steep | 2.5e-4 | never | never | 7 |
 
-| target | sharpness | bar (MSE) | `random` | `coverage` | `uncertainty` |
-|---|---|---|---|---|---|
-| smooth | 4 | 5e-4 | 40/40 | 40/40 | 37/40 |
-| front | 12 | 5e-4 | 21/40 | 39/40 | 40/40 |
-| steep | 40 | 2.5e-4 | 1/40 | 0/40 | 31/40 |
+No strategy is the best everywhere, and on the steep target two of the three
+never get there. That is the pattern scikit-learn k-NN learners showed on
+these three responses in an earlier version of this campaign (in git
+history); here each (target, strategy) follows a **learning curve**
+(`mock_learner.py`), so learners of one type behave the same from run to run:
 
-Three facts make this a campaign problem rather than a learner problem:
+- **error falls with the simulations run**, levelling off at a floor — above
+  the bar for the two that never get there;
+- **more cpus, more simulations per iteration in the same time**: an
+  iteration simulates `10 × cpus` points side by side in 5 s, so a learner
+  given more cpus moves down its curve faster;
+- **ROSE's criterion reads the error with a little noise** (3%, lognormal),
+  as a criterion scored on a finite set does, so a learner can stop on a
+  lucky pass; the validation stage reads the true error. At this noise, 9%
+  of learners that pass the criterion would fail validation — the one in ten
+  the k-NN learners showed.
 
-- **No strategy is best everywhere.** `random` and `coverage` are fastest on
-  the smooth target and nearly useless on the steep one.
-- **Some learners never get there.** ROSE's criterion fires only on success,
-  so on its own a learner that will not reach the bar runs to `max_iter`.
-- **ROSE's criterion lets bad surrogates through.** It scores every
-  iteration on one fixed set of 500 points and stops at the first pass. Of
-  249 surrogates it passed, 34 — one in seven — are over the bar on fresh
-  data. Every arm here counts a target as delivered only if its surrogate
-  passes validation on 20 000 fresh points (`tasks/validate.py`).
+The learners are real ROSE `SequentialActiveLearner`s (in the campaign) and
+a `ParallelActiveLearner` (in the baseline); only their tasks are mocked, as
+in-process Python functions, so an iteration costs its 5 s of simulation and
+nothing else, in every arm.
 
 ## What AuCaM does
 
-`controller.py::MultiTargetController`, with the AuCaM feature each step uses:
+Each learner — one per (target, strategy), nine in all — runs in **slices**
+of 2, then 3 iterations; after a slice it ends and reports, and its next
+slice continues from its data. Between slices AuCaM decides who runs, how
+big, and who stops (`controller.py`). Each open target's share of the cpus is
+the capacity over the targets still open, so a delivered target's cpus go to
+the others.
 
-| | what | AuCaM feature |
+| policy | who gets the cpus | who stops |
 |---|---|---|
-| 1 | Starts one learner per target and strategy, a target's learners together; the capacity (6 cpus) holds two targets' worth, so the third waits | `LaunchRequest` with `context` (strategy), FIFO queue |
-| 2 | Cancels a learner whose best MSE is twice what another learner on its target had at the same iteration, from iteration 3 | `PolicyResult.decisions` with `reasons` |
-| 3 | Cancels a learner that keeps spending without improving | `CostCancelRule` per target |
-| 4 | A learner that meets ROSE's criterion releases a validation of its surrogate | `WorkflowDependency` with a condition; the validator gets the learner as `context["source"]` |
-| 5 | While a target is being validated, its other learners are paused; resumed if validation fails, cancelled if it passes | `CampaignDecision.PAUSE` / `RESUME` / `CANCEL`, `supports_pause` |
-| 6 | After a failed validation, or when a target has nothing left running, continues the target **from the most advanced learner's data**, so simulations already paid for are kept; with the strategy doing best on the target, or a different one if that one stalled on this data | `LaunchRequest.context` (warm start); `sim.py --warm_start` |
-| 7 | Ends when every target has a validated surrogate; a delivered target's queued learners are dropped and its cpus go to the open targets | one `Goal` per target (`workflows=`, `source="recorded"`), `cancel_queued`, shared `capacity` |
-| 8 | Charges every workflow and reports per target and per campaign | spending accounting |
+| **controller** | an equal part of the target's share each | **the controller kills** learners far behind |
+| **bandit** | **AuCaM's bandit** picks among slices that ask for more than fits | nobody: a poor learner just loses the race for cpus |
+| **both** | the bandit | the controller |
 
-The settings in step 2 come from `calibrate_targets.py`: over 120
-target-runs, cancelling from iteration 3 at 2× uses 23% fewer
-learner-iterations than stopping at the first success alone, and cancels a
-learner that would have converged on 2 of them — targets that step 6 then
-continues.
+- **The controller's kill.** Every learner reports its **improvement rate**
+  — decades of error per 100 simulations, from its own best-so-far curve —
+  which ROSE does not compute. After every learner on a target has run 2
+  iterations at the same size, the controller projects how many more
+  simulations each needs to reach the bar and kills those needing more than
+  twice the best one's. A learner levelling off above the bar projects to
+  never and goes first.
+- **The bandit.** After a first slice at an equal size — so it has a result
+  from every learner, gathered at once — each learner asks for its target's
+  whole share, three times what fits, and AuCaM's `BanditSchedulingPolicy`
+  picks which slices run. Each (target, strategy) is an arm, rewarded by
+  how much of the way to its target's bar a slice covered per cpu-hour.
+- **Validation, alongside.** A slice that meets ROSE's criterion releases a
+  validation of its surrogate (`WorkflowDependency`); the other learners carry
+  on. If it passes, the target's goal is met: its learners are cancelled and
+  its queued slices dropped. If it fails, that learner continues with a
+  stricter criterion.
+- **The end.** One `Goal` per target — a validated surrogate under its bar;
+  the campaign ends when all three are met.
+
+AuCaM features used: `BanditSchedulingPolicy` with a custom reward;
+`LaunchRequest` with per-slice `resources`, `spending_limit` and `context`;
+`PolicyResult` cancellations with reasons and `cancel_queued`;
+`WorkflowDependency`; one `Goal` per target with `workflows=` and
+`source="recorded"`; shared `capacity`; spending accounting.
 
 ## The experiment
 
-Three arms, the same targets, capacity (6 cpus), learners and `max_iter` (12):
+Four arms, the same targets, learners and capacity (6 cpus):
 
-| arm | what it is | |
-|---|---|---|
-| **selector** | ROSE `AlgorithmSelector` per target: every strategy to its criterion or `max_iter`, then ROSE picks one | `--mode selector` |
-| **parallel** | ROSE `ParallelActiveLearner` per target, one learner per strategy, stopped at the first success | `--mode parallel` |
-| **campaign** | AuCaM steering single ROSE learners across all three targets | *(default)* |
+| arm | what it is |
+|---|---|
+| **parallel** | ROSE alone: a `ParallelActiveLearner` per target, one learner per strategy, on an equal static 2 cpus per target (the best static split), stopped as soon as one converges — ROSE doing everything it can |
+| **controller** / **bandit** / **both** | AuCaM steering single ROSE learners across all three targets |
 
-In both baselines ROSE makes every decision; AuCaM only runs the workflows
-and accounts for them. Repeat *i* uses seed *i* in every arm, which sets the
-order in which targets start.
+Every arm's surrogates are scored by the same validation; a target counts
+as delivered only if its surrogate passes. Repeat *i* uses seed *i* in every
+arm, which sets the order the targets start in; the criterion's noise is
+drawn per learner.
 
 ## The results
 
-![Three surrogates, one allocation](figures/experiments.png)
+Five repeats of each arm, mean ± one standard deviation
+(`python summarize_results.py`):
 
-**Preliminary: 7 repeats of each arm**, means ± one standard deviation
-(`python summarize_results.py`). A full sweep is `REPEATS=10 ./run_experiments.sh`.
+| | ROSE alone | controller | bandit | **both** |
+|---|---|---|---|---|
+| targets delivered | 15/15 | 15/15 | 15/15 | 15/15 |
+| time to all three, s | 79 ± 2 | 51 ± 5 (−36%) | 48 ± 2 (−40%) | **42 ± 6 (−48%)** |
+| cpu-hours | 0.118 ± 0.003 | 0.062 ± 0.005 (−47%) | 0.071 ± 0.005 (−40%) | **0.056 ± 0.006 (−53%)** |
+| simulations | 819 ± 63 | 673 ± 67 | 737 ± 94 | **635 ± 71** |
 
-| | selector | parallel | campaign |
-|---|---|---|---|
-| targets delivered, validated | 2.43 ± 0.53 (17/21) | 2.71 ± 0.49 (19/21) | **3.00 ± 0 (21/21)** |
-| cpu-hours | 0.201 ± 0.016 | 0.137 ± 0.032 | **0.117 ± 0.023** |
-| simulations | 1050 ± 56 | 797 ± 77 | 833 ± 124 |
-| minutes to finish | 2.40 ± 0.22 | 1.62 ± 0.28 | **1.48 ± 0.37** |
+Every AuCaM policy finished before ROSE alone in every repeat: its slowest
+run (57 s) is faster than ROSE's fastest (77 s).
 
-**What the campaign did**, over the 7 repeats: cancelled 31 learners for
-falling behind and 1 for stalling; ran 33 validations, of which 10 failed;
-continued a target from another learner's data 11 times (9 after a failed
-validation). Every failed validation was recovered.
-
-**How to read it.**
-
-- **Delivery is the clearest difference.** Every target the baselines missed
-  was a surrogate their learner group returned as converged, or as the best
-  it had, that failed validation; neither baseline has a step that could act
-  on that. The campaign caught 10 such surrogates and continued from them.
-- **Cost:** the campaign spent 15% less than ROSE's parallel learners with
-  the early stop and 42% less than `AlgorithmSelector`, while doing that
-  extra work. The difference from the parallel arm (0.020 cpu-h) is smaller
-  than its spread (0.023–0.032), so 7 repeats do not establish it; against
-  the selector it is clear.
-- **Simulations** are about the same as the parallel arm (833 vs 797, well
-  within the spread), and a fifth fewer than the selector's.
+- **The controller** saves the most compute on its own. After the first
+  slice it kept one learner per target in every repeat: the one projected to
+  get there first. It killed the rest, including, on the steep target,
+  `random` and `coverage`, which never get there. Their cpus went to the
+  survivors.
+- **The bandit** is about as fast on its own (48 s against 51 s, within the
+  spread) without killing anything: it puts the cpus where the error falls
+  fastest, so the best learner on each target runs big batches.
+- **Both** combine: the controller removes the hopeless, the bandit
+  concentrates the cpus on what is left — fastest and cheapest.
 
 ## What this does not show
 
-- The problem is small and synthetic: a 1-D response and k-NN surrogates, so
-  that a sweep runs in an hour on a laptop. The numbers say how the arms
-  compare here, not how much any real campaign would save.
-- The decisions are rules written for this campaign (`controller.py`), not
-  something AuCaM learns. AuCaM supplies the mechanisms — cancelling,
-  pausing, dependencies, launching with context, goals per target, shared
-  capacity and accounting — and the controller decides with them.
-- A determined ROSE user could write all of this by hand around ROSE's
-  learners. What AuCaM gives is that it does not have to be written for each
-  campaign: the same controller interface runs on a laptop and under Dragon
-  on Delta, with checkpoints, spending limits and a summary.
+- **The learners are mocks.** The curves are set to reproduce the pattern
+  real k-NN learners showed on these responses, with consistent behaviour
+  per type, and the simulation cost is a fixed time per batch. How much a
+  real campaign saves depends on how different its strategies are and how
+  its simulations scale with cpus.
+- **The decisions are this campaign's rules** (`controller.py`), not
+  something AuCaM learns, apart from the bandit. AuCaM supplies the
+  mechanisms — the bandit, per-launch resources, cancelling, dependencies,
+  goals per target, shared capacity — and the controller decides with them.
+- **No validation failed in this sweep**, so the recovery path (a stricter
+  criterion after a failed validation) is exercised by the code but not by
+  these numbers.
+
+## AuCaM pitfalls found on the way
+
+- **The bandit learns only from requests by `"policy_agent"`.** AuCaM feeds a
+  finished workflow's reward to the bandit only when its `LaunchRequest`
+  came from the default requester; a controller that names its requests
+  anything else leaves the bandit choosing blind, with no warning.
+- **A learned spending limit ignores the resources.** After three finished
+  workflows of a type, AuCaM learns a spending limit from their cost; a
+  later workflow of that type given more cpus hits it early and is
+  cancelled. The campaign passes a limit sized to each slice.
+- **Goals that share a metric name warn about each other** every cycle
+  ("this goal cannot be reached"); each target's goal reads its own metric.
 
 ## The setup
 
 | | | why |
 |---|---|---|
-| `n_labeled` | 30 | the response is 1-D, so at 100 every learner is under its bar at iteration 1 |
-| `noise` | 0.005 | the MSE floor (≈ noise², 2.5e-5) is ten times under the tightest bar |
-| `max_iter` | 12 | per learner, in every arm |
-| `capacity` | 6 cpus | two baseline groups (3 cpus each) at once, so the third target waits, in every arm |
-| `probe_iterations`, `dominance_factor` | 3, 2.0 | see `calibrate_targets.py` |
-| `stall_cpu_hours` | 0.008 | about 2.5 iterations without a 5% improvement |
+| `capacity` | 6 cpus | 2 per target for the baseline's static split |
+| `batch_per_cpu`, `sim_seconds` | 10, 5 s | more cpus, more simulations in the same time |
+| `criterion_noise` | 0.03 | 9% of criterion passes fail validation, as with k-NN |
+| `slice_iterations` | 2, 3, 3 | short, so AuCaM can redecide often |
+| `kill_after`, `kill_factor` | 2, 2.0 | kill after each learner's first slice, at equal sizes |
+| `exploration`, `reward_scale` | 0.5, 30 | the bandit's UCB constant and reward scale |
 
 **Score polarity.** ROSE's criterion is MSE, where lower is better; AuCaM
 reads a score as higher-is-better. The workflows emit `score = -log10(mse)`
@@ -149,45 +183,35 @@ score.*
 
 ## Running it
 
-ROSE and scikit-learn alongside AuCaM:
+ROSE alongside AuCaM:
 
 ```bash
 pip install -e /path/to/ROSE
-pip install scikit-learn matplotlib
+pip install matplotlib
 
-REPEATS=10 ./run_experiments.sh   # the three arms, then the figure
+REPEATS=5 ./run_experiments.sh    # the four arms, then the figure (~20 min)
 python summarize_results.py       # the numbers above
 python plot_results.py            # redraw without re-running
-python calibrate_targets.py       # the target and cancel-rule measurements
 ```
 
-One arm on its own: `python run_campaign.py --mode selector` (or `parallel`;
-no `--mode` for the campaign).
+One arm on its own: `python run_campaign.py --mode parallel`, or
+`python run_campaign.py --policy controller` (or `bandit`, `both`).
 
-`--engine concurrent` (the default) runs tasks in this process's working
-directory; `--engine dragon` is the Delta configuration. On Delta, set
-`--account` in `delta_sbatch.sh` and `sbatch` it; `delta_env_setup.sh`
-exports the paths `campaign_hpc.yaml` expands and reports any missing
-dependency.
+`--engine dragon` is the Delta configuration: set `--account` in
+`delta_sbatch.sh` and `sbatch` it; `delta_env_setup.sh` exports
+`ROSE_RUN_DIR`, which `campaign_hpc.yaml` expands.
 
 ## Files
 
 | | |
 |---|---|
 | `run_campaign.py` | CLI and the spec for each arm |
-| `controller.py` | the campaign's controller, and the baselines' bookkeeping |
-| `workflows.py` | the ROSE learner, the validator and the two baselines |
-| `config.py`, `campaign_configs/` | YAML-backed configuration and the task command lines |
-| `tasks/` | the scripts ROSE runs, and `validate.py` — a stand-in for a real simulation campaign |
+| `controller.py` | the campaign's controller (the three policies) and the baseline's bookkeeping |
+| `workflows.py` | the ROSE learner slice, the validator, the ROSE baseline |
+| `mock_learner.py` | the learning curves |
+| `config.py`, `campaign_configs/` | YAML-backed configuration |
 | `run_experiments.sh`, `plot_results.py`, `summarize_results.py` | the sweep, the figure, the numbers |
-| `calibrate_targets.py` | the targets and the cancel rule, measured offline |
 | `delta_env_setup.sh`, `delta_sbatch.sh` | Delta environment and job script |
-
-Two things in `tasks/` are load-bearing and fail silently if changed:
-`sim.py` draws the starting sample **once per learner** (ROSE calls the
-simulation every iteration, and redrawing would discard what active learning
-had selected), and `check_mse.py` and `validate.py` print **a bare float and
-nothing else**, because the caller reads stdout as the metric.
 
 `runs/`, `results/` and `logs/` are generated and git-ignored; `figures/` is
 committed.

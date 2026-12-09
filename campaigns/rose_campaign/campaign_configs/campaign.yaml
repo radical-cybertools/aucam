@@ -1,76 +1,87 @@
 # ROSE campaign — local / dev defaults.
 #
-# Three surrogates to deliver on one allocation.  Each iteration of a learner
-# is four short scikit-learn tasks: about 11 s of wall clock, 0.003 cpu-h on
-# the one cpu a learner holds.
+# Three surrogates to deliver on one allocation, built by ROSE active
+# learners on mock learning curves (mock_learner.py).
 
-# The targets.  The response is tanh(sharpness * (x - 0.5)) plus noise; each
-# target has its own bar.  Measured by calibrate_targets.py, 40 seeds per
-# strategy, ROSE's criterion at the bar, max_iter 12:
-#
-#              reach the bar (first at iteration)       of those, fail
-#   target     random       coverage      uncertainty   validation
-#   smooth     40/40 (5.8)  40/40 (6.1)   37/40 (8.6)   15 of 117
-#   front      21/40 (9.5)  39/40 (10.0)  40/40 (6.0)   14 of 100
-#   steep       1/40 (7.0)   0/40         31/40 (5.2)    5 of  32
-#
-# So no strategy is the best everywhere, nobody knows in advance which one a
-# target needs, some learners never get there, and ROSE's criterion — one
-# fixed set of 500 points, stopping at the first pass — lets 34 of 249
-# surrogates through (one in seven) that are over the bar on fresh data.
+# The targets, and how each strategy learns each one: iterations to reach the
+# bar at batch 10 (one cpu), or null if its error levels off above the bar
+# (floor).  No strategy is the best everywhere, and on the steep target two
+# of the three never get there — the pattern scikit-learn k-NN learners show
+# on these responses (see the README).
 targets:
-  - {name: smooth, sharpness: 4,  mse_threshold: 0.0005}
-  - {name: front,  sharpness: 12, mse_threshold: 0.0005}
-  - {name: steep,  sharpness: 40, mse_threshold: 0.00025}
+  - name: smooth
+    mse_threshold: 0.0005
+    curves:
+      random:      {iterations_to_bar: 6,  floor: 0.0001}
+      coverage:    {iterations_to_bar: 9,  floor: 0.0001}
+      uncertainty: {iterations_to_bar: 14, floor: 0.0002}
+  - name: front
+    mse_threshold: 0.0005
+    curves:
+      random:      {iterations_to_bar: 12, floor: 0.00015}
+      coverage:    {iterations_to_bar: 18, floor: 0.0002}
+      uncertainty: {iterations_to_bar: 7,  floor: 0.0001}
+  - name: steep
+    mse_threshold: 0.00025
+    curves:
+      random:      {iterations_to_bar: null, floor: 0.0006}
+      coverage:    {iterations_to_bar: null, floor: 0.0004}
+      uncertainty: {iterations_to_bar: 7,    floor: 0.00005}
 
-controller:                 # --mode campaign only
-  # Compare learners on a target from iteration 3 and cancel one at twice
-  # the MSE another had by then: 23% fewer learner-iterations than stopping
-  # at the first success alone, for 2 more targets of 120 not reached in 12
-  # iterations (calibrate_targets.py) — which the campaign then continues.
-  probe_iterations: 3
-  dominance_factor: 2.0
-  stall_cpu_hours: 0.008    # ≈ 2.5 iterations without a 5% improvement
-  stall_min_delta: 0.02     # in score units, -log10(mse): 0.02 ≈ 5%
-  max_relaunches: 6         # per target, after the first round
+controller:                 # --mode campaign only; see controller.py
+  # Each learner (a target and a strategy) runs in slices of this many
+  # iterations; the last repeats.
+  slice_iterations: [2, 3, 3]
+  # controller | bandit | both — who decides the cpus and who stops.
+  policy: both
+  # controller, both: once every learner on a target has run 2 iterations,
+  # kill those projected (from their improvement rate) to need more than 2×
+  # the simulations the best one needs to reach the bar.
+  kill_after: 2
+  kill_factor: 2.0
+  seconds_per_iteration: 30   # a slice's spending limit: cpus × iterations × this
+  # After a failed validation, that learner's ROSE criterion is 0.8× the bar.
+  stricter_after_failed_validation: 0.8
+  # AuCaM's bandit: UCB exploration constant, and the reward scale — a slice
+  # that covers the whole way to its bar in 1/30 cpu-hour scores 1 - 1/e.
+  exploration: 0.5
+  reward_scale: 30.0
 
 budget:
-  # The same for every arm.  Six cpus: the baselines' three learner groups
-  # need 3 each, so two targets run at once and the third waits; the
-  # campaign's nine first-round learners need 1 each, so three wait.
-  max_concurrent: 6
-  max_concurrency_per_workflow: 6
+  # The same for every arm.  The baselines give each target an equal 2 cpus
+  # for the whole run; the campaign moves them between learners and targets.
+  max_concurrent: 12
+  max_concurrency_per_workflow: 12
   capacity:
     cpus: 6
   # A safety limit, the same for every arm, that no arm should reach.
   spending:
-    cpu_hours: 1.0
+    cpu_hours: 3.0
 
 rose:
   metric_name: mean_squared_error_mse
-  max_iter: 12              # per learner, in every arm
-  # The response is 1-D, so at 100 starting points every learner is already
-  # under its bar at iteration 1.  At 30 the error starts near 0.008.
-  n_labeled: 30
-  n_features: 1
-  pool: 500                 # unlabelled candidates to query from
-  batch: 10                 # points labelled per iteration
-  n_eval: 500               # ROSE's criterion: one fixed set, every iteration
-  n_validate: 20000         # the validation stage: fresh points
-  # The MSE floor is about noise^2 = 2.5e-5, ten times under the tightest bar.
-  noise: 0.005
+  max_iter: 30              # per learner group in the baselines; slices are shorter
+  n_labeled: 30             # points a learner starts with ...
+  initial_mse: 0.008        # ... and its error then
+  # An iteration simulates batch_per_cpu × cpus points side by side in
+  # sim_seconds: more cpus, more data in the same time.
+  batch_per_cpu: 10
+  sim_seconds: 5.0
+  # Lognormal noise on ROSE's criterion reading.  At 0.03, 9% of learners that
+  # pass it fail validation — the one in ten the k-NN learners showed.
+  criterion_noise: 0.03
+  plateau_slope: 1.5
   strategies: [random, coverage, uncertainty]
-  seed: ~                   # ~ draws fresh; a seed is combined with each learner's directory
-  python: ""                # empty → the interpreter running the campaign
+  seed: ~                   # the criterion's noise; ~ draws fresh
   run_dir: ""               # empty → campaigns/rose_campaign/runs
 
 workflows:
   learner_resources:   {cpus: 1}
-  learner_spending_limit: {cpu_hours: 0.08}    # 12 iterations ≈ 0.04
-  validator_resources: {cpus: 1}
+  learner_spending_limit: {cpu_hours: 0.3}
+  validator_resources: {cpus: 0.1}             # kept free so a validation never waits
   validator_spending_limit: {cpu_hours: 0.01}
-  baseline_resources:  {cpus: 3}               # one cpu per strategy
-  baseline_spending_limit: {cpu_hours: 0.3}    # 3 × 12 iterations ≈ 0.12
+  baseline_resources:  {cpus: 2}               # an equal share per target
+  baseline_spending_limit: {cpu_hours: 0.8}
   stale_timeout_s: 600.0
 
 policy_interval_s: 1.0

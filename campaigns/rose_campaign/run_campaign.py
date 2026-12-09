@@ -1,17 +1,16 @@
 """Run the ROSE campaign: several surrogates, one allocation.
 
 The campaign must deliver a validated surrogate for each of several targets
-(campaign_configs/campaign.yaml), using ROSE's active learners, on one shared
-allocation.  Three ways to run it, the same targets, capacity and learners:
+(campaign_configs/campaign.yaml), using ROSE active learners, on one fixed
+capacity, as soon as possible:
 
-    python run_campaign.py --mode selector   # ROSE AlgorithmSelector per target
-    python run_campaign.py --mode parallel   # ROSE ParallelActiveLearner per target,
-                                             #   stopped at the first success
-    python run_campaign.py                   # AuCaM steering ROSE learners
+    python run_campaign.py --mode parallel               # ROSE alone: a static
+                                                         #   split, stop at first success
+    python run_campaign.py --policy controller           # AuCaM: the controller kills
+    python run_campaign.py --policy bandit               # AuCaM: the bandit assigns cpus
+    python run_campaign.py --policy both                 # AuCaM: both
 
-In both baselines ROSE makes every decision and AuCaM only runs the
-workflows and accounts for them; `run_experiments.sh` runs all three,
-repeated, and draws the figure.
+`run_experiments.sh` runs all four, repeated, and draws the figure.
 """
 
 from __future__ import annotations
@@ -30,20 +29,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from config import CampaignConfig, GlobalConfig, expand, load_campaign, load_global  # noqa: E402
 from controller import (  # noqa: E402
     MODES,
+    POLICIES,
     BaselineController,
-    MultiTargetController,
+    SliceController,
+    arm_type,
     converged,
-    learn_type,
+    slice_reward,
     validate_type,
 )
 from workflows import (  # noqa: E402
     make_learner,
     make_parallel_baseline,
-    make_selector_baseline,
     make_validator,
 )
 
 from aucam import (  # noqa: E402
+    BanditSchedulingPolicy,
     CampaignBudget,
     CampaignManager,
     CampaignSpec,
@@ -77,22 +78,33 @@ def build_spec(
     dependencies: list[WorkflowDependency] = []
 
     if mode == "campaign":
-        ctrl: object = MultiTargetController(ccfg, order=[t.name for t in targets])
+        ctrl: object = SliceController(ccfg)
         types = []
         for t in targets:
-            types.append(
-                WorkflowConfig(
-                    name=learn_type(t.name),
-                    block=make_learner(ccfg, t),
-                    # The controller launches every learner, with its strategy
-                    # and warm start in the request's context.
-                    launch_on_start=False,
-                    supports_pause=True,
-                    resources=wcfg.learner_resources,
-                    spending_limit=wcfg.learner_spending_limit,
-                    stale_timeout_s=wcfg.stale_timeout_s,
+            for strategy in ccfg.rose.strategies:
+                types.append(
+                    WorkflowConfig(
+                        name=arm_type(t.name, strategy),
+                        block=make_learner(ccfg, t, strategy),
+                        # The controller launches every slice, with its size
+                        # and the data it continues from.
+                        launch_on_start=False,
+                        resources=wcfg.learner_resources,
+                        spending_limit=wcfg.learner_spending_limit,
+                        stale_timeout_s=wcfg.stale_timeout_s,
+                        max_running=1,  # one slice of a learner at a time
+                    )
                 )
-            )
+                # A slice that meets ROSE's criterion releases a validation of
+                # its surrogate; the validator gets the slice's id as
+                # context["source"].
+                dependencies.append(
+                    WorkflowDependency(
+                        source=arm_type(t.name, strategy),
+                        target=validate_type(t.name),
+                        condition=converged,
+                    )
+                )
             types.append(
                 WorkflowConfig(
                     name=validate_type(t.name),
@@ -103,19 +115,15 @@ def build_spec(
                     stale_timeout_s=wcfg.stale_timeout_s,
                 )
             )
-            # A learner that meets ROSE's criterion releases a validation of
-            # its surrogate; the validator gets the learner's id as
-            # context["source"].
-            dependencies.append(
-                WorkflowDependency(
-                    source=learn_type(t.name),
-                    target=validate_type(t.name),
-                    condition=lambda r, thr=t.mse_threshold: converged(r, thr),
-                )
-            )
+        policy: object = BanditSchedulingPolicy(
+            exploration=ccfg.controller.exploration,
+            reward_fn=slice_reward(
+                ccfg.controller.reward_scale, {t.name: t.mse_threshold for t in ccfg.targets}
+            ),
+        )
     else:
         ctrl = BaselineController(ccfg)
-        make = make_selector_baseline if mode == "selector" else make_parallel_baseline
+        make = make_parallel_baseline
         types = [
             WorkflowConfig(
                 name=f"{mode}_{t.name}",
@@ -127,6 +135,7 @@ def build_spec(
             )
             for t in targets
         ]
+        policy = FIFOSchedulingPolicy()
 
     return CampaignSpec(
         name=name,
@@ -139,9 +148,7 @@ def build_spec(
         controller=ctrl,
         workflows=types,
         dependencies=dependencies,
-        # First come, first served in every mode: the campaign's decisions
-        # are the controller's, made in the open, not the scheduler's.
-        scheduling_policy=FIFOSchedulingPolicy(),
+        scheduling_policy=policy,
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
         summary_path=summary_path,
@@ -154,6 +161,12 @@ def _parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.ArgumentParser
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     p.add_argument("--mode", choices=MODES, default="campaign")
+    p.add_argument(
+        "--policy",
+        choices=POLICIES,
+        default=ccfg.controller.policy,
+        help="how the campaign shares out the cpus (see controller.py)",
+    )
     p.add_argument("--seed", type=int, default=ccfg.rose.seed, help="seed for draws and order")
     p.add_argument("--results-out", default=None, help="write this run's results as JSON")
     p.add_argument("--hpc", action="store_true", help="use campaign_hpc.yaml")
@@ -190,6 +203,7 @@ async def main() -> int:
     gcfg.engine = args.engine
     gcfg.verbose = args.verbose
     ccfg.rose.seed = args.seed
+    ccfg.controller.policy = args.policy
     ccfg.summary_path = args.summary
     ccfg.checkpoint_dir = expand(args.checkpoint_dir) if args.checkpoint_dir else None
 
@@ -207,7 +221,7 @@ async def main() -> int:
         args.name,
         args.mode,
         args.seed,
-        [(t.name, t.sharpness, t.mse_threshold) for t in ccfg.targets],
+        [(t.name, t.mse_threshold) for t in ccfg.targets],
         ccfg.budget.capacity,
         gcfg.engine,
         ccfg.rose.workdir(),
@@ -233,12 +247,15 @@ async def main() -> int:
                 {
                     "name": args.name,
                     "mode": args.mode,
+                    "policy": args.policy if args.mode == "campaign" else None,
                     "seed": args.seed,
                     "exit_reason": outcome.exit_reason,
                     "targets": [vars(t) for t in ccfg.targets],
                     "max_iter": ccfg.rose.max_iter,
                     "n_labeled": ccfg.rose.n_labeled,
-                    "noise": ccfg.rose.noise,
+                    "criterion_noise": ccfg.rose.criterion_noise,
+                    "batch_per_cpu": ccfg.rose.batch_per_cpu,
+                    "sim_seconds": ccfg.rose.sim_seconds,
                     "capacity": dict(ccfg.budget.capacity or {}),
                     "spent": dict(outcome.spent or {}),
                     "wall_s": outcome.elapsed_s,
