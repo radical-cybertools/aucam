@@ -348,12 +348,53 @@ ARGS=(
 # 2940254 and 810388 after the fact. Reading it off the log works under both
 # engines and needs no cooperation from either.
 mkdir -p "$(dirname "${WATCHDOG_LOG}")"
+# ── BACKLOG 183: THE COMPLEMENTARY FAILURE CLASS, AND ITS THRESHOLDS ──────────────────────
+# 166/176 detect a driver that STOPS LOGGING. Job 25116081 was the complement: the driver
+# logged a [BANDIT]/[POLICY]/[SPEND] heartbeat every 2-5 s for the full four hours (24 227
+# lines, the last 1 s before the wall) while EVERY inner campaign was dead from minute 36 of
+# 240 and no GPU ran anything after minute 36.8. `wc -l` grew on all 482 samples, so `stall`
+# never reached STALL_FIRE and `asd_25116081.stacks` is 0 bytes. The instrument could not see
+# it, which is why it is unattributed.
+#
+# EVERY NUMBER BELOW COMES FROM THAT RUN, measured and not chosen:
+#   WORK_FIRE   30 polls = 15 min. Longest live-phase gap between `tasks.jsonl` writes was
+#               8.7 min and the longest single task `wall_s` was 473.4 s, so 1.7x and 1.9x.
+#   GPU_ROWS    240 rows = 60 rounds x 4 GPUs = 10 min. Longest live-phase all-idle stretch
+#               was 3.33 min, so 3x.
+#   WORK_HARD   80 polls = 40 min, the GPU-BLIND escape hatch: a hang that spins a CUDA
+#               kernel would hide behind an idle-only test, so idle is a TIER not a GATE.
+#   WORK_AGAIN  60 polls = 30 min. The stall ran 202 min and one dump cannot say whether a
+#               frame moved.
+#   WORK_MAX    6. Backlog 176 died on dump 52, so this is 12% of a measured lethal dose.
+# Worst case: <=2 dumps in an hour, <=6 in four hours, and 0 on a healthy run -- healthy
+# needs 15 min of zero task rows while active>0 and every GPU idle, and 8.7 and 3.33 minutes
+# neither reach that nor coincide.
+_WD_POLL_S=30
+_WD_WORK_FIRE=30
+_WD_WORK_HARD=80
+_WD_WORK_AGAIN=60
+_WD_WORK_MAX=6
+_WD_GPU_ROWS=240
+# Overridable ONLY off a compute node, so the login-node test can compress time with no way
+# for `WORK_FIRE=3` to leak into a production submission as a dump storm. The header below
+# records whatever was used, because a silent override is a lie about which numbers ran.
+if [ -z "${SLURM_JOB_ID:-}" ]; then
+    _WD_POLL_S="${ASD_WD_POLL_S:-${_WD_POLL_S}}"
+    _WD_WORK_FIRE="${ASD_WD_WORK_FIRE:-${_WD_WORK_FIRE}}"
+    _WD_WORK_HARD="${ASD_WD_WORK_HARD:-${_WD_WORK_HARD}}"
+    _WD_WORK_AGAIN="${ASD_WD_WORK_AGAIN:-${_WD_WORK_AGAIN}}"
+    _WD_WORK_MAX="${ASD_WD_WORK_MAX:-${_WD_WORK_MAX}}"
+    _WD_GPU_ROWS="${ASD_WD_GPU_ROWS:-${_WD_GPU_ROWS}}"
+fi
 _watchdog() {
     local pid="" waited=0 line
     {
         echo "# asd watchdog, backlog 166 -- 30 s samples, job ${SLURM_JOB_ID:-local}"
         echo "# started $(date -Is) on $(hostname)"
-        echo "# columns: iso_time pid stat etimes cputime pcpu rss_kb threads wchan log_lines shm_kb"
+        echo "# columns: iso_time pid stat etimes cputime pcpu rss_kb threads wchan log_lines shm_kb" \
+             "work_mtime work_age_s active gpu_busy wstall"
+        echo "# thresholds: poll=${_WD_POLL_S}s work_fire=${_WD_WORK_FIRE} work_hard=${_WD_WORK_HARD}" \
+             "work_again=${_WD_WORK_AGAIN} work_max=${_WD_WORK_MAX} gpu_idle_rows=${_WD_GPU_ROWS}"
     } >> "${WATCHDOG_LOG}"
     # The log does not exist until the driver has configured logging, which is a
     # few seconds in. Five minutes is generous and bounded; giving up is reported.
@@ -384,14 +425,54 @@ _watchdog() {
     # 166's silences ran 10-31 minutes, so a single dump would not show whether it moved.
     local prev_lines=-1 lines=0 stall=0
     local -i STALL_FIRE=2 STALL_AGAIN=20
+    # Backlog 183's counters. `wnext` is the next `wstall` at which a dump is due.
+    local prev_work=0 work=0 work_age=-1 act=-1 gpubusy="-"
+    local wstall=0 wdumps=0 wcapped=0 wnext="${_WD_WORK_FIRE}"
     while kill -0 "${pid}" 2>/dev/null; do
         line="$(ps -o stat=,etimes=,time=,pcpu=,rss= -p "${pid}" 2>/dev/null | tr -s ' ')"
         lines="$(wc -l < "${CAMPAIGN_LOG}" 2>/dev/null || echo 0)"
+        # THE LIVENESS SIGNAL IS `tasks.jsonl` AND NOTHING ELSE UNDER `provenance/`, and the
+        # alternatives were dropped by measuring them against 25116081's own run root rather
+        # than by argument. Newest mtime across its 12 run dirs: tasks.jsonl 23:42:21, frozen
+        # for the remaining 202 min -- while transitions.jsonl, results.jsonl,
+        # executions.jsonl and stages.jsonl ALL read 02:25:28, because a dead inner campaign
+        # appends `campaign_ended: completed` at its cancellation and so touches four of the
+        # five files. A newest-mtime-under-`provenance/` detector would have reported life all
+        # night and scored 0 stalls exactly like the one above: a SECOND BLIND INSTRUMENT.
+        # Task rows are written only when work actually lands, and a campaign that does
+        # nothing never creates the file at all -- hence the `work > 0` warmup guard, since
+        # the first task row of 25116081 landed 5.6 min after the driver started.
+        # 13 stats per poll, no file reads. Every substitution is guarded: this runs as a
+        # background subshell under `set -euo pipefail` (:70), where one unguarded non-zero
+        # exit -- a failing `stat`, a `sort | head` SIGPIPE -- would end the loop and leave
+        # the job running blind with the watchdog log simply stopping.
+        work="$( { stat -c %Y "${RUN_ROOT}"/*/provenance/tasks.jsonl 2>/dev/null || true; } \
+                 | sort -rn | head -1 || true)"
+        case "${work}" in (''|*[!0-9]*) work=0 ;; esac
+        if [ "${work}" -gt 0 ]; then work_age=$(( $(date +%s) - work )); else work_age=-1; fi
+        # `cycle: active=` and not a bare `active=`: the campaign also logs
+        # `re-enqueued_active=`. 200 lines is ~2 min of a 2-5 s heartbeat.
+        act="$( { tail -n 200 "${CAMPAIGN_LOG}" 2>/dev/null || true; } \
+                | grep -o 'cycle: active=[0-9]*' | tail -1 || true)"
+        act="${act##*=}"
+        case "${act}" in (''|*[!0-9]*) act=-1 ;; esac
+        # The sampler this script already starts below. Four rows per 10 s round and no
+        # timestamp column, so "the last 10 minutes" is a row count.
+        gpubusy="-"
+        if [ -s "${GPU_SAMPLE}" ]; then
+            if { tail -n "${_WD_GPU_ROWS}" "${GPU_SAMPLE}" 2>/dev/null || true; } \
+                 | awk -F', *' '{ if ($2+0 > 0) busy=1 } END { exit busy?0:1 }'; then
+                gpubusy=1
+            else
+                gpubusy=0
+            fi
+        fi
         echo "$(date -Is) ${pid} ${line:-GONE}" \
              "$(ls "/proc/${pid}/task" 2>/dev/null | wc -l)" \
              "$(cat "/proc/${pid}/wchan" 2>/dev/null || echo -)" \
              "${lines}" \
              "$(df -k /dev/shm 2>/dev/null | awk 'NR==2 {print $3}')" \
+             "${work}" "${work_age}" "${act}" "${gpubusy}" "${wstall}" \
             >> "${WATCHDOG_LOG}"
         # Never before the log has grown at all: an empty log is startup, not silence.
         if [ "${lines}" -gt 0 ] && [ "${lines}" -eq "${prev_lines}" ]; then
@@ -400,7 +481,7 @@ _watchdog() {
                { [ "${stall}" -gt "${STALL_FIRE}" ] && \
                  [ $(( (stall - STALL_FIRE) % STALL_AGAIN )) -eq 0 ]; }; then
                 if kill -USR1 "${pid}" 2>/dev/null; then
-                    echo "$(date -Is) STALL-DUMP pid=${pid} lines=${lines} stalled=$((stall * 30))s" \
+                    echo "$(date -Is) STALL-DUMP pid=${pid} lines=${lines} stalled=$((stall * _WD_POLL_S))s" \
                         >> "${WATCHDOG_LOG}"
                 else
                     echo "$(date -Is) STALL-DUMP-FAILED pid=${pid}" >> "${WATCHDOG_LOG}"
@@ -409,8 +490,51 @@ _watchdog() {
         else
             stall=0
         fi
+        # `lines > prev_lines` is not a formality: it is the POSITIVE marker of this class --
+        # the driver IS logging -- and it makes this branch mutually exclusive with the one
+        # above, which needs `lines == prev_lines`. The two can never dump in the same poll.
+        # `act > 0` separates hung from legitimately idle, and costs almost nothing: 25116081
+        # logged active>=2 on 2869 of its 2870 cycle lines and active=0 exactly once, on the
+        # pre-launch cycle -- while still covering startup, a drained queue and a
+        # spending-limit shutdown, all of which write no task rows on purpose.
+        if [ "${work}" -gt 0 ] && [ "${work}" -eq "${prev_work}" ] \
+           && [ "${lines}" -gt "${prev_lines}" ] && [ "${act}" -gt 0 ]; then
+            wstall=$((wstall + 1))
+            if [ "${wstall}" -ge "${wnext}" ] \
+               && { [ "${gpubusy}" = "0" ] || [ "${wstall}" -ge "${_WD_WORK_HARD}" ]; }; then
+                if [ "${wdumps}" -ge "${_WD_WORK_MAX}" ]; then
+                    # Without this line a reader would read the gap as recovery.
+                    if [ "${wcapped}" -eq 0 ]; then
+                        echo "$(date -Is) WORKSTALL-CAPPED pid=${pid} dumps=${wdumps}" \
+                             "nowork=$((wstall * _WD_POLL_S))s -- no further dumps this stall" \
+                            >> "${WATCHDOG_LOG}"
+                        wcapped=1
+                    fi
+                elif kill -USR1 "${pid}" 2>/dev/null; then
+                    wdumps=$((wdumps + 1))
+                    # `stacks_b` is how a reader tells a dump that LANDED from one that hit a
+                    # disarmed handler: compare it against the next line's.
+                    echo "$(date -Is) WORKSTALL-DUMP pid=${pid} dump=${wdumps}/${_WD_WORK_MAX}" \
+                         "nowork=$((wstall * _WD_POLL_S))s work_age=${work_age}s active=${act}" \
+                         "gpu_busy=${gpubusy} log_lines=${lines}" \
+                         "stacks_b=$(stat -c %s "${STACK_DUMP}" 2>/dev/null || echo -1)" \
+                        >> "${WATCHDOG_LOG}"
+                else
+                    echo "$(date -Is) WORKSTALL-DUMP-FAILED pid=${pid}" \
+                         "nowork=$((wstall * _WD_POLL_S))s" >> "${WATCHDOG_LOG}"
+                fi
+                wnext=$((wstall + _WD_WORK_AGAIN))
+            fi
+        else
+            if [ "${wstall}" -ge "${_WD_WORK_FIRE}" ]; then
+                echo "$(date -Is) WORKSTALL-CLEARED pid=${pid}" \
+                     "after $((wstall * _WD_POLL_S))s dumps=${wdumps}" >> "${WATCHDOG_LOG}"
+            fi
+            wstall=0; wnext="${_WD_WORK_FIRE}"; wcapped=0
+        fi
+        prev_work="${work}"
         prev_lines="${lines}"
-        sleep 30
+        sleep "${_WD_POLL_S}"
     done
     echo "$(date -Is) EXITED pid=${pid} is gone" >> "${WATCHDOG_LOG}"
 }
@@ -473,7 +597,9 @@ echo "Log      : ${CAMPAIGN_LOG} ($(wc -l < "${CAMPAIGN_LOG}" 2>/dev/null || ech
 # `campaign.log` stopped growing, the driver was alive and not logging, which is
 # a different finding from a driver that stopped.
 echo "Watchdog : ${WATCHDOG_LOG} ($(wc -l < "${WATCHDOG_LOG}" 2>/dev/null || echo 0) samples)"
-echo "Stacks   : ${STACK_DUMP} ($(grep -c 'Timeout (.*)!' "${STACK_DUMP}" 2>/dev/null || echo 0) dump(s))"
+echo "Stacks   : ${STACK_DUMP} ($(grep -c 'Timeout (.*)!' "${STACK_DUMP}" 2>/dev/null || echo 0) dump(s):" \
+     "$(grep -c 'STALL-DUMP ' "${WATCHDOG_LOG}" 2>/dev/null || echo 0) log-silence," \
+     "$(grep -c 'WORKSTALL-DUMP ' "${WATCHDOG_LOG}" 2>/dev/null || echo 0) no-work)"
 # asteer row 63, answered from the job's own output rather than by reading the log
 # afterwards.  The pool is `max(1, Node.num_cpus // 2)` lowered to the cores the job's
 # affinity allows, so --cpus-per-task=64 should give 32.  Item 18 measured that.
