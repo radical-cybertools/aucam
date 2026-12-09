@@ -109,8 +109,9 @@ Four arms, the same targets, learners and capacity (6 cpus):
 
 Every arm's surrogates are scored by the same validation; a target counts
 as delivered only if its surrogate passes. Repeat *i* uses seed *i* in every
-arm, which sets the order the targets start in; the criterion's noise is
-drawn per learner.
+arm. It sets the order the targets start in, and the criterion's noise:
+a draw depends only on the seed, the target, the strategy and the points
+labelled, so every arm sees the same measurements for the same learner.
 
 ## The results
 
@@ -120,26 +121,28 @@ Five repeats of each arm, mean ± one standard deviation
 | | ROSE alone | controller | bandit | **both** | *oracle (bound)* |
 |---|---|---|---|---|---|
 | targets delivered | 15/15 | 15/15 | 15/15 | 15/15 | *15/15* |
-| time to all three, s | 79 ± 2 | 51 ± 5 (−36%) | 48 ± 2 (−40%) | **42 ± 6 (−48%)** | *26* |
-| cpu-hours | 0.118 ± 0.003 | 0.062 ± 0.005 (−47%) | 0.071 ± 0.005 (−40%) | **0.056 ± 0.006 (−53%)** | *0.031* |
-| simulations | 819 ± 63 | 673 ± 67 | 737 ± 94 | **635 ± 71** | *310* |
+| time to all three, s | 58 ± 2 | 39 ± 5 (−33%) | 40 ± 8 (−31%) | **35 ± 6 (−40%)** | *26* |
+| cpu-hours | 0.083 ± 0.002 | 0.052 ± 0.004 (−37%) | 0.058 ± 0.011 (−30%) | **0.047 ± 0.005 (−43%)** | *0.031* |
+| simulations | 876 ± 22 | 621 ± 26 | 663 ± 72 | **597 ± 42** | *310* |
 
 Every AuCaM policy finished before ROSE alone in every repeat: its slowest
-run (57 s) is faster than ROSE's fastest (77 s).
+run (47 s) is faster than ROSE's fastest (57 s). A sweep on a laptop with
+more cores gave the same picture (ROSE 57 s; controller 41, bandit 44, both
+35; oracle 26).
 
 - **The controller** saves the most compute on its own. After the first
   slice it kept one learner per target in every repeat: the one projected to
   get there first. It killed the rest, including, on the steep target,
   `random` and `coverage`, which never get there. Their cpus went to the
   survivors.
-- **The bandit** is about as fast on its own (48 s against 51 s, within the
-  spread) without killing anything: it puts the cpus where the error falls
+- **The bandit** is about as fast on its own (40 s against 39 s, within the
+  spread) without killing anything, but varies more from run to run: it puts the cpus where the error falls
   fastest, so the best learner on each target runs big batches.
 - **Both** combine: the controller removes the hopeless, the bandit
   concentrates the cpus on what is left — fastest and cheapest.
-- **Against the oracle**, ROSE not knowing the best strategy takes 79 s and
-  ROSE knowing it 26 s. AuCaM's `both` takes 42 s: it recovers 37 of those
-  53 seconds — about 70% of what knowing in advance is worth — by finding
+- **Against the oracle**, ROSE not knowing the best strategy takes 58 s and
+  ROSE knowing it 26 s. AuCaM's `both` takes 35 s: it recovers 23 of those
+  32 seconds — about 70% of what knowing in advance is worth — by finding
   out while it runs. The rest is the price of finding out: every strategy
   gets a first slice, and slices are re-decided rather than run straight
   through.
@@ -198,6 +201,12 @@ manager.
   cancelled. The campaign passes a limit sized to each slice.
 - **Goals that share a metric name warn about each other** every cycle
   ("this goal cannot be reached"); each target's goal reads its own metric.
+- **The default thread pool is small.** AuCaM's default concurrent backend
+  runs in-process tasks on Python's default `ThreadPoolExecutor`: cores + 4
+  threads. With more tasks waiting at once than that, they queue — and the
+  arm running the most learners at once is slowed the most. On a 2-core
+  machine this made ROSE alone a third slower than it is (79 s, not 58 s); `run_campaign.py`
+  gives the backend `task_threads` (64) threads.
 
 ## The setup
 
@@ -232,9 +241,19 @@ One arm on its own: `python run_campaign.py --mode parallel`, or
 `python run_campaign.py --policy controller` (or `bandit`, `both`), or
 `python run_campaign.py --mode oracle`.
 
+Options: `--seed` (target order and noise; the same in every mode), `--name`,
+`--results-out` (this run's JSON), `--summary` (a file or directory; `''` to
+skip), `--checkpoint-dir` (write checkpoints there; rerunning with the same
+`--name` resumes from it), `--telemetry-dir` (needs
+`pip install "aucam[telemetry]"`), `-v`, `--global-config` and
+`--campaign-config` (other YAML files), `--hpc` (`campaign_hpc.yaml`).
+
 `--engine dragon` is the Delta configuration: set `--account` in
 `delta_sbatch.sh` and `sbatch` it; `delta_env_setup.sh` exports
-`ROSE_RUN_DIR`, which `campaign_hpc.yaml` expands.
+`ROSE_RUN_DIR`, which `campaign_hpc.yaml` expands. **Not yet tested**: the
+learners' tasks are in-process Python functions, which Dragon runs in its
+own processes, so they must be able to import this directory and reach
+`ROSE_RUN_DIR`.
 
 ## Files
 

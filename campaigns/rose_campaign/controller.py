@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from workflows import labelled
@@ -312,6 +312,11 @@ class SliceController(CampaignController):
                             reasons[wf_id] = "killed"
                     if q.by_type.get(t):
                         cancel_queued[t] = q.by_type[t]
+                elif not a.busy and (t in running_types or q.by_type.get(t)):
+                    # A slice of it is already queued or running that this
+                    # controller did not ask for in this run — after a
+                    # restart, AuCaM queues the checkpoint's again: adopt it.
+                    a.busy = True
                 elif a.busy and t not in running_types and not q.by_type.get(t):
                     # Its request was dropped by AuCaM (e.g. it no longer fit
                     # the budget): free the learner to ask again.
@@ -452,6 +457,38 @@ class SliceController(CampaignController):
                 logger.info("[CAMPAIGN] %s: validation failed (%s)", name, val)
         else:
             self._log.record(result)
+
+    # ── checkpoint and restart ──────────────────────────────────────────────
+
+    def state(self) -> dict:
+        """What a restarted campaign needs to carry on (saved in AuCaM's
+        checkpoint): which targets are delivered, and each learner's data,
+        curve and fate."""
+        base = super().state()
+        return {
+            **(base if isinstance(base, dict) else {}),
+            "targets": {n: asdict(t) for n, t in self.targets.items()},
+            "arms": {k: asdict(a) for k, a in self.arms.items()},
+            "events": list(self.events),
+        }
+
+    def restore(self, state: Any) -> None:
+        """Load what ``state()`` saved.  Nothing is running after a restart,
+        so no learner is busy or waiting for a validation: each continues
+        from its data on the next cycle."""
+        super().restore(state)
+        if not isinstance(state, dict):
+            return
+        for name, saved in (state.get("targets") or {}).items():
+            if name in self.targets:
+                self.targets[name] = _Target(**saved)
+        for key, saved in (state.get("arms") or {}).items():
+            if key in self.arms:
+                arm = _Arm(**saved)
+                arm.history = [tuple(h) for h in arm.history]
+                arm.busy = arm.validating = False
+                self.arms[key] = arm
+        self.events = list(state.get("events") or [])
 
     def get_summary(self) -> dict:
         return {

@@ -2,6 +2,9 @@
 # verbose and telemetry.enabled can be overridden with --verbose / --telemetry-dir.
 
 engine: concurrent          # concurrent | dragon
+# Threads for in-process tasks on the concurrent engine (see config.py):
+# more than the learners simulating at once.
+task_threads: 64
 verbose: false
 
 telemetry:

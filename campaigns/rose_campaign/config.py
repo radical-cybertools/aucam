@@ -38,6 +38,11 @@ class TelemetryConfig:
 @dataclass
 class GlobalConfig:
     engine: str = "concurrent"  # concurrent | dragon
+    # Threads the concurrent engine runs in-process tasks on.  Python's
+    # default is cores + 4; with fewer threads than learners simulating at
+    # once, simulations queue behind each other, and an arm running more
+    # learners at once is slowed more than one running fewer.
+    task_threads: int = 64
     verbose: bool = False
     telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
 

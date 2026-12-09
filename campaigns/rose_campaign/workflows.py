@@ -137,7 +137,10 @@ def _register_tasks(
     @learner.as_stop_criterion(metric_name=rose.metric_name, threshold=bar, as_executable=False)
     async def criterion(*args, **kw):
         # ROSE's criterion: the error with the measurement's noise.
-        return mock.measured(curve(kw), where(kw), rose.criterion_noise, rose.seed)
+        name = kw.get("strategy") or strategy
+        return mock.measured(
+            curve(kw), where(kw), rose.criterion_noise, rose.seed, f"{target.name}/{name}"
+        )
 
 
 def validate(cfg: Any, target: Any, strategy: str, model_dir: Path | str) -> float:

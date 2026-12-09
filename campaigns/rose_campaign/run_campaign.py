@@ -168,9 +168,16 @@ def _parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.ArgumentParser
         "--policy",
         choices=POLICIES,
         default=ccfg.controller.policy,
-        help="how the campaign shares out the cpus (see controller.py)",
+        help="--mode campaign: how it shares out the cpus (see controller.py); "
+        "the other modes ignore it",
     )
-    p.add_argument("--seed", type=int, default=ccfg.rose.seed, help="seed for draws and order")
+    p.add_argument(
+        "--seed",
+        type=int,
+        default=ccfg.rose.seed,
+        help="sets the order the targets start in and the criterion's noise, the "
+        "same in every mode",
+    )
     p.add_argument("--results-out", default=None, help="write this run's results as JSON")
     p.add_argument("--hpc", action="store_true", help="use campaign_hpc.yaml")
     p.add_argument("--name", default="rose")
@@ -188,21 +195,39 @@ def _parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.ArgumentParser
     return p
 
 
-async def _backend(engine: str):
-    """The execution backend named by --engine, or None for AuCaM's default."""
+async def _backend(engine: str, task_threads: int):
+    """The execution backend named by --engine.
+
+    The concurrent one gets an explicit thread pool: the learners' tasks are
+    in-process functions, each run in a thread, and AuCaM's default pool has
+    only cores + 4 threads — fewer than the learners simulating at once on a
+    small machine, which would slow the arm running the most learners.
+    """
     if engine == "dragon":
         from rhapsody.backends.execution.dragon import DragonExecutionBackend  # noqa: PLC0415
 
         return await DragonExecutionBackend()
-    return None  # AuCaM creates a local concurrent backend itself
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    from rhapsody.backends.execution.concurrent import (  # noqa: PLC0415
+        ConcurrentExecutionBackend,
+    )
+
+    return await ConcurrentExecutionBackend(ThreadPoolExecutor(max_workers=task_threads))
 
 
 async def main() -> int:
-    pre_g, pre_c = load_global(), load_campaign()
-    args = _parser(pre_g, pre_c).parse_args()
-
-    gcfg = load_global(args.global_config)
-    ccfg = load_campaign(args.campaign_config, hpc=args.hpc)
+    # The config files first, so the other options default to *their*
+    # values: with --hpc, --campaign-config or --global-config, a default
+    # taken from campaign.yaml or global.yaml would override the file asked for.
+    files = argparse.ArgumentParser(add_help=False)
+    files.add_argument("--hpc", action="store_true")
+    files.add_argument("--global-config", default=None)
+    files.add_argument("--campaign-config", default=None)
+    known, _ = files.parse_known_args()
+    gcfg = load_global(known.global_config)
+    ccfg = load_campaign(known.campaign_config, hpc=known.hpc)
+    args = _parser(gcfg, ccfg).parse_args()
     gcfg.engine = args.engine
     gcfg.verbose = args.verbose
     ccfg.rose.seed = args.seed
@@ -220,9 +245,10 @@ async def main() -> int:
         args.name, ccfg, mode=args.mode, seed=args.seed, summary_path=args.summary or None
     )
     logger.info(
-        "%s: mode=%s seed=%s targets=%s capacity=%s engine=%s run_dir=%s",
+        "%s: mode=%s policy=%s seed=%s targets=%s capacity=%s engine=%s run_dir=%s",
         args.name,
         args.mode,
+        args.policy if args.mode == "campaign" else "-",
         args.seed,
         [(t.name, t.mse_threshold) for t in ccfg.targets],
         ccfg.budget.capacity,
@@ -231,7 +257,7 @@ async def main() -> int:
     )
 
     manager = CampaignManager(
-        backend=await _backend(gcfg.engine),
+        backend=await _backend(gcfg.engine, gcfg.task_threads),
         enable_telemetry=bool(args.telemetry_dir) or gcfg.telemetry.enabled,
         telemetry_checkpoint_dir=args.telemetry_dir,
     )

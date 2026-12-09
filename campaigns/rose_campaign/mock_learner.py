@@ -117,14 +117,15 @@ def add(workdir: Path | str, points: int) -> int:
     return n
 
 
-def measured(curve: Curve, workdir: Path | str, noise: float, seed: int | None) -> float:
+def measured(curve: Curve, workdir: Path | str, noise: float, seed: int | None, key: str) -> float:
     """ROSE's criterion: the error at this learner's point count, with noise.
 
-    Reproducible for a seed: the draw depends on the seed, the learner's
-    directory name and its point count."""
+    For a seed, the draw depends only on the seed, `key` (its target and
+    strategy) and its point count: the same in every arm, so arms are
+    compared on the same measurements, and a run can be repeated."""
     n = labelled(workdir)
-    key = [seed or 0, zlib.crc32(Path(workdir).name.encode()), n]
-    rng = np.random.default_rng(key if seed is not None else None)
+    words = [seed or 0, zlib.crc32(key.encode()), n]
+    rng = np.random.default_rng(words if seed is not None else None)
     return curve.mse(n) * math.exp(noise * rng.standard_normal())
 
 
