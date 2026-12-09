@@ -4,15 +4,6 @@
 engine: concurrent          # concurrent | dragon
 verbose: false
 
-scheduling:
-  policy: bandit            # bandit | fifo
-  # UCB1's exploration constant.  Its textbook value, sqrt(2), is derived for
-  # a long run of pulls; this campaign finishes after about ten learners, and
-  # at sqrt(2) the exploration term still outweighs the difference between the
-  # learner types at that point, so the bandit would spend the whole campaign
-  # exploring and never act on what it learned.  0.3 fits the horizon.
-  exploration: 0.3
-
 telemetry:
   enabled: false
   dir: ~

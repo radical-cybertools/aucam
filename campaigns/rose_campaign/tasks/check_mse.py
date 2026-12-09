@@ -17,18 +17,20 @@ _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
 import numpy as np
 from _common import ACL_OUT, load, parse_args
-from sim import respond
+from sim import SHARPNESS, respond
 from sklearn.metrics import mean_squared_error
 
 
 def main() -> None:
-    args = parse_args(n_eval=(int, 500), noise=(float, 0.02), seed=(int, 20260101))
+    args = parse_args(
+        n_eval=(int, 500), noise=(float, 0.02), seed=(int, 20260101), sharpness=(float, SHARPNESS)
+    )
     model = load(args.workdir, ACL_OUT)
     # A fixed evaluation set, so the metric moves with the surrogate and not
     # with the draw: AuCaM reads this number as progress.
     rng = np.random.default_rng(args.seed)
     x = rng.random((args.n_eval, getattr(model, "n_features_in_", 1)))
-    y = respond(x, args.noise, rng)
+    y = respond(x, args.noise, rng, args.sharpness)
     print(mean_squared_error(y, model.predict(x)))
 
 

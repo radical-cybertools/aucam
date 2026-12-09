@@ -26,7 +26,7 @@ _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 import numpy as np
 from _common import ACL_OUT, SIM_OUT, TRAIN_OUT, load, parse_args, save
 from _common import rng as make_rng
-from sim import respond
+from sim import SHARPNESS, respond
 
 
 def _uncertainty(model, x_unlabeled: np.ndarray, y_labeled: np.ndarray) -> np.ndarray:
@@ -43,7 +43,11 @@ def _coverage(model, x_unlabeled: np.ndarray) -> np.ndarray:
 
 def main() -> None:
     args = parse_args(
-        strategy=(str, "coverage"), batch=(int, 20), noise=(float, 0.02), seed=(int, None)
+        strategy=(str, "coverage"),
+        batch=(int, 20),
+        noise=(float, 0.02),
+        seed=(int, None),
+        sharpness=(float, SHARPNESS),
     )
     model = load(args.workdir, TRAIN_OUT)
     (x_labeled, y_labeled), x_unlabeled = load(args.workdir, SIM_OUT)
@@ -63,7 +67,7 @@ def main() -> None:
         picked = _coverage(model, x_unlabeled).argsort()[-take:]
 
     x_new = x_unlabeled[picked]
-    y_new = respond(x_new, args.noise, rng)  # the simulation labels them
+    y_new = respond(x_new, args.noise, rng, args.sharpness)  # the simulation labels them
     x_labeled = np.vstack([x_labeled, x_new])
     y_labeled = np.vstack([y_labeled, y_new])
 

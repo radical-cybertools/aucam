@@ -26,21 +26,23 @@ from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
 import numpy as np
-from _common import SIM_OUT, parse_args, save
+from _common import SIM_OUT, load, parse_args, save
 from _common import rng as make_rng
 
-#: Steepness of the front; higher concentrates the interesting region further.
+#: Default steepness of the front; each campaign target sets its own.
 SHARPNESS = 12.0
 
 
-def respond(x: np.ndarray, noise: float, rng: np.random.Generator) -> np.ndarray:
-    """The 'simulation': a steep front at the middle of the domain, plus noise.
+def respond(
+    x: np.ndarray, noise: float, rng: np.random.Generator, sharpness: float = SHARPNESS
+) -> np.ndarray:
+    """The 'simulation': a front at the middle of the domain, plus noise.
 
-    Flat either side and almost all of the variation in a narrow band, so a
-    strategy that spends its labels in that band learns the response with far
-    fewer simulations than one that spreads them evenly.
+    The steeper the front, the more of the variation sits in a narrow band,
+    and the more a strategy that spends its labels in that band gains over
+    one that spreads them evenly.  On a gentle front the reverse holds.
     """
-    signal = np.tanh(SHARPNESS * (x.mean(axis=1, keepdims=True) - 0.5))
+    signal = np.tanh(sharpness * (x.mean(axis=1, keepdims=True) - 0.5))
     return signal + rng.normal(0, noise, (len(x), 1))
 
 
@@ -51,6 +53,8 @@ def main() -> None:
         noise=(float, 0.02),
         pool=(int, 500),
         seed=(int, None),
+        sharpness=(float, SHARPNESS),
+        warm_start=(str, None),
     )
     existing = _Path(args.workdir) / SIM_OUT
     if existing.exists():
@@ -58,9 +62,17 @@ def main() -> None:
         print(f"simulation: already bootstrapped in {args.workdir}, nothing to do")
         return
 
+    if args.warm_start:
+        # Start from another learner's labelled points and remaining pool:
+        # simulations already paid for are not run again.
+        (x, y), x_unlabeled = load(args.warm_start, SIM_OUT)
+        save(args.workdir, SIM_OUT, ((x, y), x_unlabeled))
+        print(f"simulation: warm start from {args.warm_start}, {len(x)} labelled")
+        return
+
     rng = make_rng(args.seed, args.workdir)
     x = rng.random((args.n_labeled, args.n_features))
-    y = respond(x, args.noise, rng)
+    y = respond(x, args.noise, rng, args.sharpness)
     x_unlabeled = rng.random((args.pool, args.n_features))
     save(args.workdir, SIM_OUT, ((x, y), x_unlabeled))
     print(f"simulation: {args.n_labeled} labelled, pool {args.pool}, {args.n_features} feature(s)")

@@ -1,63 +1,58 @@
 # ROSE campaign — Delta (NSF ACCESS) defaults.
 #
 # Launched by delta_sbatch.sh, which sets up the environment and runs
-# run_campaign.py --hpc.  What scales here is the *campaign* — how many
-# learners run at once and how many the allocation buys — not the simulation.
-# The learning problem matches campaign.yaml; see the note under `rose`.
+# run_campaign.py --hpc --engine dragon.  The targets, the learning problem
+# and the capacity match campaign.yaml, so a result on Delta can be read
+# against one on a laptop; what changes is where the tasks run.  To scale
+# the campaign up, add targets and raise budget.capacity and max_concurrent
+# together, keeping the baselines' 3 cpus per target in mind.
 #
-# NOTE the task scripts chain through pickle files in each learner's --workdir.
-# Set run_dir to somewhere on a shared filesystem the compute nodes can all
-# see.
+# NOTE the task scripts chain through pickle files in each learner's --workdir,
+# and a warm start reads another learner's.  Set run_dir to somewhere on a
+# shared filesystem the compute nodes can all see.
 
-controller:
-  goal_n: 12
+targets:
+  - {name: smooth, sharpness: 4,  mse_threshold: 0.0005}
+  - {name: front,  sharpness: 12, mse_threshold: 0.0005}
+  - {name: steep,  sharpness: 40, mse_threshold: 0.00025}
+
+controller:                 # see campaign.yaml
+  probe_iterations: 3
+  dominance_factor: 2.0
+  stall_cpu_hours: 0.008
+  stall_min_delta: 0.02
+  max_relaunches: 6
 
 budget:
-  max_concurrent: 8
-  max_concurrency_per_workflow: 4
+  max_concurrent: 6
+  max_concurrency_per_workflow: 6
   capacity:
-    cpus: 32                # the three types want more, so something waits
+    cpus: 6
   spending:
-    cpu_hours: 4.0
-  spending_fixed:
-    cpu_hours: 8.0
+    cpu_hours: 1.0
 
 rose:
-  # The same learning problem as campaign.yaml — threshold, criterion, noise,
-  # starting data, strategies — so that a result on Delta can be read against
-  # one on a laptop.  Only the evaluation and candidate pools are larger.
-  #
-  # Kept 1-D on purpose.  The response is a front on x.mean(axis=1), which
-  # concentrates as dimensions rise: at n_features 8 almost every point lands
-  # in the steep band, neighbour spread is then only noise, and `uncertainty`
-  # gets steadily *worse* over a run (measured: 0.047 -> 0.055) while no
-  # strategy comes near 0.001.
   metric_name: mean_squared_error_mse
-  mse_threshold: 0.0005
-  criterion_threshold: 0.0005   # equal to the goal: see campaign.yaml
   max_iter: 12
-  parallel_learners: 4
   n_labeled: 30
   n_features: 1
-  pool: 2000
+  pool: 500
   batch: 10
-  n_eval: 2000
-  noise: 0.005                  # floor 2.5e-5; at 0.02 the floor (4e-4) sits on the goal
-  algorithms: [coverage, uncertainty]
-  strategies:
-    sequential_al: random
-    parallel_al: uncertainty
+  n_eval: 500
+  n_validate: 20000
+  noise: 0.005
+  strategies: [random, coverage, uncertainty]
   seed: ~
   python: "${ROSE_PYTHON}"
   run_dir: "${ROSE_RUN_DIR}"
 
 workflows:
-  sequential_resources: {cpus: 2}
-  parallel_resources:   {cpus: 8}
-  selector_resources:   {cpus: 8}
-  sequential_spending_limit: {cpu_hours: 0.5}
-  parallel_spending_limit:   {cpu_hours: 2.0}
-  selector_spending_limit:   {cpu_hours: 2.0}
+  learner_resources:   {cpus: 1}
+  learner_spending_limit: {cpu_hours: 0.08}
+  validator_resources: {cpus: 1}
+  validator_spending_limit: {cpu_hours: 0.01}
+  baseline_resources:  {cpus: 3}
+  baseline_spending_limit: {cpu_hours: 0.3}
   stale_timeout_s: 1800.0
 
 policy_interval_s: 2.0

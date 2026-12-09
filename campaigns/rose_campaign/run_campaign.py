@@ -1,19 +1,17 @@
-"""Run the ROSE campaign under AuCaM.
+"""Run the ROSE campaign: several surrogates, one allocation.
 
-The experiment asks what a campaign goal is worth, in cpu-hours: how much
-compute it takes to reach a good-enough surrogate, against the two ways you
-would run the same learners without a campaign manager.
+The campaign must deliver a validated surrogate for each of several targets
+(campaign_configs/campaign.yaml), using ROSE's active learners, on one shared
+allocation.  Three ways to run it, the same targets, capacity and learners:
 
-    goal           python run_campaign.py              # stop when the science is in
-    single batch   python run_campaign.py --mode none  # run the batch, then end
-    no goal        python run_campaign.py --mode budget  # until the allocation is gone
+    python run_campaign.py --mode selector   # ROSE AlgorithmSelector per target
+    python run_campaign.py --mode parallel   # ROSE ParallelActiveLearner per target,
+                                             #   stopped at the first success
+    python run_campaign.py                   # AuCaM steering ROSE learners
 
-`run_experiments.sh` runs the first two, repeated, and draws the figure;
-`--mode budget` is there for spending the whole allocation, and is not part
-of that comparison.
-
-`--policy fifo` swaps the bandit scheduler for first-come; it is not part of
-the comparison, because the capacity decides the mix rather than the policy.
+In both baselines ROSE makes every decision and AuCaM only runs the
+workflows and accounts for them; `run_experiments.sh` runs all three,
+repeated, and draws the figure.
 """
 
 from __future__ import annotations
@@ -22,98 +20,113 @@ import argparse
 import asyncio
 import json
 import logging
+import random
 import sys
 from pathlib import Path
 
 # Run from anywhere: the campaign imports aucam from the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from config import (  # noqa: E402
-    CampaignConfig,
-    GlobalConfig,
-    expand,
-    load_campaign,
-    load_global,
-)
+from config import CampaignConfig, GlobalConfig, expand, load_campaign, load_global  # noqa: E402
 from controller import (  # noqa: E402
     MODES,
-    PARALLEL,
-    SELECTOR,
-    SEQUENTIAL,
-    RoseController,
-    quality_reward,
+    BaselineController,
+    MultiTargetController,
+    converged,
+    learn_type,
+    validate_type,
 )
 from workflows import (  # noqa: E402
-    make_algorithm_selector,
-    make_parallel_learner,
-    make_sequential_learner,
+    make_learner,
+    make_parallel_baseline,
+    make_selector_baseline,
+    make_validator,
 )
 
 from aucam import (  # noqa: E402
-    BanditSchedulingPolicy,
     CampaignBudget,
     CampaignManager,
     CampaignSpec,
     FIFOSchedulingPolicy,
     WorkflowConfig,
+    WorkflowDependency,
 )
 
 logger = logging.getLogger("rose_campaign")
 
 
-def spending_for(ccfg: CampaignConfig, mode: str) -> dict:
-    """The allocation this mode runs under.
-
-    A goal-seeking run stops on its goal, so its allocation is a safety limit.
-    A fixed-budget run has no goal and the allocation *is* the experiment, so
-    it gets its own, larger number, and the campaign spends all of it.
-    """
-    if mode == "budget" and ccfg.budget.spending_fixed:
-        return dict(ccfg.budget.spending_fixed)
-    return dict(ccfg.budget.spending or {})
+def _ordered_targets(ccfg: CampaignConfig, seed: int | None) -> list:
+    """The targets in a shuffled order, the same for every mode at one seed:
+    the capacity does not hold every target's learners at once, so whichever
+    comes first starts first, and that should not be the config's order."""
+    targets = list(ccfg.targets)
+    random.Random(seed).shuffle(targets)
+    return targets
 
 
 def build_spec(
     name: str,
-    gcfg: GlobalConfig,
     ccfg: CampaignConfig,
     *,
-    mode: str = "goals",
-    policy: str = "bandit",
+    mode: str = "campaign",
+    seed: int | None = None,
     summary_path: str | None = None,
 ) -> CampaignSpec:
-    """Wire the controller, budget and the three ROSE workflow types into a spec."""
-    ctrl = RoseController(ccfg, mode=mode)
     wcfg = ccfg.workflows
+    targets = _ordered_targets(ccfg, seed)
+    dependencies: list[WorkflowDependency] = []
 
-    types = [
-        WorkflowConfig(
-            name=SEQUENTIAL,
-            block=make_sequential_learner(ccfg.rose),
-            launch_on_start=True,
-            resources=wcfg.sequential_resources,
-            spending_limit=wcfg.sequential_spending_limit,
-            stale_timeout_s=wcfg.stale_timeout_s,
-        ),
-        WorkflowConfig(
-            name=PARALLEL,
-            block=make_parallel_learner(ccfg.rose),
-            launch_on_start=True,
-            resources=wcfg.parallel_resources,
-            spending_limit=wcfg.parallel_spending_limit,
-            stale_timeout_s=wcfg.stale_timeout_s,
-        ),
-        WorkflowConfig(
-            name=SELECTOR,
-            block=make_algorithm_selector(ccfg.rose),
-            launch_on_start=True,
-            resources=wcfg.selector_resources,
-            spending_limit=wcfg.selector_spending_limit,
-            # The selector reports nothing until it is done, so a stale
-            # timeout is the only thing that can stop a stuck one.
-            stale_timeout_s=wcfg.stale_timeout_s,
-        ),
-    ]
+    if mode == "campaign":
+        ctrl: object = MultiTargetController(ccfg, order=[t.name for t in targets])
+        types = []
+        for t in targets:
+            types.append(
+                WorkflowConfig(
+                    name=learn_type(t.name),
+                    block=make_learner(ccfg, t),
+                    # The controller launches every learner, with its strategy
+                    # and warm start in the request's context.
+                    launch_on_start=False,
+                    supports_pause=True,
+                    resources=wcfg.learner_resources,
+                    spending_limit=wcfg.learner_spending_limit,
+                    stale_timeout_s=wcfg.stale_timeout_s,
+                )
+            )
+            types.append(
+                WorkflowConfig(
+                    name=validate_type(t.name),
+                    block=make_validator(ccfg, t),
+                    launch_on_start=False,
+                    resources=wcfg.validator_resources,
+                    spending_limit=wcfg.validator_spending_limit,
+                    stale_timeout_s=wcfg.stale_timeout_s,
+                )
+            )
+            # A learner that meets ROSE's criterion releases a validation of
+            # its surrogate; the validator gets the learner's id as
+            # context["source"].
+            dependencies.append(
+                WorkflowDependency(
+                    source=learn_type(t.name),
+                    target=validate_type(t.name),
+                    condition=lambda r, thr=t.mse_threshold: converged(r, thr),
+                )
+            )
+    else:
+        ctrl = BaselineController(ccfg)
+        make = make_selector_baseline if mode == "selector" else make_parallel_baseline
+        types = [
+            WorkflowConfig(
+                name=f"{mode}_{t.name}",
+                block=make(ccfg, t),
+                launch_on_start=True,
+                resources=wcfg.baseline_resources,
+                spending_limit=wcfg.baseline_spending_limit,
+                stale_timeout_s=wcfg.stale_timeout_s,
+            )
+            for t in targets
+        ]
 
     return CampaignSpec(
         name=name,
@@ -121,20 +134,14 @@ def build_spec(
             max_concurrent_workflows=ccfg.budget.max_concurrent,
             max_concurrency_per_workflow=ccfg.budget.max_concurrency_per_workflow,
             capacity=ccfg.budget.capacity,
-            spending=spending_for(ccfg, mode),
+            spending=dict(ccfg.budget.spending or {}),
         ),
         controller=ctrl,
         workflows=types,
-        scheduling_policy=(
-            FIFOSchedulingPolicy()
-            if policy == "fifo"
-            # Not AuCaM's default bandit: that one rewards throughput, which
-            # cannot tell these types apart (see controller.quality_reward).
-            else BanditSchedulingPolicy(
-                exploration=gcfg.scheduling.exploration,
-                reward_fn=quality_reward(ccfg),
-            )
-        ),
+        dependencies=dependencies,
+        # First come, first served in every mode: the campaign's decisions
+        # are the controller's, made in the open, not the scheduler's.
+        scheduling_policy=FIFOSchedulingPolicy(),
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
         summary_path=summary_path,
@@ -144,44 +151,21 @@ def build_spec(
 
 def _parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description=__doc__,
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    p.add_argument(
-        "--mode",
-        choices=MODES,
-        default="goals",
-        help="goals: ask for learners and stop on the goal; "
-        "budget: ask for learners and spend the whole allocation (no goal); "
-        "none: a single batch, no goal",
-    )
-    p.add_argument(
-        "--no-goals",
-        dest="mode",
-        action="store_const",
-        const="none",
-        help="deprecated alias for --mode none",
-    )
-    p.add_argument(
-        "--policy",
-        choices=("bandit", "fifo"),
-        default=gcfg.scheduling.policy,
-        help="which scheduling policy decides who runs next",
-    )
+    p.add_argument("--mode", choices=MODES, default="campaign")
+    p.add_argument("--seed", type=int, default=ccfg.rose.seed, help="seed for draws and order")
     p.add_argument("--results-out", default=None, help="write this run's results as JSON")
     p.add_argument("--hpc", action="store_true", help="use campaign_hpc.yaml")
     p.add_argument("--name", default="rose")
     p.add_argument("--global-config", default=None)
     p.add_argument("--campaign-config", default=None)
     p.add_argument("--engine", choices=["concurrent", "dragon"], default=gcfg.engine)
-    p.add_argument("--max-concurrent", type=int, default=ccfg.budget.max_concurrent)
-    p.add_argument("--max-iter", type=int, default=ccfg.rose.max_iter)
-    p.add_argument("--mse-threshold", type=float, default=ccfg.rose.mse_threshold)
     p.add_argument("--checkpoint-dir", default=ccfg.checkpoint_dir)
     p.add_argument(
         "--summary",
         default=ccfg.summary_path,
-        help="where to write the campaign summary: a directory, a file, or '' to skip (a log line can be lost; the file cannot)",
+        help="where to write the campaign summary: a directory, a file, or '' to skip",
     )
     p.add_argument("--telemetry-dir", default=gcfg.telemetry.dir)
     p.add_argument("-v", "--verbose", action="store_true", default=gcfg.verbose)
@@ -203,14 +187,10 @@ async def main() -> int:
 
     gcfg = load_global(args.global_config)
     ccfg = load_campaign(args.campaign_config, hpc=args.hpc)
-
-    # CLI overrides win over the YAML.
     gcfg.engine = args.engine
     gcfg.verbose = args.verbose
-    ccfg.budget.max_concurrent = args.max_concurrent
+    ccfg.rose.seed = args.seed
     ccfg.summary_path = args.summary
-    ccfg.rose.max_iter = args.max_iter
-    ccfg.rose.mse_threshold = args.mse_threshold
     ccfg.checkpoint_dir = expand(args.checkpoint_dir) if args.checkpoint_dir else None
 
     logging.basicConfig(
@@ -220,24 +200,16 @@ async def main() -> int:
 
     ccfg.rose.workdir().mkdir(parents=True, exist_ok=True)
     spec = build_spec(
-        args.name,
-        gcfg,
-        ccfg,
-        mode=args.mode,
-        policy=args.policy,
-        summary_path=(args.summary or None),
+        args.name, ccfg, mode=args.mode, seed=args.seed, summary_path=args.summary or None
     )
     logger.info(
-        "%s: mode=%s policy=%s spending=%s engine=%s "
-        "max_concurrent=%s max_iter=%s mse<=%s run_dir=%s",
+        "%s: mode=%s seed=%s targets=%s capacity=%s engine=%s run_dir=%s",
         args.name,
         args.mode,
-        args.policy,
-        spending_for(ccfg, args.mode),
+        args.seed,
+        [(t.name, t.sharpness, t.mse_threshold) for t in ccfg.targets],
+        ccfg.budget.capacity,
         gcfg.engine,
-        ccfg.budget.max_concurrent,
-        ccfg.rose.max_iter,
-        ccfg.rose.mse_threshold,
         ccfg.rose.workdir(),
     )
 
@@ -247,12 +219,8 @@ async def main() -> int:
         telemetry_checkpoint_dir=args.telemetry_dir,
     )
     outcome = await manager.run(spec)
-
     logger.info(
-        "exit_reason=%s completed=%s spent=%s",
-        outcome.exit_reason,
-        outcome.completed,
-        outcome.spent,
+        "exit_reason=%s spent=%s wall=%s", outcome.exit_reason, outcome.spent, outcome.elapsed_s
     )
     logger.info("summary=%s", outcome.summary)
 
@@ -265,19 +233,18 @@ async def main() -> int:
                 {
                     "name": args.name,
                     "mode": args.mode,
-                    "policy": args.policy,
-                    "exploration": gcfg.scheduling.exploration,
+                    "seed": args.seed,
                     "exit_reason": outcome.exit_reason,
-                    "mse_threshold": ccfg.rose.mse_threshold,
+                    "targets": [vars(t) for t in ccfg.targets],
                     "max_iter": ccfg.rose.max_iter,
                     "n_labeled": ccfg.rose.n_labeled,
                     "noise": ccfg.rose.noise,
-                    "budget": spending_for(ccfg, args.mode),
                     "capacity": dict(ccfg.budget.capacity or {}),
-                    "max_concurrent": ccfg.budget.max_concurrent,
                     "spent": dict(outcome.spent or {}),
+                    "wall_s": outcome.elapsed_s,
                     "summary": outcome.summary,
                     "workflows": ctrl.records,
+                    "events": getattr(ctrl, "events", []),
                 },
                 indent=2,
                 default=str,
@@ -285,8 +252,6 @@ async def main() -> int:
         )
         logger.info("results written to %s", out)
 
-    # spending_limit is a legitimate end, not a failure: it is how a campaign
-    # with no goal stops, and in `--mode budget` it is the expected ending.
     expected = ("goals_satisfied", "campaign_idle", "spending_limit")
     return 0 if outcome.exit_reason in expected else 1
 

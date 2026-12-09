@@ -1,7 +1,7 @@
 """Configuration, loaded from campaign_configs/*.yaml.
 
 global.yaml is how AuCaM itself runs; campaign.yaml (laptop) and
-campaign_hpc.yaml (Delta) hold the budget, goal and ROSE settings.
+campaign_hpc.yaml (Delta) hold the targets, budget and ROSE settings.
 """
 
 from __future__ import annotations
@@ -31,16 +31,6 @@ def expand(value: str) -> str:
 
 
 @dataclass
-class SchedulingConfig:
-    policy: str = "bandit"  # bandit | fifo
-    # UCB1's exploration constant.  sqrt(2) is the textbook value and assumes
-    # a long run of pulls; a campaign that ends after about ten learners needs
-    # less, or the exploration term never stops outweighing what the bandit
-    # has learned about the types.
-    exploration: float = 0.3
-
-
-@dataclass
 class TelemetryConfig:
     enabled: bool = False
     dir: str | None = None
@@ -50,7 +40,6 @@ class TelemetryConfig:
 class GlobalConfig:
     engine: str = "concurrent"  # concurrent | dragon
     verbose: bool = False
-    scheduling: SchedulingConfig = field(default_factory=SchedulingConfig)
     telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
 
 
@@ -58,21 +47,46 @@ class GlobalConfig:
 
 
 @dataclass
+class TargetConfig:
+    """One surrogate the campaign must deliver.
+
+    The response is ``tanh(sharpness * (x - 0.5))`` plus noise: the steeper
+    the front, the more it matters *where* a learner labels, and the more the
+    strategies differ.  Each target has its own bar.
+    """
+
+    name: str = "front"
+    sharpness: float = 12.0
+    mse_threshold: float = 0.0005
+
+
+@dataclass
 class ControllerConfig:
-    goal_n: int = 6  # stop after N learners finish, if the goal is never met
+    """How the AuCaM campaign steers its learners (``--mode campaign``)."""
+
+    # A learner is compared with the others on its target from this
+    # iteration on; before it, every strategy gets a fair start.
+    probe_iterations: int = 3
+    # Cancel a learner whose best MSE is this many times worse than the best
+    # another learner on the same target had reached by the same iteration.
+    dominance_factor: float = 2.0
+    # CostCancelRule: cancel a learner that has spent this much since its
+    # score last improved by stall_min_delta (score = -log10 mse, so 0.02 is
+    # a 5% cut in MSE).
+    stall_cpu_hours: float = 0.008
+    stall_min_delta: float = 0.02
+    # Learners started again on a target after the first round, at most.
+    max_relaunches: int = 6
 
 
 @dataclass
 class BudgetConfig:
-    max_concurrent: int = 3
-    max_concurrency_per_workflow: int = 2
-    capacity: dict[str, float] = field(default_factory=lambda: {"cpus": 5})
-    # What a goal-seeking run may spend: enough for the single-batch campaign
-    # to run its learners to the end.
+    # The same for every arm: what the arms differ in is how they use it.
+    max_concurrent: int = 6
+    max_concurrency_per_workflow: int = 6
+    capacity: dict[str, float] = field(default_factory=lambda: {"cpus": 6})
+    # A safety limit for every arm, sized so no arm reaches it.
     spending: dict[str, float | None] = field(default_factory=dict)
-    # What a run with no goal gets (--mode budget), where the allocation is
-    # the only thing that ends the campaign.  Enough to buy a dozen learners.
-    spending_fixed: dict[str, float | None] = field(default_factory=dict)
 
 
 @dataclass
@@ -80,34 +94,21 @@ class RoseConfig:
     """ROSE learner settings and the task command line."""
 
     metric_name: str = "mean_squared_error_mse"
-    # The campaign's goal: good enough for the science.
-    mse_threshold: float = 0.0005
-    # ROSE's own stop criterion, equal to mse_threshold so that ROSE runs at
-    # full capability: a learner whose surrogate is good enough stops itself,
-    # without a campaign manager involved.  See campaign.yaml for why the
-    # comparison is worthless otherwise.
-    criterion_threshold: float = 0.0005
     max_iter: int = 12
-    parallel_learners: int = 2
-    # Labelled points each learner starts from, and the most important number
-    # here.  The response is 1-D, so at 100 it is already resolved to the
-    # noise floor and every learner is under the goal at its first iteration.
-    # At 30 the error starts near 0.008 and falls over a dozen iterations.
+    # Labelled points each learner starts from.  The response is 1-D, so at
+    # 100 it is already resolved and every learner is under its bar at once.
     n_labeled: int = 30
     n_features: int = 1
     pool: int = 500  # unlabelled candidates available to query
     batch: int = 10  # points labelled per active-learning iteration
-    n_eval: int = 500  # held-out points the criterion scores on
-    # Noise on the simulated response.  Sets the achievable MSE floor (about
-    # noise^2), so it and mse_threshold have to be chosen together.
+    n_eval: int = 500  # held-out points ROSE's stop criterion scores on
+    # Fresh points the validation stage scores on: independent of the
+    # criterion's fixed set, and large enough that its MSE is the true one.
+    n_validate: int = 20000
+    # Response noise.  Sets the MSE floor (about noise^2 = 2.5e-5 here).
     noise: float = 0.005
-    # Strategies AlgorithmSelector races, one active.py --strategy each.
-    algorithms: list[str] = field(default_factory=lambda: ["uncertainty", "random"])
-    # One strategy per type, so the types differ in cost and in what they
-    # achieve; without it there is nothing for a policy to choose between.
-    strategies: dict[str, str] = field(
-        default_factory=lambda: {"sequential_al": "coverage", "parallel_al": "uncertainty"}
-    )
+    # The acquisition strategies: active.py --strategy.
+    strategies: list[str] = field(default_factory=lambda: ["random", "coverage", "uncertainty"])
     # Seed for the task scripts' draws, combined with each learner's
     # directory so that learners still differ; None draws fresh every run.
     seed: int | None = None
@@ -133,8 +134,8 @@ class RoseConfig:
         """A shell command for one ROSE task.
 
         `kwargs` are ROSE's per-task keyword arguments; they arrive as either
-        ``--flag`` or ``flag``, and anything not a task flag is ignored so a
-        LearnerConfig can carry its own bookkeeping.
+        ``--flag`` or ``flag``.  None values are left out, so the script's
+        own default applies.
         """
         # A LearnerConfig may carry its own workdir so parallel learners do
         # not share state; it wins.  The parameter is `default_workdir`
@@ -156,79 +157,87 @@ class RoseConfig:
         # put their own directory on sys.path rather than use PYTHONPATH.
         return shlex.join(argv)
 
-    def _own_dir_config(self, own: Path) -> Any:
-        """A LearnerConfig that points every task at `own`.
+    def own_dir_config(self, own: Path, strategy: str | None = None) -> Any:
+        """A LearnerConfig pointing every task at `own` (and, for a learner
+        inside a ParallelActiveLearner or AlgorithmSelector, at its strategy).
 
-        Only the directory: everything else comes from the task registration,
-        so every learner starts from the same n_labeled and differs only in
-        its random draw.  (Parallel learner i used to get n_labeled × (i+1)
-        points, which handed parallel_al a learner with twice the starting
-        data of every other.)
+        Only the directory and the strategy: everything else comes from the
+        task registration, so every learner starts from the same n_labeled
+        and differs only in its strategy and its random draw.
         """
         from rose import LearnerConfig, TaskConfig  # noqa: PLC0415
 
         mine = {"workdir": str(own)}
+        active = {**mine, "strategy": strategy} if strategy else mine
         return LearnerConfig(
             simulation=TaskConfig(kwargs=mine),
             training=TaskConfig(kwargs=mine),
-            active_learn=TaskConfig(kwargs=mine),
+            active_learn=TaskConfig(kwargs=active),
             # The criterion too, or it reads the workflow's base directory
-            # while the learner wrote into its own and the run dies on a
-            # missing acl_output.pkl.
+            # while the learner wrote into its own.
             criterion=TaskConfig(kwargs=mine),
         )
 
-    def learner_configs(self, workdir: Path) -> list[Any]:
-        """One LearnerConfig per parallel learner, each with its own directory."""
-        return [
-            self._own_dir_config(workdir / f"learner-{i}") for i in range(self.parallel_learners)
-        ]
+    # Keyword arguments for each task script, for one target.
 
-    def algorithm_configs(self, workdir: Path) -> dict[str, Any]:
-        """One LearnerConfig per AlgorithmSelector pipeline, each with its own
-        directory: ROSE runs every algorithm as a separate pipeline, and the
-        task scripts chain through pickles in --workdir."""
-        return {name: self._own_dir_config(workdir / f"algo-{name}") for name in self.algorithms}
-
-    def sim_kwargs(self) -> dict[str, Any]:
+    def sim_kwargs(self, target: TargetConfig, warm_start: str | None = None) -> dict[str, Any]:
         return {
             "n_labeled": self.n_labeled,
             "n_features": self.n_features,
             "noise": self.noise,
             "pool": self.pool,
+            "sharpness": target.sharpness,
             "seed": self.seed,
+            "warm_start": warm_start,
         }
 
-    def criterion_kwargs(self) -> dict[str, Any]:
+    def active_kwargs(self, target: TargetConfig, strategy: str | None = None) -> dict[str, Any]:
+        return {
+            "batch": self.batch,
+            "noise": self.noise,
+            "sharpness": target.sharpness,
+            "seed": self.seed,
+            "strategy": strategy,
+        }
+
+    def criterion_kwargs(self, target: TargetConfig) -> dict[str, Any]:
         """The criterion must score against the same response the simulation
-        produced; left to its own defaults it evaluated a different problem."""
-        return {"noise": self.noise, "n_eval": self.n_eval}
+        produced; left to its own defaults it would evaluate another one."""
+        return {"noise": self.noise, "n_eval": self.n_eval, "sharpness": target.sharpness}
 
-    def active_kwargs(self, strategy: str | None = None) -> dict[str, Any]:
-        kw: dict[str, Any] = {"batch": self.batch, "noise": self.noise, "seed": self.seed}
-        if strategy:
-            kw["strategy"] = strategy
-        return kw
-
-    def strategy_for(self, workflow_type: str) -> str | None:
-        return self.strategies.get(workflow_type)
+    def validate_kwargs(self, target: TargetConfig) -> dict[str, Any]:
+        return {
+            "noise": self.noise,
+            "n_validate": self.n_validate,
+            "sharpness": target.sharpness,
+            "seed": self.seed,
+        }
 
 
 @dataclass
 class WorkflowsConfig:
     """Per-workflow-type resources and spending limits."""
 
-    sequential_resources: dict[str, float] = field(default_factory=lambda: {"cpus": 1})
-    parallel_resources: dict[str, float] = field(default_factory=lambda: {"cpus": 2})
-    selector_resources: dict[str, float] = field(default_factory=lambda: {"cpus": 2})
-    sequential_spending_limit: dict[str, float] = field(default_factory=lambda: {"cpu_hours": 0.05})
-    parallel_spending_limit: dict[str, float] = field(default_factory=lambda: {"cpu_hours": 0.10})
-    selector_spending_limit: dict[str, float] = field(default_factory=lambda: {"cpu_hours": 0.10})
-    stale_timeout_s: float = 300.0
+    # campaign mode: one learner per workflow, and the validation stage
+    learner_resources: dict[str, float] = field(default_factory=lambda: {"cpus": 1})
+    learner_spending_limit: dict[str, float] = field(default_factory=lambda: {"cpu_hours": 0.08})
+    validator_resources: dict[str, float] = field(default_factory=lambda: {"cpus": 1})
+    validator_spending_limit: dict[str, float] = field(default_factory=lambda: {"cpu_hours": 0.01})
+    # baselines: one ROSE learner group per target, one cpu per strategy
+    baseline_resources: dict[str, float] = field(default_factory=lambda: {"cpus": 3})
+    baseline_spending_limit: dict[str, float] = field(default_factory=lambda: {"cpu_hours": 0.3})
+    stale_timeout_s: float = 600.0
 
 
 @dataclass
 class CampaignConfig:
+    targets: list[TargetConfig] = field(
+        default_factory=lambda: [
+            TargetConfig("smooth", 4.0, 0.0005),
+            TargetConfig("front", 12.0, 0.0005),
+            TargetConfig("steep", 40.0, 0.00025),
+        ]
+    )
     controller: ControllerConfig = field(default_factory=ControllerConfig)
     budget: BudgetConfig = field(default_factory=BudgetConfig)
     rose: RoseConfig = field(default_factory=RoseConfig)
@@ -242,6 +251,12 @@ class CampaignConfig:
     # Dragon a workflow that reconfigures root logging takes AuCaM's records
     # with it -- so the summary is kept as a file too.
     summary_path: str | None = "."
+
+    def target(self, name: str) -> TargetConfig:
+        for t in self.targets:
+            if t.name == name:
+                return t
+        raise KeyError(name)
 
 
 # ── loading ──────────────────────────────────────────────────────────────────
@@ -269,7 +284,12 @@ def _build(cls, data: Any, path: str = ""):
             )
             continue
         target = hints.get(key)
-        kwargs[key] = _build(target, value, f"{path}{key}.") if is_dataclass(target) else value
+        if is_dataclass(target):
+            kwargs[key] = _build(target, value, f"{path}{key}.")
+        elif key == "targets" and isinstance(value, list):
+            kwargs[key] = [_build(TargetConfig, v, f"{path}targets.") for v in value]
+        else:
+            kwargs[key] = value
     return cls(**kwargs)
 
 
@@ -287,4 +307,8 @@ def load_global(path: str | None = None) -> GlobalConfig:
 def load_campaign(path: str | None = None, *, hpc: bool = False) -> CampaignConfig:
     name = "campaign_hpc.yaml" if hpc else "campaign.yaml"
     file = Path(path) if path else HERE / "campaign_configs" / name
-    return _build(CampaignConfig, _load_yaml(file)) or CampaignConfig()
+    cfg = _build(CampaignConfig, _load_yaml(file)) or CampaignConfig()
+    names = [t.name for t in cfg.targets]
+    if len(set(names)) != len(names):
+        raise ValueError(f"target names must be unique: {names}")
+    return cfg
