@@ -9,6 +9,8 @@ capacity, as soon as possible:
     python run_campaign.py --policy controller           # AuCaM: the controller kills
     python run_campaign.py --policy bandit               # AuCaM: the bandit assigns cpus
     python run_campaign.py --policy both                 # AuCaM: both
+    python run_campaign.py --mode oracle                 # ROSE told the best strategy
+                                                         #   in advance: a bound, not a rival
 
 `run_experiments.sh` runs all four, repeated, and draws the figure.
 """
@@ -39,6 +41,7 @@ from controller import (  # noqa: E402
 )
 from workflows import (  # noqa: E402
     make_learner,
+    make_oracle_baseline,
     make_parallel_baseline,
     make_validator,
 )
@@ -123,7 +126,7 @@ def build_spec(
         )
     else:
         ctrl = BaselineController(ccfg)
-        make = make_parallel_baseline
+        make = make_oracle_baseline if mode == "oracle" else make_parallel_baseline
         types = [
             WorkflowConfig(
                 name=f"{mode}_{t.name}",

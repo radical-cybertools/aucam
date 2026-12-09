@@ -105,6 +105,7 @@ Four arms, the same targets, learners and capacity (6 cpus):
 |---|---|
 | **parallel** | ROSE alone: a `ParallelActiveLearner` per target, one learner per strategy, on an equal static 2 cpus per target (the best static split), stopped as soon as one converges — ROSE doing everything it can |
 | **controller** / **bandit** / **both** | AuCaM steering single ROSE learners across all three targets |
+| **oracle** | ROSE told the answer in advance: per target, only the strategy that is best in hindsight, on all 2 of its cpus. Not a competitor — nobody knows that before running — but the bound on what any campaign could reach |
 
 Every arm's surrogates are scored by the same validation; a target counts
 as delivered only if its surrogate passes. Repeat *i* uses seed *i* in every
@@ -116,12 +117,12 @@ drawn per learner.
 Five repeats of each arm, mean ± one standard deviation
 (`python summarize_results.py`):
 
-| | ROSE alone | controller | bandit | **both** |
-|---|---|---|---|---|
-| targets delivered | 15/15 | 15/15 | 15/15 | 15/15 |
-| time to all three, s | 79 ± 2 | 51 ± 5 (−36%) | 48 ± 2 (−40%) | **42 ± 6 (−48%)** |
-| cpu-hours | 0.118 ± 0.003 | 0.062 ± 0.005 (−47%) | 0.071 ± 0.005 (−40%) | **0.056 ± 0.006 (−53%)** |
-| simulations | 819 ± 63 | 673 ± 67 | 737 ± 94 | **635 ± 71** |
+| | ROSE alone | controller | bandit | **both** | *oracle (bound)* |
+|---|---|---|---|---|---|
+| targets delivered | 15/15 | 15/15 | 15/15 | 15/15 | *15/15* |
+| time to all three, s | 79 ± 2 | 51 ± 5 (−36%) | 48 ± 2 (−40%) | **42 ± 6 (−48%)** | *26* |
+| cpu-hours | 0.118 ± 0.003 | 0.062 ± 0.005 (−47%) | 0.071 ± 0.005 (−40%) | **0.056 ± 0.006 (−53%)** | *0.031* |
+| simulations | 819 ± 63 | 673 ± 67 | 737 ± 94 | **635 ± 71** | *310* |
 
 Every AuCaM policy finished before ROSE alone in every repeat: its slowest
 run (57 s) is faster than ROSE's fastest (77 s).
@@ -136,6 +137,39 @@ run (57 s) is faster than ROSE's fastest (77 s).
   fastest, so the best learner on each target runs big batches.
 - **Both** combine: the controller removes the hopeless, the bandit
   concentrates the cpus on what is left — fastest and cheapest.
+- **Against the oracle**, ROSE not knowing the best strategy takes 79 s and
+  ROSE knowing it 26 s. AuCaM's `both` takes 42 s: it recovers 37 of those
+  53 seconds — about 70% of what knowing in advance is worth — by finding
+  out while it runs. The rest is the price of finding out: every strategy
+  gets a first slice, and slices are re-decided rather than run straight
+  through.
+
+## Could ROSE do this itself?
+
+Not with what ROSE provides. From ROSE's code (`rose/`), what each of the
+campaign's improvements would need:
+
+| what AuCaM does here | in ROSE? | what a ROSE user would have to write |
+|---|---|---|
+| **kill one learner that is behind, keep the others** | No. `ParallelActiveLearner` (and `ParallelUQLearner`) creates its learners internally and does not expose them; its `stop()` ends all of them | run each `SequentialActiveLearner` in their own asyncio code, compare them, and `stop()` the losers |
+| **the signal to kill on** — improvement rate, simulations still needed | No. ROSE checks a metric against a threshold, per learner; it keeps the history (`get_metric_results`) but never compares learners | compute it from that history |
+| **give more resources to a promising learner** | No. A task's resources (`num_gpus`, `ranks`, ...) are fixed when it is decorated; `TaskConfig` carries only `args` and `kwargs`. `set_next_config` changes a running learner's arguments (a batch size, say), not the resources its tasks run on, and only on a learner one holds | start new learners with other resources, and track who holds what |
+| **a scheduler that learns which learner should run next** | No. There is no scheduler, queue, priority or bandit in ROSE | write one |
+| **one capacity shared across targets**, freed cpus moving to open targets | No. ROSE has no notion of capacity or budget; each learner group gets what it is started with | write the accounting |
+| **validation as its own stage; a goal per target** | No. Only each learner's stop criterion (and, in stream mode, an `on_model_ready` callback); no dependencies between kinds of work, no goals across learners | write it into the loop |
+
+What ROSE does give — `stop()` on a learner one holds, `set_next_config`
+between iterations, iteration schedules fixed in advance, streams, trackers,
+remote HPC launch — are building blocks for one learner. None of them
+decides across learners.
+
+So the baseline here is ROSE with everything it offers for this problem: a
+`ParallelActiveLearner` per target with the early stop, on the best static
+split of the cpus. `AlgorithmSelector` would do worse: it runs every
+strategy to its criterion or `max_iter` before picking one, and on the steep
+target two strategies never get there. A ROSE user could write everything in
+the table above around ROSE's learners — and would have written a campaign
+manager.
 
 ## What this does not show
 
@@ -189,13 +223,14 @@ ROSE alongside AuCaM:
 pip install -e /path/to/ROSE
 pip install matplotlib
 
-REPEATS=5 ./run_experiments.sh    # the four arms, then the figure (~20 min)
+REPEATS=5 ./run_experiments.sh    # the four arms and the oracle, then the figure (~25 min)
 python summarize_results.py       # the numbers above
 python plot_results.py            # redraw without re-running
 ```
 
 One arm on its own: `python run_campaign.py --mode parallel`, or
-`python run_campaign.py --policy controller` (or `bandit`, `both`).
+`python run_campaign.py --policy controller` (or `bandit`, `both`), or
+`python run_campaign.py --mode oracle`.
 
 `--engine dragon` is the Delta configuration: set `--account` in
 `delta_sbatch.sh` and `sbatch` it; `delta_env_setup.sh` exports

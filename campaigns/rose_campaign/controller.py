@@ -62,8 +62,8 @@ from aucam import (
 
 logger = logging.getLogger(__name__)
 
-#: The modes: AuCaM steering, and the ROSE baseline.
-MODES = ("campaign", "parallel")
+#: The modes: AuCaM steering, the ROSE baseline, and ROSE told the answer.
+MODES = ("campaign", "parallel", "oracle")
 POLICIES = ("controller", "bandit", "both")
 
 

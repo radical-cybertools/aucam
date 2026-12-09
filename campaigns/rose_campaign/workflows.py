@@ -55,7 +55,13 @@ from aucam import CampaignDecision, WorkflowReporter
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["labelled", "make_learner", "make_parallel_baseline", "make_validator"]
+__all__ = [
+    "labelled",
+    "make_learner",
+    "make_oracle_baseline",
+    "make_parallel_baseline",
+    "make_validator",
+]
 
 
 def _fit_score(mse: Any) -> float | None:
@@ -343,3 +349,56 @@ def make_parallel_baseline(cfg: Any, target: Any):
 
     parallel_block.__name__ = f"parallel_{target.name}"
     return parallel_block
+
+
+def best_in_hindsight(cfg: Any, target: Any) -> str:
+    """The strategy that reaches `target`'s bar in the fewest iterations — known
+    from the curves, which no real campaign knows in advance."""
+    return min(
+        cfg.rose.strategies,
+        key=lambda s: target.curve(s, cfg.rose).points_to(target.mse_threshold),
+    )
+
+
+def make_oracle_baseline(cfg: Any, target: Any):
+    """ROSE told the answer in advance: one SequentialActiveLearner on one
+    target, with the strategy that is best in hindsight, on the target's
+    whole share of the cpus.  Not a fair competitor — nobody knows the best
+    strategy before running — but the bound on what any campaign could reach.
+    """
+
+    async def oracle_block(reporter: WorkflowReporter, context: dict, flow) -> None:
+        from rose.al.active_learner import SequentialActiveLearner  # noqa: PLC0415
+
+        rose = cfg.rose
+        strategy = best_in_hindsight(cfg, target)
+        workdir = rose.workdir(reporter.wf_id)
+        cpus = float((context.get("resources") or {}).get("cpus", 1))
+        learner = SequentialActiveLearner(flow)
+        _register_tasks(
+            learner, rose, target, workdir, strategy=strategy, batch=rose.batch_for(cpus)
+        )
+        best, done = None, 0
+        async for state in learner.start(max_iter=rose.max_iter):
+            done += 1
+            if _fit_score(state.metric_value) is not None:
+                m = float(state.metric_value)
+                best = m if best is None else min(best, m)
+            await reporter.emit(
+                score=_fit_score(best), metrics={"target": target.name, "best_mse": best}
+            )
+        val = validate(cfg, target, strategy, workdir)
+        await reporter.emit(
+            score=_fit_score(val),
+            metrics={
+                "target": target.name,
+                "strategy": strategy,
+                "best_mse": best,
+                "val_mse": val,
+                "iteration": done,
+                "new_labels": labelled(workdir),
+            },
+        )
+
+    oracle_block.__name__ = f"oracle_{target.name}"
+    return oracle_block

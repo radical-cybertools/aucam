@@ -32,6 +32,7 @@ ARMS = [
     ("campaign-controller", "AuCaM\ncontroller\nkills", "#7fb2ea"),
     ("campaign-bandit", "AuCaM\nbandit\nassigns cpus", "#4a94e0"),
     ("campaign-both", "AuCaM\nbandit +\ncontroller", "#1f62b8"),
+    ("oracle", "ROSE told the\nbest strategy\n(a bound)", "#c8c8c8"),
 ]
 
 #: Settings that describe the problem.  Every run of a sweep shares these, so
