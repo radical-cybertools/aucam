@@ -89,8 +89,9 @@ def _register_tasks(
         async def active_learn(*args, task_description={"shell": True}, **kwargs):  # noqa: B006
             return cfg.task_cmd("active", workdir, **{**cfg.active_kwargs(strategy), **kwargs})
 
-    # ROSE's own criterion, far stricter than the campaign's, so the learner
-    # keeps going until AuCaM decides the campaign has enough.
+    # ROSE's own criterion.  The configs set it equal to the campaign's goal,
+    # so a learner whose surrogate is good enough stops itself, as it would
+    # with no campaign manager involved.
     @learner.as_stop_criterion(metric_name=cfg.metric_name, threshold=cfg.criterion_threshold)
     async def criterion(*args, task_description={"shell": True}, **kwargs):  # noqa: B006
         return cfg.task_cmd("check_mse", workdir, **{**cfg.criterion_kwargs(), **kwargs})
@@ -211,7 +212,11 @@ def make_algorithm_selector(cfg: Any):
         selector = AlgorithmSelector(flow)
         _register_tasks(selector, cfg, workdir, algorithms=cfg.algorithms)
         # No selector.shutdown(): it would tear down AuCaM's shared engine.
-        result = await selector.start(max_iter=cfg.max_iter)
+        # One directory per algorithm: ROSE runs each as its own pipeline, and
+        # without this they all read and overwrite the same pickles at once.
+        result = await selector.start(
+            max_iter=cfg.max_iter, algorithm_configs=cfg.algorithm_configs(workdir)
+        )
 
         best_name = result.get("best_algorithm")
         stats = result.get("best_stats") or {}

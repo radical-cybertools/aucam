@@ -12,15 +12,15 @@ controller:
   goal_n: 6                 # end anyway once this many learners have finished
 
 budget:
-  # Deliberately less capacity than the queue wants: the LaunchRules keep
-  # requesting learners, so AuCaM has to choose which type gets the next slot
-  # rather than running everything at once.  Raising it does not help: the
-  # goal needs one learner to cross the threshold, so every extra learner
-  # running alongside adds cpu-hours without bringing that moment closer.
+  # Exactly one learner of each type at once: 1 + 2 + 2 cpus.  At 4 cpus the
+  # selector's 2 never fitted beside the other two, so it never ran in a goal
+  # campaign and only ran last in a single-batch one.  The LaunchRules keep
+  # requesting more learners than this holds, so AuCaM still chooses which
+  # type gets the next free slot.
   max_concurrent: 3
   max_concurrency_per_workflow: 2
   capacity:
-    cpus: 4
+    cpus: 5
   # What a goal-seeking run may spend.  Enough for the single-batch arm to run
   # its three learners to the end: 0.040 for the 1-cpu sequential learner and
   # 0.079 each for the two 2-cpu ones.
@@ -56,9 +56,9 @@ rose:
   # structurally cannot do: stop the OTHER learners once the campaign has what
   # it needed, and give up on one that is never going to get there.
   criterion_threshold: 0.0005
-  # Far enough that a learner has a visible dead tail for the cancel rule to
-  # find, short enough that the strategies have not all converged on the floor
-  # — past about 12 the three of them bunch up and no bar separates them.
+  # How long a learner that never converges keeps running.  Short enough that
+  # the strategies have not all converged on the floor — past about 12 the
+  # three of them bunch up and no bar separates them.
   max_iter: 12
   parallel_learners: 2
   # The most important number in this file.  The response is 1-D, so 100
@@ -94,6 +94,9 @@ rose:
   strategies:
     sequential_al: random
     parallel_al: uncertainty
+  # Seed for the task scripts' random draws, combined with each learner's
+  # directory so learners still differ.  ~ draws fresh every run.
+  seed: ~
   python: ""                # empty → the interpreter running the campaign
   run_dir: ""               # empty → campaigns/rose_campaign/runs
 

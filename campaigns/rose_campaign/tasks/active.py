@@ -5,11 +5,12 @@
 * ``coverage`` — take the pool points furthest from anything already
   labelled, filling in the parts of the domain the surrogate has not seen.
 * ``uncertainty`` — take the points whose labelled neighbours disagree most,
-  the usual query-by-variance heuristic.  Best of the three once the domain
-  is broadly covered, because the error left is at the front; with few
-  initial labels it instead spends its budget where the *noise* is and loses
-  to blind sampling, which is a fair illustration of why one races strategies
-  rather than assuming one.
+  the usual query-by-variance heuristic.  The best of the three on this
+  response at the campaign's settings, because the error left is at the
+  front.  It depends on the noise being small next to the front: where the
+  noise dominates the neighbour spread it spends its labels on noise instead
+  (see campaign_hpc.yaml on higher dimensions), which is why one races
+  strategies rather than assuming one.
 * ``random`` — sample the pool blindly: the baseline.
 """
 
@@ -24,6 +25,7 @@ _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
 import numpy as np
 from _common import ACL_OUT, SIM_OUT, TRAIN_OUT, load, parse_args, save
+from _common import rng as make_rng
 from sim import respond
 
 
@@ -40,10 +42,12 @@ def _coverage(model, x_unlabeled: np.ndarray) -> np.ndarray:
 
 
 def main() -> None:
-    args = parse_args(strategy=(str, "coverage"), batch=(int, 20), noise=(float, 0.02))
+    args = parse_args(
+        strategy=(str, "coverage"), batch=(int, 20), noise=(float, 0.02), seed=(int, None)
+    )
     model = load(args.workdir, TRAIN_OUT)
     (x_labeled, y_labeled), x_unlabeled = load(args.workdir, SIM_OUT)
-    rng = np.random.default_rng()
+    rng = make_rng(args.seed, args.workdir, len(x_labeled))
 
     take = min(args.batch, len(x_unlabeled))
     if take == 0:

@@ -254,7 +254,7 @@ def figure_all() -> None:
         panel(ax, spec, runs_by_campaign)
 
     fig.suptitle(
-        "What AuCaM adds to a ROSE campaign that ROSE cannot do alone",
+        "What a campaign goal saves over ROSE stopping each learner itself",
         x=0.01,
         ha="left",
         fontsize=13,

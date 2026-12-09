@@ -46,13 +46,21 @@ def quality_reward(cfg: Any) -> Any:
 
     AuCaM's default reward is throughput, which cannot separate these types:
     with no cancellations and no failures every one scores 1.0.  This scores
-    where the surrogate landed instead — 0.0 at the goal threshold, 1.0 at the
-    noise floor, log-spaced between, and 0.0 for a cancelled or failed run.
+    where the surrogate landed instead — 0.0 at or above the goal threshold,
+    1.0 at the noise floor (noise², the best any surrogate can score on noisy
+    held-out data), log-spaced between.  A failed run scores 0.0; a cancelled
+    one is scored on the best surrogate it had reported, since a learner
+    stopped because the campaign was done still did the work.
+
+    The span used to be measured to ``criterion_threshold``, which the configs
+    set equal to ``mse_threshold``: the span was zero and every learner scored
+    0.0, so the bandit had nothing to learn from.
     """
-    span = math.log10(cfg.rose.mse_threshold / cfg.rose.criterion_threshold)
+    floor = cfg.rose.noise**2
+    span = math.log10(cfg.rose.mse_threshold / floor) if floor > 0 else 0.0
 
     def reward(result: WorkflowResult) -> float:
-        if result.returncode != 0:
+        if result.returncode is not None and result.returncode > 0:
             return 0.0
         mse = (result.final_metrics or {}).get("best_mse")
         try:

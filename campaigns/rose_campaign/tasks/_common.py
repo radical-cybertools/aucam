@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import argparse
 import pickle
+import zlib
 from pathlib import Path
+
+import numpy as np
 
 SIM_OUT = "sim_output.pkl"
 TRAIN_OUT = "train_output.pkl"
@@ -27,6 +30,15 @@ def parse_args(**extra: tuple) -> argparse.Namespace:
     args = p.parse_args()
     Path(args.workdir).mkdir(parents=True, exist_ok=True)
     return args
+
+
+def rng(seed: int | None, workdir: str, *salt: int):
+    """A random generator: fresh entropy when seed is None, otherwise
+    reproducible and still different for every learner directory (and every
+    `salt`, e.g. how many points are labelled so far)."""
+    if seed is None:
+        return np.random.default_rng()
+    return np.random.default_rng([seed, zlib.crc32(str(Path(workdir).resolve()).encode()), *salt])
 
 
 def load(workdir: str, name: str):

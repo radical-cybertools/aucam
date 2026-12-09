@@ -27,6 +27,7 @@ _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
 import numpy as np
 from _common import SIM_OUT, parse_args, save
+from _common import rng as make_rng
 
 #: Steepness of the front; higher concentrates the interesting region further.
 SHARPNESS = 12.0
@@ -45,7 +46,11 @@ def respond(x: np.ndarray, noise: float, rng: np.random.Generator) -> np.ndarray
 
 def main() -> None:
     args = parse_args(
-        n_labeled=(int, 12), n_features=(int, 1), noise=(float, 0.02), pool=(int, 500)
+        n_labeled=(int, 12),
+        n_features=(int, 1),
+        noise=(float, 0.02),
+        pool=(int, 500),
+        seed=(int, None),
     )
     existing = _Path(args.workdir) / SIM_OUT
     if existing.exists():
@@ -53,7 +58,7 @@ def main() -> None:
         print(f"simulation: already bootstrapped in {args.workdir}, nothing to do")
         return
 
-    rng = np.random.default_rng()
+    rng = make_rng(args.seed, args.workdir)
     x = rng.random((args.n_labeled, args.n_features))
     y = respond(x, args.noise, rng)
     x_unlabeled = rng.random((args.pool, args.n_features))

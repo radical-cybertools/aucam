@@ -8,7 +8,9 @@ would run the same learners without a campaign manager.
     single batch   python run_campaign.py --mode none  # run the batch, then end
     no goal        python run_campaign.py --mode budget  # until the allocation is gone
 
-`run_experiments.sh` runs all three, repeated, and draws the figure.
+`run_experiments.sh` runs the first two, repeated, and draws the figure;
+`--mode budget` is there for spending the whole allocation, and is not part
+of that comparison.
 
 `--policy fifo` swaps the bandit scheduler for first-come; it is not part of
 the comparison, because the capacity decides the mix rather than the policy.

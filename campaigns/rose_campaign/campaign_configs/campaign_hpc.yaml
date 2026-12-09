@@ -3,7 +3,7 @@
 # Launched by delta_sbatch.sh, which sets up the environment and runs
 # run_campaign.py --hpc.  What scales here is the *campaign* — how many
 # learners run at once and how many the allocation buys — not the simulation.
-# The science knobs match campaign.yaml on purpose; see the note under `rose`.
+# The learning problem matches campaign.yaml; see the note under `rose`.
 #
 # NOTE the task scripts chain through pickle files in each learner's --workdir.
 # Set run_dir to somewhere on a shared filesystem the compute nodes can all
@@ -11,8 +11,6 @@
 
 controller:
   goal_n: 12
-  cancel_without_improvement: {cpu_hours: 0.08}
-  cancel_min_delta: 0.02
 
 budget:
   max_concurrent: 8
@@ -25,29 +23,31 @@ budget:
     cpu_hours: 8.0
 
 rose:
+  # The same learning problem as campaign.yaml — threshold, criterion, noise,
+  # starting data, strategies — so that a result on Delta can be read against
+  # one on a laptop.  Only the evaluation and candidate pools are larger.
+  #
+  # Kept 1-D on purpose.  The response is a front on x.mean(axis=1), which
+  # concentrates as dimensions rise: at n_features 8 almost every point lands
+  # in the steep band, neighbour spread is then only noise, and `uncertainty`
+  # gets steadily *worse* over a run (measured: 0.047 -> 0.055) while no
+  # strategy comes near 0.001.
   metric_name: mean_squared_error_mse
   mse_threshold: 0.0005
-  criterion_threshold: 0.0004
-  max_iter: 16
+  criterion_threshold: 0.0005   # equal to the goal: see campaign.yaml
+  max_iter: 12
   parallel_learners: 4
-  # Deliberately the same small problem as campaign.yaml, and not a bigger
-  # one.  The response is a front on x.mean(axis=1), which concentrates as
-  # dimensions rise: at n_features 8 almost every point lands in the steep
-  # band, neighbour spread is then only noise, and `uncertainty` gets steadily
-  # *worse* over a run (measured: 0.047 -> 0.055) while no strategy comes near
-  # 0.001.  The earlier n_features 8 / mse_threshold 0.001 pairing could never
-  # have met its goal.  n_labeled 30 is what gives the curve its slope, so
-  # raising it or `batch` flattens the thing the campaign is steering.
   n_labeled: 30
   n_features: 1
   pool: 2000
   batch: 10
   n_eval: 2000
-  noise: 0.02
-  algorithms: [uncertainty, random]
+  noise: 0.005                  # floor 2.5e-5; at 0.02 the floor (4e-4) sits on the goal
+  algorithms: [coverage, uncertainty]
   strategies:
-    sequential_al: coverage
+    sequential_al: random
     parallel_al: uncertainty
+  seed: ~
   python: "${ROSE_PYTHON}"
   run_dir: "${ROSE_RUN_DIR}"
 

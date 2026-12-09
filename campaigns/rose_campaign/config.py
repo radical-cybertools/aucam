@@ -66,7 +66,7 @@ class ControllerConfig:
 class BudgetConfig:
     max_concurrent: int = 3
     max_concurrency_per_workflow: int = 2
-    capacity: dict[str, float] = field(default_factory=lambda: {"cpus": 4})
+    capacity: dict[str, float] = field(default_factory=lambda: {"cpus": 5})
     # What a goal-seeking run may spend: enough for the single-batch campaign
     # to run its learners to the end.
     spending: dict[str, float | None] = field(default_factory=dict)
@@ -108,6 +108,9 @@ class RoseConfig:
     strategies: dict[str, str] = field(
         default_factory=lambda: {"sequential_al": "coverage", "parallel_al": "uncertainty"}
     )
+    # Seed for the task scripts' draws, combined with each learner's
+    # directory so that learners still differ; None draws fresh every run.
+    seed: int | None = None
     python: str = ""  # empty → the interpreter running the campaign
     run_dir: str = ""  # empty → ./runs, one subdirectory per workflow
 
@@ -153,38 +156,39 @@ class RoseConfig:
         # put their own directory on sys.path rather than use PYTHONPATH.
         return shlex.join(argv)
 
-    def learner_configs(self, workdir: Path) -> list[Any]:
-        """One LearnerConfig per parallel learner, each with its own directory.
+    def _own_dir_config(self, own: Path) -> Any:
+        """A LearnerConfig that points every task at `own`.
 
-        The learners also get progressively more initial data, so the arms a
-        campaign is choosing between are not identical.
+        Only the directory: everything else comes from the task registration,
+        so every learner starts from the same n_labeled and differs only in
+        its random draw.  (Parallel learner i used to get n_labeled × (i+1)
+        points, which handed parallel_al a learner with twice the starting
+        data of every other.)
         """
         from rose import LearnerConfig, TaskConfig  # noqa: PLC0415
 
-        configs = []
-        for i in range(self.parallel_learners):
-            own = workdir / f"learner-{i}"
-            configs.append(
-                LearnerConfig(
-                    simulation=TaskConfig(
-                        kwargs={
-                            "workdir": str(own),
-                            "n_labeled": self.n_labeled * (i + 1),
-                            "n_features": self.n_features,
-                            "noise": self.noise,
-                        }
-                    ),
-                    training=TaskConfig(kwargs={"workdir": str(own)}),
-                    active_learn=TaskConfig(
-                        kwargs={"workdir": str(own), "batch": self.batch, "noise": self.noise}
-                    ),
-                    # The criterion too, or it reads the workflow's base
-                    # directory while the learner wrote into its own and the
-                    # run dies on a missing acl_output.pkl.
-                    criterion=TaskConfig(kwargs={"workdir": str(own)}),
-                )
-            )
-        return configs
+        mine = {"workdir": str(own)}
+        return LearnerConfig(
+            simulation=TaskConfig(kwargs=mine),
+            training=TaskConfig(kwargs=mine),
+            active_learn=TaskConfig(kwargs=mine),
+            # The criterion too, or it reads the workflow's base directory
+            # while the learner wrote into its own and the run dies on a
+            # missing acl_output.pkl.
+            criterion=TaskConfig(kwargs=mine),
+        )
+
+    def learner_configs(self, workdir: Path) -> list[Any]:
+        """One LearnerConfig per parallel learner, each with its own directory."""
+        return [
+            self._own_dir_config(workdir / f"learner-{i}") for i in range(self.parallel_learners)
+        ]
+
+    def algorithm_configs(self, workdir: Path) -> dict[str, Any]:
+        """One LearnerConfig per AlgorithmSelector pipeline, each with its own
+        directory: ROSE runs every algorithm as a separate pipeline, and the
+        task scripts chain through pickles in --workdir."""
+        return {name: self._own_dir_config(workdir / f"algo-{name}") for name in self.algorithms}
 
     def sim_kwargs(self) -> dict[str, Any]:
         return {
@@ -192,6 +196,7 @@ class RoseConfig:
             "n_features": self.n_features,
             "noise": self.noise,
             "pool": self.pool,
+            "seed": self.seed,
         }
 
     def criterion_kwargs(self) -> dict[str, Any]:
@@ -200,7 +205,7 @@ class RoseConfig:
         return {"noise": self.noise, "n_eval": self.n_eval}
 
     def active_kwargs(self, strategy: str | None = None) -> dict[str, Any]:
-        kw: dict[str, Any] = {"batch": self.batch, "noise": self.noise}
+        kw: dict[str, Any] = {"batch": self.batch, "noise": self.noise, "seed": self.seed}
         if strategy:
             kw["strategy"] = strategy
         return kw

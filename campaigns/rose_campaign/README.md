@@ -45,20 +45,26 @@ counts only if the goal was met.
 
 ## The results
 
-![What AuCaM adds to a ROSE campaign](figures/experiments.png)
+![What a campaign goal saves over ROSE stopping each learner itself](figures/experiments.png)
 
 Five repeats of each campaign, means with one standard deviation:
 
 | | ROSE alone | + AuCaM goal |
 |---|---|---|
-| cpu-hours | 0.126 ± 0.010 | **0.050 ± 0.010** |
-| best MSE (×10⁻⁵) | 34.5 ± 6.5 | 43.1 ± 4.2 |
-| learner-iterations | 23.0 | **8.2** |
+| cpu-hours | 0.080 ± 0.007 | **0.049 ± 0.009** |
+| best MSE (×10⁻⁵) | 35.0 ± 6.0 | 39.8 ± 6.4 |
+| learner-iterations | 22.2 | **8.2** |
 | how it ended | `campaign_idle` ×5 | `goals_satisfied` ×5 |
 
-**AuCaM's campaign goal costs 60% less — 2.5x — for a surrogate that still
-meets the bar.** The campaigns are 0.076 cpu-hours apart against a spread of
-0.010, so five repeats establish it.
+**AuCaM's campaign goal costs 39% less — 1.6x — for a surrogate that still
+meets the bar.** The campaigns are 0.031 cpu-hours apart against a spread of
+about 0.008, so five repeats establish it.
+
+(An earlier version of this table reported 60% less. Those runs had three
+bugs, since fixed: the bandit's reward was always zero, the selector's
+strategies shared one working directory, and the capacity was one cpu short
+of running the three learners together, so the selector never ran in a goal
+campaign and ran last, alone, in the baseline.)
 
 The iteration row is the mechanism. Nothing runs faster: the other two
 learners stop as soon as the first reports a good surrogate, instead of each
@@ -97,7 +103,7 @@ nothing to show:
 | `mse_threshold` | 0.0005 | reached partway through a run; 0.0025 is crossed at iteration 2 and the campaign ends before it has done anything |
 | `criterion_threshold` | 0.0005 | **equal to the goal** — see above |
 | `max_iter` | 12 | how long a learner that never converges keeps running |
-| `capacity` | 4 cpus | fits three learners at once, so there are always others still running when one succeeds |
+| `capacity` | 5 cpus | one learner of each type at once (1 + 2 + 2), so there are always others still running when one succeeds |
 
 **Score polarity.** ROSE's criterion is MSE, where lower is better; AuCaM's
 policies read a score as higher-is-better. The workflows emit
@@ -110,6 +116,16 @@ they report as they go and can be stopped between iterations.
 `AlgorithmSelector.start()` is a plain coroutine returning a dict — nothing is
 observable until it finishes, so AuCaM can bound what it spends but cannot
 see its progress or stop it early.
+
+## What this does not show
+
+A ROSE user can already stop the other learners once one succeeds, without a
+campaign manager: run the strategies as one `ParallelActiveLearner` and
+`break` out of `async for state in learner.start(...)` when
+`state.metric_value` is under the threshold; ROSE then stops every learner
+in it. So the saving above is real against ROSE's default behaviour, but it
+is not something only AuCaM can do. The goal here is one surrogate, which
+is the scope ROSE already manages.
 
 ## Running it
 
@@ -139,7 +155,7 @@ directory, which is what the task scripts' `--workdir` chaining assumes;
 
 ```
 exit_reason=goals_satisfied
-succeeded=0   cancelled={'sequential_al': 2, 'parallel_al': 1}
+succeeded=0   cancelled={'sequential_al': 1, 'parallel_al': 1, 'algo_select': 1}
 converged=1
 ```
 
