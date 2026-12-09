@@ -466,13 +466,41 @@ def select_designs(tree: Any, objectives: Any, *, top_k: int) -> list[dict[str, 
     counting. Labelling a design the scaffold pass could not read would therefore spend
     0.602-0.793 GPU-h of MD (measured, job `24877649`) to destroy the value of every label
     already bought. The next candidate takes its place.
+
+    **Selecting nothing is logged, and with the two numbers that tell the causes apart**
+    (asteer item 161): how many nodes `tree.live()` returned, and that none of them survived
+    `feasible`. Zero live is a status/QC question; zero feasible of N live is an
+    objective-bounds question. They send a reader to different files.
     """
     from asteer.grouping import SCAFFOLD_PROPERTY, SEQUENCE_PROPERTY  # noqa: PLC0415
     from impress_a.core.pareto import feasible, pareto_front  # noqa: PLC0415
 
     objs = list(objectives or [])
-    candidates = feasible(list(tree.live()), objs)
+    live = list(tree.live())
+    candidates = feasible(live, objs)
     if not candidates:
+        # **THE EXIT THAT FIRES WHEN A COLD START IS DEADLOCKED, AND IT USED TO LOG NOTHING**
+        # (asteer item 161). The summary line at the bottom of this function is unreachable
+        # from here, so a launch that selected nothing because nothing was ELIGIBLE read
+        # identically to one that selected nothing for any other reason -- which is how four
+        # launches of job `25013700` reported `selected 0 design(s) to label` with no reason
+        # given, and why the cause took a join against another stream to find.
+        #
+        # **Both numbers, because they are two different diagnoses and one line cannot be read
+        # as the other.** `0 live` is a question about status and QC -- a lineage whose task
+        # raised is FAILED and never reaches `live()` (asteer item 163) -- and the place to
+        # look is `results.jsonl`'s `status` and `failed_tasks`. `0 feasible of N live` is a
+        # question about declared objective bounds, which is item 160's territory, and the
+        # place to look is the spec's `min`/`max` against the nodes' own metrics.
+        log.info(
+            "design: selected 0 design(s) to label -- %d live node(s), 0 of them feasible "
+            "against %d declared objective(s). %s",
+            len(live), len(objs),
+            "No node reached `tree.live()`: look at `status` and `failed_tasks` in "
+            "results.jsonl, not at the objective bounds" if not live else
+            "Nodes reached `tree.live()` and every one violates a declared bound: look at "
+            "the objectives' min/max against the nodes' metrics",
+        )
         return []
     front = {n.id for n in pareto_front(candidates, objs)}
 

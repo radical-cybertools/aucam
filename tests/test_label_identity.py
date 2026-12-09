@@ -487,3 +487,46 @@ def test_a_context_with_no_chosen_structure_injects_nothing_either(monkeypatch, 
         context={"design_dir": "/d"})
 
     assert params["md_label"] == {"design_dir": "/d"}
+
+
+# ── 161: the exit that fires when a cold start is deadlocked ─────────────────────────────
+
+
+def test_a_deadlocked_selection_says_which_of_the_two_numbers_was_zero(caplog):
+    """`0 live` and `0 feasible of N live` are different diagnoses and must read differently.
+
+    **This is the exit four launches of job `25013700` took in silence.** The summary line at
+    the bottom of `select_designs` is unreachable from the early return, so a launch that
+    selected nothing because nothing was ELIGIBLE logged exactly what one that selected nothing
+    for any other reason logged: `selected 0 design(s) to label`, with no reason given, and the
+    cause took a join against another provenance stream to find.
+
+    The two cases send a reader to different files -- `results.jsonl`'s `status` and
+    `failed_tasks` for the first (asteer item 163), the spec's objective bounds for the second
+    (asteer item 160) -- so the assertion is that each line NAMES its own case and excludes the
+    other, rather than merely that something was logged.
+    """
+    bounded = Objective(name=PRIMARY, direction="maximize", min=100.0)
+
+    with caplog.at_level("INFO"):
+        caplog.clear()
+        assert asd_workflows.select_designs(_tree([]), [bounded], top_k=4) == []
+        empty = caplog.text
+    assert "0 live node(s)" in empty
+    assert "results.jsonl" in empty
+    assert "min/max" not in empty, "an empty tree is not an objective-bounds question"
+
+    with caplog.at_level("INFO"):
+        caplog.clear()
+        # Three live nodes, every one of them below the declared `min`.
+        rejected = [_node(f"n{i}", 5.0, structure=f"/s{i}/x.pdb") for i in range(3)]
+        assert asd_workflows.select_designs(_tree(rejected), [bounded], top_k=4) == []
+        infeasible = caplog.text
+    assert "3 live node(s)" in infeasible
+    assert "min/max" in infeasible
+    assert "results.jsonl" not in infeasible, (
+        "nodes DID reach tree.live(): sending a reader to the status stream is sending them "
+        "to the file that has nothing to say")
+
+    # And the two are not the same sentence with a different number in it.
+    assert empty != infeasible

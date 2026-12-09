@@ -108,12 +108,26 @@ class AsdPolicy:
     #: by `run_campaign`. A callable rather than the service itself, so this module keeps
     #: importing neither `impress_a` nor the service, and a test can pass a lambda.
     scorer_available: Callable[[str], bool] | None = None
-    #: The campaign's goal. **Now the second of two things that end this campaign from the
-    #: inside**, the other being the scorer above:
-    #: with the training round gone there is no launch budget left to exhaust, so the two
-    #: remaining ends are this and the allocation (and the per-workflow spending limits, which
-    #: are AuCaM's).
-    goal_promotions: int = 1
+    #: How many in-campaign promotions end the campaign, or **`None` for no internal goal at
+    #: all**, which is the shipped production value and the user's decision of 2026-12-08
+    #: (asteer item 131).
+    #:
+    #: **Why the default is `None`.** A pre-production run is spent on label volume and cost
+    #: models, and `goal_promotions: 1` ends it the moment it succeeds -- `_judge` increments
+    #: `promotions` and `decide` reads `is_goal_reached()` on the same cycle, so the first
+    #: trained promotion hands the nodes back with the corpus barely started. The campaign is
+    #: then bounded by the allocation and by AuCaM's per-workflow spending limits, which is
+    #: what ended the arms production run and what item 94 argued for.
+    #:
+    #: **`None`, and NOT `0`.** `is_goal_reached` is `>=`, so `goal_promotions: 0` reads
+    #: *already reached* and terminates on cycle one -- the exact opposite of what it looks
+    #: like it says. A knob that means "no end" has to be spelled as the absence of one.
+    #:
+    #: **This is not the only internal end and removing it does not make it so**: `_scorer_is_gone`
+    #: below is item 175's, and it is a different claim -- an arm that has lost the model every
+    #: design round ends in has nothing a further launch can do. `campaign_smoke.yaml` keeps
+    #: `1` deliberately, so the knob stays exercised by a shipped config.
+    goal_promotions: int | None = None
 
     # -- What the outer loop OBSERVES (EIII.1).  None of these four decides anything:
     #    `SteeringController.observe` reports with them and `decide` never reads them.
@@ -304,10 +318,11 @@ class AsdController(CampaignController):
         #    `auto_train=False`, so nothing else starts one.
         self._request_rounds(res)
 
-        # Ending: the goal, or the loss of the thing every design round ends in.  The launch
-        # budget `_spent()` used to count was the training round's and there is no round
-        # (backlog 127); a campaign that has promoted what it came to promote stops; otherwise
-        # the allocation or AuCaM's spending limits do it.
+        # Ending: the goal if one is declared, or the loss of the thing every design round
+        # ends in.  The launch budget `_spent()` used to count was the training round's and
+        # there is no round (backlog 127).  At the shipped `goal_promotions: null` the first
+        # disjunct is always False (asteer item 131) and the allocation, AuCaM's spending
+        # limits or a lost scorer are what stop this campaign.
         res.terminate = self.is_goal_reached() or self._scorer_is_gone()
         return res
 
@@ -473,7 +488,15 @@ class AsdController(CampaignController):
     # `_spent` counted training launches, and there are none.
 
     def is_goal_reached(self) -> bool:
-        return self.promotions >= self.p.goal_promotions
+        """Whether a declared promotion goal has been met -- `False` when none is declared.
+
+        `None` is *no internal goal*, not *a goal of zero*: `>=` would make zero mean the
+        campaign has already finished before its first cycle (asteer item 131).
+        """
+        goal = self.p.goal_promotions
+        if goal is None:
+            return False
+        return self.promotions >= goal
 
     def get_summary(self) -> dict:
         # ~~phase, train_launches, unconsumed_records~~ -- gone with the training round

@@ -439,6 +439,70 @@ def test_the_shakedown_config_carries_the_SAME_label_wiring_as_production():
     ) == "minimize"
 
 
+# ── What ends a campaign from the inside (asteer item 131) ───────────────────
+
+
+def test_the_allocation_is_the_only_internal_end_of_a_production_campaign():
+    """`goal_promotions: null` means NO internal goal, however many promotions land.
+
+    **The user's decision, 2026-12-08.** A four-hour pre-production run is spent on label
+    volume and cost models; at `goal_promotions: 1` the first trained promotion sets
+    `res.terminate` on the same cycle it lands, and the nodes go back with the corpus barely
+    started. What ends such a campaign is the allocation, AuCaM's per-workflow spending
+    limits, and `_scorer_is_gone` -- and that last one is NOT removed by this, because an arm
+    with no scorer has nothing a further launch can do (asteer item 175).
+    """
+    policy = asd_controller.AsdPolicy()
+    assert policy.goal_promotions is None, "the shipped default is no internal goal"
+
+    controller = asd_controller.AsdController(policy)
+    assert controller.is_goal_reached() is False
+    controller.promotions = 7
+    assert controller.is_goal_reached() is False, (
+        "seven promotions and still no goal: `None` is the absence of one")
+
+    # The knob still WORKS, which is why it is kept rather than deleted -- and
+    # `campaign_smoke.yaml` is the shipped config that exercises it.
+    bounded = asd_controller.AsdController(asd_controller.AsdPolicy(goal_promotions=2))
+    bounded.promotions = 1
+    assert bounded.is_goal_reached() is False
+    bounded.promotions = 2
+    assert bounded.is_goal_reached() is True
+
+
+def test_goal_promotions_zero_is_not_how_no_end_is_spelled():
+    """`0` reads *already reached*, which is the opposite of what it looks like it says.
+
+    Written as its own test because this is the one way to get the decision exactly backwards
+    while believing it was taken: `is_goal_reached` is `>=`, so a campaign declaring zero
+    terminates on its first cycle having promoted nothing.
+    """
+    zero = asd_controller.AsdController(asd_controller.AsdPolicy(goal_promotions=0))
+    assert zero.promotions == 0
+    assert zero.is_goal_reached() is True
+
+
+def test_the_two_production_configs_declare_no_internal_goal_and_the_smoke_keeps_one():
+    """Read off the shipped files, because the decision lives in them and not in a default.
+
+    The shakedown follows production deliberately: *when to stop* is one of the three things a
+    shakedown is permitted to change, but the only end an hour has ever met here is the wall,
+    so matching production means the rehearsal rehearses the real end.
+    """
+    configs = ASD / "campaign_configs"
+    for name in ("campaign.yaml", "campaign_shakedown.yaml"):
+        cfg = yaml.safe_load((configs / name).read_text())
+        assert cfg["policy"]["goal_promotions"] is None, name
+        # And it LOADS: a null has to survive into the dataclass, not merely into the dict.
+        policy = asd_controller.AsdPolicy(**cfg["policy"])
+        assert asd_controller.AsdController(policy).is_goal_reached() is False
+
+    smoke = yaml.safe_load((configs / "campaign_smoke.yaml").read_text())
+    assert smoke["policy"]["goal_promotions"] == 1, (
+        "the smoke keeps a real value so the knob has a shipped caller")
+
+
+
 # ── The promotion comparison, in the score's own direction ───────────────────
 
 

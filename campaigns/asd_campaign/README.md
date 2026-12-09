@@ -219,10 +219,16 @@ and nothing for `delta_sbatch.sh` to decide.
    thing to model it on. Then `apply_model()` sets the weights parameter and the loop closes
    for real. Note that the three surrogates are a *different* question: they are scorers, and
    B and C already have trainers.
-3. **`goal_promotions` is the only internal end**, and it ends this campaign at its first
-   promotion — cycle 1 whenever a version is already published. That is wrong about what the
-   campaign is for, since its other product is the corpus the surrogates train on. asteer
-   backlog 131, `needs decision`.
+3. ~~**`goal_promotions` is the only internal end**, and it ends this campaign at its first
+   promotion — cycle 1 whenever a version is already published.~~ **DECIDED AND FIXED
+   2026-12-08** (asteer backlog 131, the user's decision): **the allocation ends this campaign
+   and nothing else does.** `goal_promotions` is `int | None` and both production configs
+   declare `null`; `campaign_smoke.yaml` keeps `1`, so the knob has a shipped caller. The
+   paragraph above was right about what the campaign is for — its other product is the corpus
+   the surrogates train on, and a run that stops at its first promotion stops producing that
+   too. **`null` and not `0`**: `is_goal_reached` is `>=`, so zero reads *already reached*.
+   What still ends it from the inside is `_scorer_is_gone` (backlog 175), which is a different
+   claim and is untouched.
 4. **The effect-size rule cannot fire** while `PromotionBars.min_effect_size` is `None` and
    nothing has measured the noise floor it is waiting for. The handler refuses rather than
    promoting blind (`effect_floor_undeclared`), which makes the missing measurement visible

@@ -21,6 +21,9 @@ label_input_param: ""
 score_key: progress
 policy:
   design_in_flight: 2
+  # KEPT AT 1, deliberately (asteer item 131): the two production configs read `null` because
+  # the allocation ends them, and a knob no shipped config exercises is one nothing tests
+  # against a real file. The smoke is a fast mock harness whose point IS a quick end.
   goal_promotions: 1
 # The retired keys and the `rome:` block are gone with the training round (backlog 127).
 promotion: {model_id: pocket_preorg}

@@ -259,7 +259,11 @@ score_composite:
 policy:
   # ~~3~~ -> 1: one design launch at a time, so its labels get the node. Shakedown only.
   design_in_flight: 1
-  goal_promotions: 1
+  # Follows production to `null` (asteer item 131). It is permitted to differ -- *when to stop*
+  # is one of the three things a shakedown may change -- but the only end an hour has ever met
+  # here is the wall, so the knob was doing nothing, and matching production means the
+  # rehearsal rehearses the real end.
+  goal_promotions: null
   # ~~8~~ -> 2: the round REQUEST is a link being shaken down and 8 is out of reach in an
   # hour. A round fired at 2 labels says the request path works and nothing else.
   min_labels_per_round: 2

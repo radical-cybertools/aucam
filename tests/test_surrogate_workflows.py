@@ -371,7 +371,22 @@ def test_the_example_is_found_and_put_on_the_path():
 
 
 def test_a_missing_checkout_names_the_directories_it_looked_in(tmp_path, monkeypatch):
+    """`rome_example_dir` raises here rather than at import, naming where it looked.
+
+    **BOTH variables have to go, and for a day only one did** (asteer item 173). Backlog 148's
+    fix gave `rome_example_dir` a `$ROME_DIR` branch -- correctly, because nothing in the five
+    checkouts exports `ASD_ROME_ROOT` -- and `delta_env_setup.sh:115`-`:118` exports `ROME_DIR`,
+    so in the shell a campaign actually gets the "missing" checkout is never missing and this
+    test failed. Measured both ways on `dt-login01`: 1 failed with the variable, 1 passed under
+    `env -u ROME_DIR`. **`campaign_manager`'s `0 failed` floor is supposed to be a property of
+    the code, not of whether somebody sourced the environment**, and the claim that it was --
+    *"the one suite of the four whose result does not depend on the shell"* -- was TRUE when it
+    was written, two days before that branch existed.
+
+    The same fix IMPRESS's `tests/conftest.py` already took for the thread-cap keys.
+    """
     monkeypatch.delenv("ASD_ROME_ROOT", raising=False)
+    monkeypatch.delenv("ROME_DIR", raising=False)
     monkeypatch.setenv("WORK_DIR", str(tmp_path))
     monkeypatch.setattr(asd_workflows, "__file__", str(tmp_path / "a" / "b" / "c" / "w.py"))
     with pytest.raises(FileNotFoundError, match="set \\$ASD_ROME_ROOT"):

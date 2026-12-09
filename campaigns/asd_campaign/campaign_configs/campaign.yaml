@@ -218,7 +218,15 @@ score_composite:
 # The controller (controller.AsdPolicy).
 policy:
   design_in_flight: 3
-  goal_promotions: 1
+  # ~~1~~ -> null, 2026-12-08 by the user's decision (asteer item 131): **the allocation ends
+  # this campaign and nothing else does.** At 1, `is_goal_reached()` fires on the cycle of the
+  # first trained promotion and the nodes go back with the corpus barely started -- which is
+  # the opposite of what a pre-production run is spent on. The remaining ends are the wall,
+  # AuCaM's per-workflow `spending_limit`s above, and `_scorer_is_gone` (item 175), and that
+  # last one is NOT removed by this: an arm with no scorer has nothing a further launch can do.
+  #
+  # **`null` and not `0`**: `is_goal_reached` is `>=`, so zero reads *already reached*.
+  goal_promotions: null
 # ~~min_records, trial_n, target_score, promote_margin, max_train_launches~~ and the whole
 # ~~rome:~~ block -- removed 2026-12-02 by backlog 127. They sized a training round and a
 # trial this campaign no longer runs, and `AsdPolicy` no longer declares them, so a config
