@@ -105,7 +105,6 @@ Four arms, the same targets, learners and capacity (6 cpus):
 |---|---|
 | **parallel** | ROSE alone: a `ParallelActiveLearner` per target, one learner per strategy, on an equal static 2 cpus per target (the best static split), stopped as soon as one converges — ROSE doing everything it can |
 | **controller** / **bandit** / **both** | AuCaM steering single ROSE learners across all three targets |
-| **oracle** | ROSE told the answer in advance: per target, only the strategy that is best in hindsight, on all 2 of its cpus. Not a competitor — nobody knows that before running — but the bound on what any campaign could reach |
 
 Every arm's surrogates are scored by the same validation; a target counts
 as delivered only if its surrogate passes. Repeat *i* uses seed *i* in every
@@ -118,17 +117,17 @@ labelled, so every arm sees the same measurements for the same learner.
 Five repeats of each arm, mean ± one standard deviation
 (`python summarize_results.py`):
 
-| | ROSE alone | controller | bandit | **both** | *oracle (bound)* |
-|---|---|---|---|---|---|
-| targets delivered | 15/15 | 15/15 | 15/15 | 15/15 | *15/15* |
-| time to all three, s | 58 ± 2 | 39 ± 5 (−33%) | 40 ± 8 (−31%) | **35 ± 6 (−40%)** | *26* |
-| cpu-hours | 0.083 ± 0.002 | 0.052 ± 0.004 (−37%) | 0.058 ± 0.011 (−30%) | **0.047 ± 0.005 (−43%)** | *0.031* |
-| simulations | 876 ± 22 | 621 ± 26 | 663 ± 72 | **597 ± 42** | *310* |
+| | ROSE alone | controller | bandit | **both** |
+|---|---|---|---|---|
+| targets delivered | 15/15 | 15/15 | 15/15 | 15/15 |
+| time to all three, s | 58 ± 2 | 39 ± 5 (−33%) | 40 ± 8 (−31%) | **35 ± 6 (−40%)** |
+| cpu-hours | 0.083 ± 0.002 | 0.052 ± 0.004 (−37%) | 0.058 ± 0.011 (−30%) | **0.047 ± 0.005 (−43%)** |
+| simulations | 876 ± 22 | 621 ± 26 | 663 ± 72 | **597 ± 42** |
 
 Every AuCaM policy finished before ROSE alone in every repeat: its slowest
 run (47 s) is faster than ROSE's fastest (57 s). A sweep on a laptop with
 more cores gave the same picture (ROSE 57 s; controller 41, bandit 44, both
-35; oracle 26).
+35).
 
 - **The controller** saves the most compute on its own. After the first
   slice it kept one learner per target in every repeat: the one projected to
@@ -136,16 +135,11 @@ more cores gave the same picture (ROSE 57 s; controller 41, bandit 44, both
   `random` and `coverage`, which never get there. Their cpus went to the
   survivors.
 - **The bandit** is about as fast on its own (40 s against 39 s, within the
-  spread) without killing anything, but varies more from run to run: it puts the cpus where the error falls
-  fastest, so the best learner on each target runs big batches.
+  spread) without killing anything, but varies more from run to run: it puts
+  the cpus where the error falls fastest, so the best learner on each target
+  runs big batches.
 - **Both** combine: the controller removes the hopeless, the bandit
   concentrates the cpus on what is left — fastest and cheapest.
-- **Against the oracle**, ROSE not knowing the best strategy takes 58 s and
-  ROSE knowing it 26 s. AuCaM's `both` takes 35 s: it recovers 23 of those
-  32 seconds — about 70% of what knowing in advance is worth — by finding
-  out while it runs. The rest is the price of finding out: every strategy
-  gets a first slice, and slices are re-decided rather than run straight
-  through.
 
 ## Could ROSE do this itself?
 
@@ -232,14 +226,13 @@ ROSE alongside AuCaM:
 pip install -e /path/to/ROSE
 pip install matplotlib
 
-REPEATS=5 ./run_experiments.sh    # the four arms and the oracle, then the figure (~25 min)
+REPEATS=5 ./run_experiments.sh    # the four arms, then the figure (~20 min)
 python summarize_results.py       # the numbers above
 python plot_results.py            # redraw without re-running
 ```
 
 One arm on its own: `python run_campaign.py --mode parallel`, or
-`python run_campaign.py --policy controller` (or `bandit`, `both`), or
-`python run_campaign.py --mode oracle`.
+`python run_campaign.py --policy controller` (or `bandit`, `both`).
 
 Options: `--seed` (target order and noise; the same in every mode), `--name`,
 `--results-out` (this run's JSON), `--summary` (a file or directory; `''` to
