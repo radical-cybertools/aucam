@@ -10,7 +10,7 @@ decides when to stop.
 ```bash
 # Local dev — mock tools, finishes in seconds, no GPU needed
 export WORK_DIR=<your_work_dir>
-cd $WORK_DIR/campaign_manager/campaigns/impress_campaign
+cd $WORK_DIR/aucam/campaigns/impress_campaign
 
 python run_campaign.py \
     --spec $WORK_DIR/IMPRESS/agent/campaigns/mock-small-molecule-binding.yaml
