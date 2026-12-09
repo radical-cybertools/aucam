@@ -29,7 +29,43 @@ max_concurrent_workflows: 8
 # and the number would be aspirational rather than a setting.
 max_concurrency_per_workflow: 2
 # The campaign's own budget: what every workflow together may spend.
-spending: {gpu_hours: 40.0, cpu_hours: 200.0}
+#
+# **80.0, AND IT IS A RESERVATION CEILING RATHER THAN A SPEND GUARD** (asteer item 179; raised
+# from 40.0 on 2026-12-09 by the user's decision). AuCaM holds a running workflow against this
+# budget at its FULL spending limit, by design -- `_held_estimate` returns
+# `{**learned_cost, **limit}` (`src/aucam/campaign.py:1262`-`:1268`), set as in-flight for the
+# workflow's whole life (`:1296`-`:1300`), and a QUEUED candidate is held the same way
+# (`:1200`-`:1209`). So two designs and one label reserve 8+8+20 = 36, and at 40 nothing else
+# could ever start. Measured identically in two jobs: `in_flight_gpu_h=36.0000` against
+# `spent_gpu_h=0.8262` (job 25116081) and 0.3205 (job 25139314) -- 90-92% of the budget
+# accounted for with under 1% spent, the bandit offering NO ARM AT ALL on 64% of its
+# scheduling decisions in the healthy hour, and `gpu 2` and `gpu 3` at 0.00 across 358 samples
+# each. Two of four A100s dark for an hour.
+#
+# 80.0 is sized for FULL CONCURRENCY: `max_concurrency_per_workflow: 2` over design and label
+# is 8+8+20+20 = 56, plus headroom for a held queue entry.
+#
+# **Why raising THIS is safe, and why it is the right knob rather than the label limit.**
+#   - A four-hour allocation on four GPUs can PHYSICALLY spend 16 GPU-h. 40 was already 2.5x
+#     that, and measured spend was 4.19 in four hours and ~0.8 in one. This number has never
+#     bound on spend and cannot.
+#   - Nothing internal ends the campaign: `goal_promotions: null` makes `is_goal_reached`
+#     return False unconditionally (`controller.py:490`-`:498`), so THE WALL stops the run.
+#   - The per-workflow `spending_limit`s below are enforced per launch and are unchanged.
+#   - And the label limit CANNOT be lowered instead: `_narrow_budget` makes it the label
+#     campaign's own budget (`impress_a/integrations/aucam.py:257`), where an unseen pattern is
+#     capped at `budget.available(dim) * 0.10` (`impress_a/runtime/executor.py:913`;
+#     `provisional_budget_fraction = 0.10`, `impress_a/compose/interlock.py:51`). That cap
+#     reads the LABEL'S OWN LIMIT and never this budget, so with `md_label` declaring 1.8 the
+#     limit must stay >= 18 or item 138's admission refusal returns. Raising this budget is the
+#     only candidate fix that cannot break admission.
+#
+# Wanted side effect: `c_eff = exploration * sqrt(budget_remaining_fraction)`
+# (`src/aucam/scheduler.py:435`). At `budget_rem` 8% the bandit's exploration was pinned near
+# zero by reservation inflation; this restores the schedule it was designed with.
+#
+# `cpu_hours` UNCHANGED at 200.0: CPU never binds -- 16+16+8+8 = 48 at full concurrency.
+spending: {gpu_hours: 80.0, cpu_hours: 200.0}
 policy_interval_s: 5.0
 shutdown_timeout_s: 300.0
 # How often a workflow reports.  A caller's staleness bound is a multiple of it.
@@ -51,7 +87,15 @@ workflows:
     # Found 2026-12-02 while fixing the same defect on `label`, which is the only reason it was
     # found at all: nothing checks this for the design workflow, and E6 would have met it on
     # hardware. Recorded as backlog 138.
-    spending_limit: {gpu_hours: 8.0, cpu_hours: 8.0}
+    # **`cpu_hours` 8.0 -> 16.0 on 2026-12-09, because 8.0 WAS A SECRET 1-HOUR WALL** (asteer
+    # item 180). With `cpus: 8`, an ESTIMATED charge of `resources x time` crosses a cpu_hours
+    # limit of L after L/8 hours, so 8.0 cancelled a non-reporting design at 3604 s while the
+    # `max_wall_time_s` declared below said 7200. Two designs died that way in job 25116081
+    # (`cpu_hours=8.009 > 8`) while two others, which reported their own usage, ran the full
+    # 7200. Same config, two walls 2x apart, decided by whether the workflow self-reports.
+    # 16.0 = 7200/3600 x 8 cpus, so the wall below is now the only bound -- the relationship
+    # `train_pocket_preorg` already had (2100 s x 8 = 4.67 under its declared 5.0).
+    spending_limit: {gpu_hours: 8.0, cpu_hours: 16.0}
     resources: {cpus: 8, gpus: 1}
     max_wall_time_s: 7200
   label:
@@ -69,7 +113,23 @@ workflows:
     # This probe hit the identical trap on the way to measuring the number, and lost an A100
     # allocation to it (job 24877098, refused `8.100 > 2.000`). `validate_label_wiring` now
     # checks the factor of ten and not just the comparison.
-    spending_limit: {gpu_hours: 20.0, cpu_hours: 4.0}
+    # **`cpu_hours` 4.0 -> 8.0 on 2026-12-09, because 4.0 MADE `max_wall_time_s` UNREACHABLE**
+    # (asteer item 180). 4.0 / 8 cpus = 30 minutes of wall for a label that does not report its
+    # own usage, against the 3600 s declared below -- so the declared wall could never be
+    # reached and nobody could see that from the config. Two labels were cancelled at exactly
+    # 1802 s in job 25116081. 8.0 = 3600/3600 x 8 cpus, so the two numbers now agree.
+    #
+    # **THE CASE THIS UNBLOCKS HAS NOT RUN YET, which is the point of fixing it now**: a 5 ns
+    # production label is 3 x (5+5) ns and needs 40-66 min of wall at the measured 765-1097
+    # ns/day, so at a 30-minute effective cap IT COULD NEVER COMPLETE. The observed cost so far
+    # is zero -- 25116081's two cancellations were item 183's hang (both labels wrote no task
+    # rows at all) and job 25139314 fired no limit line -- so this is a trap removed before it
+    # is paid for, not a regression repaired.
+    #
+    # `gpu_hours` UNCHANGED at 20.0: it is the admission interlock's number, not a cost. See
+    # `spending` at the head of this file for why it cannot be lowered while md_label declares
+    # 1.8.
+    spending_limit: {gpu_hours: 20.0, cpu_hours: 8.0}
     resources: {cpus: 8, gpus: 1}
     max_wall_time_s: 3600
   # ~~train~~ -- gone with the LigandMPNN round (127, D1). ~~THREE SURROGATE WORKFLOWS take
@@ -227,6 +287,29 @@ policy:
   #
   # **`null` and not `0`**: `is_goal_reached` is `>=`, so zero reads *already reached*.
   goal_promotions: null
+  # **3, AND IT IS DECLARED HERE FOR THE FIRST TIME** (asteer item 181, the user's decision
+  # 2026-12-09). This file never set it, so production ran on `AsdPolicy`'s default of 8
+  # (`controller.py:100`) while `campaign_shakedown.yaml` sets 2 -- **so the round path
+  # production runs has never once executed**, and a shakedown that fires rounds was never
+  # evidence that production would.
+  #
+  # **8 is not reachable across legs, which is the part that is not obvious.**
+  # `self.labels_written = 0` at `controller.py:210` and it is restored from NOWHERE -- no
+  # checkpoint, no carry-over -- so 8 requires ONE ALLOCATION to write 8 scored labels. The
+  # label CORPUS is cumulative; this counter is not. Job 25139314 wrote 3 scored labels in an
+  # hour, so 8 needs ~2.7 h of healthy running and a one-hour shakedown can never test it.
+  #
+  # **What a round asked at 3 will NOT do, so the result cannot be read generously: fit a
+  # model.** `ready_to_train` is `unconsumed_count >= min_samples` with `min_samples: 20` for
+  # `pocket_preorg` (`ROME/rome/data.py:324`-`:326`, and the `surrogates` block below), and the
+  # wrapper independently early-returns when the holdout is under its own floor of 4
+  # (`preorg_train_wrapper.py:227`-`:233`), which needs 20 molecules at `holdout_fraction:
+  # 0.2`. The cumulative store holds 5. The expected outcome is a DECLINED round that publishes
+  # a manifest carrying its reason -- which is still new ground, because it puts a trained (if
+  # unvalidated) version in front of the gate for the first time, where the gate has only ever
+  # judged the flat prior (item 164). `no_heldout_metrics` or `holdout_too_small` is the CORRECT
+  # answer here, and a promotion would be a defect.
+  min_labels_per_round: 3
 # ~~min_records, trial_n, target_score, promote_margin, max_train_launches~~ and the whole
 # ~~rome:~~ block -- removed 2026-12-02 by backlog 127. They sized a training round and a
 # trial this campaign no longer runs, and `AsdPolicy` no longer declares them, so a config
