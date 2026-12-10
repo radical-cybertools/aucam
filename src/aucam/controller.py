@@ -210,13 +210,15 @@ class PolicyResult:
     cancel_queued: dict[str, int] | None = None
     goals: list[Goal] = field(default_factory=list)
     remove_goals: list[str] = field(default_factory=list)
-    # Messages to running workflows (WorkflowMessage), e.g. a new model.
-    messages: list[WorkflowMessage] = field(default_factory=list)
     #: Why a workflow in ``decisions`` is being stopped, by workflow id.  It
     #: reaches the log, ``WorkflowResult.reason`` and the campaign summary, so
     #: a run that ended early says why without the controller keeping its own
     #: record.
     reasons: dict[str, str] = field(default_factory=dict)
+    # OURS, and last on purpose (CONTRIBUTING.md): a field inserted mid-struct
+    # reports `CHANGED field_order` and breaks positional construction.
+    # Messages to running workflows (WorkflowMessage), e.g. a new model.
+    messages: list[WorkflowMessage] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

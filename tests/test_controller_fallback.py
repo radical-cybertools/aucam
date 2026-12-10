@@ -184,7 +184,11 @@ def test_a_cycle_that_raises_is_skipped_and_the_campaign_goes_on(monkeypatch, ca
         out = _go(_spec_with(CampaignController(launch=["quick"], goal_type="quick", goal_n=5)))
     assert out.goal_reached
     assert out.cycle_errors == 2
-    assert "policy cycle raised ConnectionError: backend hiccup" in caplog.text
+    # The message carries upstream's "policy cycle failed (N so far)" phrasing as
+    # well as ours since the 2026-12-09 merge, so that
+    # tests/test_report_validation.py (upstream's) needs no fork-local edit. The
+    # exception's type and message are the half this test cares about.
+    assert "policy cycle failed (1 so far): ConnectionError: backend hiccup" in caplog.text
     assert "cycle_errors=2" in caplog.text  # SUMMARY line
 
 

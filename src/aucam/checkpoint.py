@@ -139,8 +139,6 @@ class CampaignCheckpoint:
     # controller made while it ran), and the scheduling policy's and the
     # controller's own state (state() / restore(); JSON-serializable).
     goals: list[dict] | None = None
-    # Sticky message values per workflow type ({type: {name: payload}}).
-    sticky_messages: dict[str, dict] = field(default_factory=dict)
     # [min, max] per metric over successful workflows, for goals (None: none).
     metric_range: dict[str, list[float]] | None = None
     # The same per workflow type, for a goal that names the types it counts.
@@ -153,6 +151,11 @@ class CampaignCheckpoint:
     # Last, so existing positional construction keeps working.
     finished: bool = False
     exit_reason: str | None = None
+    # OURS, and last for the same reason upstream put `finished`/`exit_reason` last:
+    # a field inserted mid-struct reports `CHANGED field_order` and breaks every
+    # caller constructing this positionally (CONTRIBUTING.md).
+    # Sticky message values per workflow type ({type: {name: payload}}).
+    sticky_messages: dict[str, dict] = field(default_factory=dict)
 
 
 # ── Serialization ─────────────────────────────────────────────────────────────

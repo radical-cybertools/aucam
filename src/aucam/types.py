@@ -248,11 +248,6 @@ class CampaignOutcome:
     # Policy cycles where the controller's decide() or observe() failed or
     # timed out; AuCaM used its built-in rules for those cycles.
     controller_errors: int = 0
-    # Policy cycles that raised outside the controller's decide() / observe()
-    # (AuCaM skipped the rest of that cycle and went on).
-    cycle_errors: int = 0
-    # Messages delivered to running workflows (PolicyResult.messages).
-    messages_sent: int = 0
     # Model usage reported by the scheduling policy and controller
     # (take_usage()), e.g. {"llm_tokens": 5400}; charged to `spent` only if
     # the campaign limits that dimension or the object sets charge_usage.
@@ -271,3 +266,10 @@ class CampaignOutcome:
     failure_examples: dict[str, str] = field(default_factory=dict)
     # Of the completions, those the controller ended with FINISH, per type.
     finished: dict[str, int] = field(default_factory=dict)
+    # OURS, and last on purpose: a field inserted mid-struct reports
+    # `CHANGED field_order` and breaks positional construction (CONTRIBUTING.md).
+    # Policy cycles that raised outside the controller's decide() / observe()
+    # (AuCaM skipped the rest of that cycle and went on).
+    cycle_errors: int = 0
+    # Messages delivered to running workflows (PolicyResult.messages).
+    messages_sent: int = 0

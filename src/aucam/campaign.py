@@ -645,9 +645,16 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 # rest of this cycle, and try again at the next one.
                 self._cycle_errors += 1
                 self._cycle_failed = True
+                # Carries BOTH phrasings on purpose. "policy cycle failed (N so far)"
+                # is upstream's and `tests/test_report_validation.py` asserts it, so
+                # keeping it means that test needs no fork-local edit and will not
+                # re-conflict at the next merge; the exception's type and message are
+                # ours and are what made this line worth reading.
                 logger.error(
-                    "[POLICY-%s] policy cycle raised %s: %s — skipping the rest of this cycle",
+                    "[POLICY-%s] policy cycle failed (%d so far): %s: %s"
+                    " — skipping the rest of this cycle",
                     self.name,
+                    self._cycle_errors,
                     type(exc).__name__,
                     exc,
                     exc_info=self._consecutive_errors == 0,  # traceback once per streak

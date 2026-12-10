@@ -11,6 +11,7 @@
     "--metrics",
     "--score"
    ],
+   "messages": [],
    "signal": [],
    "wait-resume": [
     "--interval"
@@ -759,7 +760,8 @@
    "policy_state",
    "controller_state",
    "finished",
-   "exit_reason"
+   "exit_reason",
+   "sticky_messages"
   ],
   "fields": {
    "active": "<factory>",
@@ -790,6 +792,7 @@
    "resource_cancels": "0",
    "spent": "<factory>",
    "stale_cancels": "0",
+   "sticky_messages": "<factory>",
    "type_cost_stats": "<factory>",
    "type_raised": "<factory>",
    "type_resource_stats": "<factory>",
@@ -1042,7 +1045,7 @@
     "name": "self"
    },
    {
-    "annotation": "Any",
+    "annotation": "Any | list[Any]",
     "default": "None",
     "kind": "POSITIONAL_OR_KEYWORD",
     "name": "backend"
@@ -1058,6 +1061,12 @@
     "default": "None",
     "kind": "POSITIONAL_OR_KEYWORD",
     "name": "telemetry_checkpoint_dir"
+   },
+   {
+    "annotation": "Any",
+    "default": "None",
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "flow"
    },
    {
     "annotation": "bool",
@@ -1121,7 +1130,9 @@
    "report_issues",
    "goals_without_data",
    "failure_examples",
-   "finished"
+   "finished",
+   "cycle_errors",
+   "messages_sent"
   ],
   "fields": {
    "budget_cancels": "0",
@@ -1129,6 +1140,7 @@
    "cancelled": "<required>",
    "completed": "<required>",
    "controller_errors": "0",
+   "cycle_errors": "0",
    "elapsed_s": "<required>",
    "exit_reason": "'unknown'",
    "failed": "<required>",
@@ -1137,6 +1149,7 @@
    "goal_reached": "<required>",
    "goals": "<factory>",
    "goals_without_data": "<factory>",
+   "messages_sent": "0",
    "model_usage": "<factory>",
    "report_issues": "<factory>",
    "resource_cancels": "0",
@@ -1170,7 +1183,8 @@
    "idle_exit_s",
    "learn_from_last_run",
    "max_consecutive_failures",
-   "summary_path"
+   "summary_path",
+   "max_consecutive_errors"
   ],
   "fields": {
    "age_threshold_s": "300.0",
@@ -1183,6 +1197,7 @@
    "dependencies": "[]",
    "idle_exit_s": "'auto'",
    "learn_from_last_run": "False",
+   "max_consecutive_errors": "5",
    "max_consecutive_failures": "None",
    "max_queue_depth": "50",
    "min_cost_samples": "3",
@@ -1426,6 +1441,29 @@
       "default": null,
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "wf_id"
+     }
+    ]
+   },
+   "send_message": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     },
+     {
+      "annotation": "dict",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "message"
      }
     ]
    },
@@ -1865,6 +1903,29 @@
      }
     ]
    },
+   "send_message": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     },
+     {
+      "annotation": "dict",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "message"
+     }
+    ]
+   },
    "sync_get_report": {
     "kind": "method",
     "params": [
@@ -1902,6 +1963,43 @@
       "default": null,
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "decision"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.Message": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "name",
+   "payload",
+   "seq",
+   "sent_at"
+  ],
+  "fields": {
+   "name": "<required>",
+   "payload": "None",
+   "sent_at": "0.0",
+   "seq": "0"
+  },
+  "kind": "class",
+  "methods": {
+   "from_dict": {
+    "kind": "classmethod",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cls"
+     },
+     {
+      "annotation": "dict",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "d"
      }
     ]
    }
@@ -1947,13 +2045,15 @@
    "cancel_queued",
    "goals",
    "remove_goals",
-   "reasons"
+   "reasons",
+   "messages"
   ],
   "fields": {
    "cancel_queued": "None",
    "decisions": "<factory>",
    "goals": "<factory>",
    "launch_requests": "<factory>",
+   "messages": "<factory>",
    "reasons": "<factory>",
    "remove_goals": "<factory>",
    "terminate": "False"
@@ -2111,6 +2211,29 @@
      }
     ]
    },
+   "send_message": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     },
+     {
+      "annotation": "dict",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "message"
+     }
+    ]
+   },
    "write_signal": {
     "kind": "method",
     "params": [
@@ -2188,6 +2311,17 @@
       "default": "0",
       "kind": "KEYWORD_ONLY",
       "name": "iteration"
+     }
+    ]
+   },
+   "messages": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
      }
     ]
    },
@@ -2499,6 +2633,29 @@
       "default": null,
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "wf_id"
+     }
+    ]
+   },
+   "send_message": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     },
+     {
+      "annotation": "dict",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "message"
      }
     ]
    },
@@ -2893,6 +3050,25 @@
   "kind": "class",
   "methods": {}
  },
+ "aucam.WorkflowMessage": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "to",
+   "name",
+   "payload",
+   "sticky"
+  ],
+  "fields": {
+   "name": "<required>",
+   "payload": "None",
+   "sticky": "False",
+   "to": "<required>"
+  },
+  "kind": "class",
+  "methods": {}
+ },
  "aucam.WorkflowQueue": {
   "bases": [
    "object"
@@ -3119,6 +3295,17 @@
       "default": "0",
       "kind": "KEYWORD_ONLY",
       "name": "iteration"
+     }
+    ]
+   },
+   "messages": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
      }
     ]
    },
@@ -3350,6 +3537,17 @@
       "default": "0",
       "kind": "KEYWORD_ONLY",
       "name": "iteration"
+     }
+    ]
+   },
+   "messages": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
      }
     ]
    },
