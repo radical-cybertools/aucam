@@ -947,6 +947,60 @@ def read_label_spreads(label_dir: str) -> dict[str, dict[str, Any]]:
             if isinstance(entry, dict) and "value" in entry}
 
 
+def read_label_protocol_ns(label_dir: str) -> dict[str, float] | None:
+    """The MD leg length per leg, off the same `md_label.json` the spreads come from.
+
+    **Backlog 186 step 4, and `protocol` is why this exists.** `LabelRecord.protocol` holds a
+    mutable PATH -- `campaigns/asd-labels-md-shakedown.yaml` -- byte-identical on a 1 ns record
+    and a 5 ns one, so a pooled corpus could not prove its own commensurability and this
+    project's rule is that a corpus mixing the two is not a corpus. The number was only ever
+    beside the run, in `md_label.json`'s `ns_per_leg`, so proving it needed a probe AND a
+    surviving run root.
+
+    **`None` means NOT RECORDED and is never silently 1 ns.** A mock chain writes no artifact
+    and an older run root may be gone; a record that cannot prove its protocol must say so,
+    because the alternative -- defaulting -- is exactly how a 5 ns label would enter a 1 ns
+    corpus unnoticed. Same discovery rules as `read_label_spreads`: more than one artifact
+    refuses rather than picks.
+    """
+    if not label_dir:
+        return None
+    try:
+        found = sorted(Path(label_dir).rglob(MD_ARTIFACT))
+    except OSError as exc:
+        log.warning("label: could not search %s for %s: %s", label_dir, MD_ARTIFACT, exc)
+        return None
+    if len(found) != 1:
+        if found:
+            log.warning(
+                "label: %d %s artifacts under %s -- refusing to pick a leg length, so the "
+                "record will say the protocol is unrecorded rather than guess it",
+                len(found), MD_ARTIFACT, label_dir,
+            )
+        return None
+    try:
+        payload = json.loads(found[0].read_text())
+    except (OSError, ValueError) as exc:
+        log.warning("label: could not read %s: %s", found[0], exc)
+        return None
+    raw = payload.get("ns_per_leg")
+    if not isinstance(raw, dict) or not raw:
+        log.warning("label: %s carries no `ns_per_leg`; the record will say unrecorded", found[0])
+        return None
+    out: dict[str, float] = {}
+    for leg, ns in raw.items():
+        try:
+            val = float(ns)
+        except (TypeError, ValueError):
+            log.warning("label: %s has a non-numeric ns for leg %r; unrecorded", found[0], leg)
+            return None
+        if val <= 0:
+            log.warning("label: %s reports ns=%r for leg %r; unrecorded", found[0], ns, leg)
+            return None
+        out[str(leg)] = val
+    return out
+
+
 def _spread_for(metric: str, value: float,
                 spreads: dict[str, dict[str, Any]]) -> tuple[float | None, int, str]:
     """`(sigma, replicates, reason)` for one metric, or no sigma and why not.
@@ -1003,6 +1057,7 @@ def write_label_records(
     sequence: str = "",
     scaffold: str = "",
     spreads: dict[str, dict[str, Any]] | None = None,
+    protocol_ns: dict[str, float] | None = None,
 ) -> list[dict[str, Any]]:
     """Every measured quantity in `best` that has a property to supersede, as `LabelRecord`s.
 
@@ -1123,6 +1178,9 @@ def write_label_records(
             replicates=replicates,
             protocol=protocol,
             source_job_id=source_job_id or None,
+            # Backlog 186 step 4: the leg length ON the record, because `protocol` above is a
+            # path that cannot tell 1 ns from 5 ns. `None` is "unrecorded", never "assume 1 ns".
+            ns_per_leg=protocol_ns,
             metadata={
                 "label_dir": label_dir,
                 "reported_as": metric,
@@ -1311,6 +1369,10 @@ def make_label_block(
                     # the sigma never reaches a digest: `as_task_result` reports it beside the
                     # metrics on purpose, and only metrics become node properties.
                     spreads=read_label_spreads(str(Path(run_root) / spec.campaign_id)),
+                    # Backlog 186 step 4, off the SAME artifact and the same path as the
+                    # spreads above -- not off `label_dir`, which is a different directory.
+                    protocol_ns=read_label_protocol_ns(
+                        str(Path(run_root) / spec.campaign_id)),
                 )
                 log.info("label: wrote %d LabelRecord(s) to %s",
                          len(extra["labels"]), label_store)
