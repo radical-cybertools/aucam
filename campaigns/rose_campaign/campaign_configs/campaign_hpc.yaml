@@ -1,95 +1,145 @@
 # ROSE campaign — Delta (NSF ACCESS) defaults.
 #
-# Launched by delta_sbatch.sh (run_campaign.py --hpc --engine dragon).  The
-# same campaign as campaign.yaml, so a result on Delta reads against one on a
-# laptop; the learners' state goes to $ROSE_RUN_DIR, on a filesystem every
-# compute node can see.
+# Launched by delta_sbatch.sh (--hpc --engine dragon).  The same campaign
+# as campaign.yaml, so a result on Delta reads against one on a laptop; the
+# learners' state goes to $ROSE_RUN_DIR, on a filesystem every compute node
+# can see.
 #
-# Three surrogates to deliver on one allocation, built by ROSE active
-# learners on mock learning curves (mock_learner.py).
+# Six surrogates to deliver on one allocation, built by ROSE active learners
+# on mock learning curves (mock_learner.py).  Read by both run_campaign.py
+# (AuCaM) and run_rose_baseline.py (ROSE alone).
 
-# The targets, and how each strategy learns each one: iterations to reach the
-# bar at batch 10 (one cpu), or null if its error levels off above the bar
-# (floor).  No strategy is the best everywhere, and on the steep target two
-# of the three never get there — the pattern scikit-learn k-NN learners show
-# on these responses (see the README).
+# The targets, and how each of six strategies learns each one (see
+# mock_learner.py): iterations to reach the bar at batch 10 (one cpu),
+# before stalls, or null if its error levels off above the bar (floor).
+# Every target has, in a different order of strategies:
+#   two that get there — in 20 and 32 iterations at batch 10;
+#   two hopeless ones, levelling off at 1.5x and 2x the bar;
+#   two deceptive ones: faster than the best at first (pace 0.5), then they
+#   level off at 1.2x and 1.3x the bar.
+# Nobody knows in advance which strategy plays which part on which target.
+# A large workload on purpose: 36 learners, two in three of them useless,
+# too many to give each its fair cpus, so the campaign has to choose.
 targets:
   - name: smooth
     mse_threshold: 0.0005
     curves:
-      random:      {iterations_to_bar: 6,  floor: 0.0001}
-      coverage:    {iterations_to_bar: 9,  floor: 0.0001}
-      uncertainty: {iterations_to_bar: 14, floor: 0.0002}
+      random:      {iterations_to_bar: null, floor: 0.00075}
+      coverage:    {iterations_to_bar: null, floor: 0.001}
+      uncertainty: {iterations_to_bar: null, floor: 0.0006, pace: 0.5, shape: 0.8}
+      greedy:      {iterations_to_bar: null, floor: 0.00065, pace: 0.5, shape: 0.8}
+      qbc:         {iterations_to_bar: 20,   floor: 0.0001}
+      hybrid:      {iterations_to_bar: 32,   floor: 0.0001}
   - name: front
     mse_threshold: 0.0005
     curves:
-      random:      {iterations_to_bar: 12, floor: 0.00015}
-      coverage:    {iterations_to_bar: 18, floor: 0.0002}
-      uncertainty: {iterations_to_bar: 7,  floor: 0.0001}
+      random:      {iterations_to_bar: null, floor: 0.00065, pace: 0.5, shape: 0.8}
+      coverage:    {iterations_to_bar: null, floor: 0.0006, pace: 0.5, shape: 0.8}
+      uncertainty: {iterations_to_bar: 32,   floor: 0.0001}
+      greedy:      {iterations_to_bar: null, floor: 0.001}
+      qbc:         {iterations_to_bar: 20,   floor: 0.0001}
+      hybrid:      {iterations_to_bar: null, floor: 0.00075}
   - name: steep
     mse_threshold: 0.00025
     curves:
-      random:      {iterations_to_bar: null, floor: 0.0006}
-      coverage:    {iterations_to_bar: null, floor: 0.0004}
-      uncertainty: {iterations_to_bar: 7,    floor: 0.00005}
+      random:      {iterations_to_bar: null, floor: 0.000375}
+      coverage:    {iterations_to_bar: null, floor: 0.0005}
+      uncertainty: {iterations_to_bar: 20,   floor: 5e-05}
+      greedy:      {iterations_to_bar: null, floor: 0.0003, pace: 0.5, shape: 0.8}
+      qbc:         {iterations_to_bar: null, floor: 0.000325, pace: 0.5, shape: 0.8}
+      hybrid:      {iterations_to_bar: 32,   floor: 5e-05}
+  - name: wake
+    mse_threshold: 0.0005
+    curves:
+      random:      {iterations_to_bar: null, floor: 0.0006, pace: 0.5, shape: 0.8}
+      coverage:    {iterations_to_bar: null, floor: 0.00065, pace: 0.5, shape: 0.8}
+      uncertainty: {iterations_to_bar: null, floor: 0.001}
+      greedy:      {iterations_to_bar: 32,   floor: 0.0001}
+      qbc:         {iterations_to_bar: null, floor: 0.00075}
+      hybrid:      {iterations_to_bar: 20,   floor: 0.0001}
+  - name: shock
+    mse_threshold: 0.0005
+    curves:
+      random:      {iterations_to_bar: null, floor: 0.0006, pace: 0.5, shape: 0.8}
+      coverage:    {iterations_to_bar: null, floor: 0.00065, pace: 0.5, shape: 0.8}
+      uncertainty: {iterations_to_bar: null, floor: 0.00075}
+      greedy:      {iterations_to_bar: 20,   floor: 0.0001}
+      qbc:         {iterations_to_bar: 32,   floor: 0.0001}
+      hybrid:      {iterations_to_bar: null, floor: 0.001}
+  - name: plume
+    mse_threshold: 0.00025
+    curves:
+      random:      {iterations_to_bar: null, floor: 0.0005}
+      coverage:    {iterations_to_bar: 32,   floor: 5e-05}
+      uncertainty: {iterations_to_bar: null, floor: 0.000375}
+      greedy:      {iterations_to_bar: null, floor: 0.0003, pace: 0.5, shape: 0.8}
+      qbc:         {iterations_to_bar: 20,   floor: 5e-05}
+      hybrid:      {iterations_to_bar: null, floor: 0.000325, pace: 0.5, shape: 0.8}
 
-controller:                 # --mode campaign only; see controller.py
+controller:                 # run_campaign.py only; see controller.py
   # Each learner (a target and a strategy) runs in slices of this many
   # iterations; the last repeats.
   slice_iterations: [2, 3, 3]
-  # controller | bandit | both — who decides the cpus and who stops.
+  # controller | bandit | both — who sizes the slices and who stops learners.
   policy: both
-  # controller, both: once every learner on a target has run 2 iterations,
-  # kill those projected (from their improvement rate) to need more than 2×
-  # the simulations the best one needs to reach the bar.
-  kill_after: 2
-  kill_factor: 2.0
+  # controller, both: kill a learner once its curve has 6 points over a 3-fold
+  # growth of its data, if the floor it is levelling off at (fitted) is above
+  # 1.1x the bar: it will never get there.
+  kill_after: 6
+  kill_span: 3.0
+  kill_margin: 1.1
   seconds_per_iteration: 30   # a slice's spending limit: cpus × iterations × this
-  # After a failed validation, that learner's ROSE criterion is 0.8× the bar.
+  # After a failed validation, that learner's threshold is 0.8× what it was
+  # (run_rose_baseline.py does the same).
   stricter_after_failed_validation: 0.8
-  # AuCaM's bandit: UCB exploration constant, and the reward scale — a slice
-  # that covers the whole way to its bar in 1/30 cpu-hour scores 1 - 1/e.
+  # The bandit: UCB exploration constant, and the reward scale — a slice
+  # that covers half the way to its bar per 100 simulations scores 1 - 1/e.
   exploration: 0.5
-  reward_scale: 30.0
+  reward_scale: 0.5
+  # bandit, both: a target's cpus split between its learners by the bandit's
+  # rank, best first (normalised; the last weight repeats).
+  rank_weights: [0.6, 0.25, 0.1, 0.05]
 
 budget:
-  # The same for every arm.  The baselines give each target an equal 2 cpus
-  # for the whole run; the campaign moves them between learners and targets.
-  max_concurrent: 12
-  max_concurrency_per_workflow: 12
+  # The same for every arm.  ROSE alone gives each target an equal 2 cpus
+  # for as long as it runs; the campaign moves them between learners and targets.
+  max_concurrent: 48
+  max_concurrency_per_workflow: 48
   capacity:
-    cpus: 6
+    cpus: 12
   # A safety limit, the same for every arm, that no arm should reach.
   spending:
-    cpu_hours: 3.0
+    cpu_hours: 6.0
 
 rose:
   metric_name: mean_squared_error_mse
-  max_iter: 30              # per learner group in the baselines; slices are shorter
+  max_iter: 250             # per learner, for ROSE alone; slices are shorter
   n_labeled: 30             # points a learner starts with ...
   initial_mse: 0.008        # ... and its error then
   # An iteration simulates batch_per_cpu × cpus points side by side in
   # sim_seconds: more cpus, more data in the same time.
   batch_per_cpu: 10
   sim_seconds: 5.0
-  # Lognormal noise on ROSE's criterion reading.  At 0.03, 9% of learners that
-  # pass it fail validation — the one in ten the k-NN learners showed.
+  # Lognormal noise on ROSE's criterion reading: a learner can stop on a
+  # lucky pass, which validation then catches.
   criterion_noise: 0.03
-  plateau_slope: 1.5
-  strategies: [random, coverage, uncertainty]
-  seed: ~                   # the criterion's noise; ~ draws fresh
+  # Stalls: up to 2 per learner, 30-90 points each, starting in its first
+  # 250 points; drawn from the seed and the learner, the same in every arm.
+  stalls: 2
+  stall_length: [30, 90]
+  stall_within: 250
+  strategies: [random, coverage, uncertainty, greedy, qbc, hybrid]
+  seed: ~                   # the criterion's noise and the stalls; ~ draws fresh
   run_dir: "${ROSE_RUN_DIR}"
 
-workflows:
+workflows:                  # run_campaign.py only
   learner_resources:   {cpus: 1}
   learner_spending_limit: {cpu_hours: 0.3}
-  validator_resources: {cpus: 0.1}             # kept free so a validation never waits
+  validator_resources: {cpus: 0.1}             # from the cpus its converged slice frees
   validator_spending_limit: {cpu_hours: 0.01}
-  baseline_resources:  {cpus: 2}               # an equal share per target
-  baseline_spending_limit: {cpu_hours: 0.8}
   stale_timeout_s: 1800.0
 
 policy_interval_s: 1.0
 shutdown_timeout_s: 30.0
 checkpoint_dir: "${ROSE_RUN_DIR}/checkpoints"
-summary_path: "."   # the campaign summary is written here as <campaign>_summary.txt (~ = nowhere)
+summary_path: "summaries/"  # <campaign>_summary.txt, in this directory (~ = nowhere)

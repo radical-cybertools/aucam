@@ -1,9 +1,9 @@
-"""One figure, four panels, from the JSON written by run_campaign.py.
+"""One figure, four panels, from the JSON written by run_rose_baseline.py and run_campaign.py.
 
     ./run_experiments.sh          # produces results/*.json
     python plot_results.py        # produces figures/experiments.png
 
-Three ways to run the same campaign — the same targets, capacity, learners
+Four ways to run the same campaign — the same targets, capacity, learners
 and per-learner max_iter — compared on what they delivered and what it cost.
 A target counts as delivered only if the surrogate the arm returned for it
 passes the same validation in every arm.  Each bar is the mean over the
@@ -28,9 +28,9 @@ FIGS = HERE / "figures"
 
 #: The arms, in the order they are drawn: name, label, colour.
 ARMS = [
-    ("parallel", "ROSE\nstatic split,\nstop at first success", "#6250d6"),
+    ("rose", "ROSE alone\nstatic split", "#6250d6"),
     ("campaign-controller", "AuCaM\ncontroller\nkills", "#7fb2ea"),
-    ("campaign-bandit", "AuCaM\nbandit\nassigns cpus", "#4a94e0"),
+    ("campaign-bandit", "AuCaM\nbandit\nsizes", "#4a94e0"),
     ("campaign-both", "AuCaM\nbandit +\ncontroller", "#1f62b8"),
 ]
 
@@ -86,10 +86,30 @@ def simulations(run: dict) -> float:
     return float(sum(w.get("new_labels") or 0 for w in run.get("workflows", [])))
 
 
+def wasted(run: dict) -> float:
+    """Simulations run by learners that delivered nothing: every learner's,
+    minus those of the learner whose surrogate passed, per target."""
+    winners = {}
+    for e in run.get("events", []):
+        if e.get("event") == "validation" and e.get("passed"):
+            winners.setdefault(e["target"], e.get("strategy"))
+    useful = sum(
+        w.get("new_labels") or 0
+        for w in run.get("workflows", [])
+        if w.get("target") in winners and w.get("strategy") == winners[w["target"]]
+    )
+    return simulations(run) - useful
+
+
 PANELS = [
-    ("Targets delivered, validated", "of 3", delivered, "{:.1f}"),
+    ("Targets delivered, validated", "targets", delivered, "{:.1f}"),
     ("CPU-hours spent", "cpu-h", cpu_hours, "{:.3f}"),
-    ("Simulations run", "labelled points", simulations, "{:.0f}"),
+    (
+        "Simulations run",
+        "points labelled\n(hatched: by learners that delivered nothing)",
+        simulations,
+        "{:.0f}",
+    ),
     ("Time to all targets", "seconds", wall_seconds, "{:.0f}"),
 ]
 
@@ -107,6 +127,26 @@ def main() -> None:
             values = [fn(r) for r in runs[name]]
             m = statistics.fmean(values)
             sd = statistics.stdev(values) if len(values) > 1 else 0.0
+            if fn is simulations:
+                # Stacked: what the delivering learners ran, then the waste.
+                w = statistics.fmean(wasted(r) for r in runs[name])
+                ax.bar(x, m - w, 0.62, color=colour)
+                ax.bar(
+                    x,
+                    w,
+                    0.62,
+                    bottom=m - w,
+                    color=colour,
+                    alpha=0.35,
+                    hatch="//",
+                    edgecolor=colour,
+                    yerr=sd,
+                    capsize=4,
+                    ecolor="#333333",
+                )
+                ax.text(x, m + sd, " " + fmt.format(m), ha="center", va="bottom", fontsize=9)
+                ax.text(x, m - w / 2, f"{w:.0f}\nwasted", ha="center", va="center", fontsize=8)
+                continue
             ax.bar(x, m, 0.62, color=colour, yerr=sd, capsize=4, ecolor="#333333")
             ax.text(x, m + sd, " " + fmt.format(m), ha="center", va="bottom", fontsize=9)
         if fn is delivered:

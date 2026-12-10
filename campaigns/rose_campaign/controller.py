@@ -1,45 +1,41 @@
-"""Campaign controllers: the AuCaM campaign, and the bookkeeping the baselines share.
+"""The AuCaM campaign's controller.
 
-**The campaign** (``SliceController``) must deliver a validated surrogate for
-every target, as soon as possible, on one fixed capacity.  It runs one
-learner per (target, strategy) — nine — in **slices**: a slice is a short
-ROSE run of a few iterations, after which the learner ends and reports, and
-its next slice continues from its data.  A slice's cpus set its batch
-(``batch_per_cpu``): more cpus, more simulations per iteration, a lower error
-sooner.  Each open target's share of the cpus is the capacity over the
-targets still open, so a delivered target's cpus go to the others.  Between
-slices AuCaM decides who runs, how big, and who stops, by one of three
-policies (``controller.policy``):
+The campaign must deliver a validated surrogate for every target, as soon as
+possible, on one fixed capacity.  It runs one learner per (target, strategy)
+in **slices**: a short ROSE run of a few iterations, after which the learner
+ends and reports, and its next slice continues from its data.  A target's
+learners run their slices together, in **rounds**: the next round starts
+when all of them have finished, so the target's cpus are shared out at once
+and none sit idle.  A slice's cpus set its batch (``batch_per_cpu``): more
+cpus, more simulations per iteration.  Each open target's share is the
+capacity over the targets still open, so a delivered target's cpus go to
+the others.  Between rounds AuCaM
+decides how big each slice is and who stops, by one of three policies
+(``controller.policy``):
 
 * ``controller`` — every learner on a target gets an equal part of its
-  share, and **the controller kills** learners that are far behind.  Each
-  learner reports its improvement rate (decades of error per 100
-  simulations); once every learner on a target has run ``kill_after``
-  iterations, the controller projects from it how many simulations each
-  still needs to reach the bar, and kills those needing more than
-  ``kill_factor`` times the best projection.  A learner levelling off above
-  the bar projects to never and goes first.  The rest share the cpus.
-* ``bandit`` — after a first slice at an equal part of its target's share
-  (so the bandit has a result from every arm, gathered at once), every
-  learner asks for its target's whole share, far more than fits, and
-  **AuCaM's bandit** (``BanditSchedulingPolicy``) picks which
-  slices run: each (target, strategy) is an arm, rewarded by the share of
-  the way to its bar a slice covered per cpu-hour (``slice_reward``).
-  Nothing is killed; a poor learner just loses the race for cpus.
-* ``both`` — the bandit picks, and the controller kills.
+  share, and **the controller kills** the learners that will never reach
+  the bar.  It fits a power law with a floor to each learner's curve (best
+  error against points labelled); once a learner has ``kill_after`` points,
+  over a ``kill_span``-fold growth of its data, and the fitted floor is above
+  ``kill_margin`` × the bar, it is killed.  Never the last learner on a
+  target: killing cannot be undone, so it waits for that evidence.
+* ``bandit`` — **the bandit sizes the slices** (``RankedBanditPolicy``,
+  ranked_bandit.py).  After a round at equal parts, every learner keeps
+  running, and the bandit splits the target's share by its ranking of them:
+  each (target, strategy) is an arm, rewarded by the share of the way to its
+  bar a slice covered per simulation (``slice_reward``).  Nothing is killed.
+* ``both`` — the bandit sizes, and the controller kills.
 
-**Validation, alongside.**  A slice that meets ROSE's criterion releases a
-validation of its surrogate on fresh data (``WorkflowDependency``); the
-other learners carry on.  If it passes, the target's goal is met: its
-running slices are cancelled and its queued ones dropped.  If it fails,
-that learner continues with a stricter criterion.
+**Converged, on the trend.**  A slice stops as converged when its reading is
+under its threshold *and* so is its fitted curve (workflows.py), not on one
+noisy reading.  That releases a validation of its surrogate on fresh data
+(``WorkflowDependency``).  If it passes, the target's goal is met: its
+learners are cancelled and its queued slices dropped.  If it fails, that
+learner continues with a stricter threshold.
 
 The campaign ends when every target's goal — a validated surrogate under its
 bar, one ``Goal`` per target — is met.
-
-**The baselines** (``BaselineController``) run one ROSE learner group per
-target on a fixed share of the cpus and only keep records: ROSE makes every
-decision.
 """
 
 from __future__ import annotations
@@ -48,8 +44,6 @@ import logging
 import math
 from dataclasses import asdict, dataclass, field
 from typing import Any
-
-from workflows import labelled
 
 from aucam import (
     CampaignController,
@@ -60,10 +54,11 @@ from aucam import (
     WorkflowResult,
 )
 
+from workflows import labelled
+
 logger = logging.getLogger(__name__)
 
-#: The modes: AuCaM steering, the ROSE baseline, and ROSE told the answer.
-MODES = ("campaign", "parallel", "oracle")
+#: How the campaign shares out the cpus (see the module docstring).
 POLICIES = ("controller", "bandit", "both")
 
 
@@ -77,7 +72,8 @@ def validate_type(target: str) -> str:
 
 
 def converged(result: WorkflowResult) -> bool:
-    """A slice that ended on ROSE's criterion: what releases a validation."""
+    """A slice that ended converged (its reading and its trend under its
+    threshold, workflows.py): what releases a validation."""
     m = result.final_metrics or {}
     return result.returncode == 0 and bool(m.get("criterion_met"))
 
@@ -86,11 +82,12 @@ def slice_reward(scale: float, bars: dict[str, float]):
     """The bandit's reward for one finished workflow, in [0, 1].
 
     For a learner's slice: the share of the way to its target's bar it
-    covered, ``log(before / after) / log(before / bar)``, per cpu-hour it
-    used, as ``1 - exp(-rate / scale)``.  Measured against the distance to
-    the bar, so a hard target's slices are not outscored for being hard.  A
-    cancelled slice still counts what it did.  Validations score 1, so they
-    run as soon as they can.
+    covered, ``log(before / after) / log(before / bar)``, per 100
+    simulations it ran, as ``1 - exp(-rate / scale)``.  Per simulation, so a
+    learner's score does not depend on the cpus it was given; against the
+    distance to the bar, so a hard target's learners are not outscored for
+    being hard.  A cancelled slice still counts what it did.  Validations
+    score 1, so they run as soon as they can.
     """
 
     def reward(result: WorkflowResult) -> float:
@@ -99,13 +96,13 @@ def slice_reward(scale: float, bars: dict[str, float]):
         m = result.final_metrics or {}
         before, after = m.get("mse_before") or m.get("first_mse"), m.get("best_mse")
         bar = bars.get(m.get("target") or "")
-        cpu_h = float((result.spent or {}).get("cpu_hours") or 0.0)
-        if not (isinstance(before, float) and isinstance(after, float) and bar) or cpu_h <= 0:
+        sims = m.get("new_labels") or 0
+        if not (isinstance(before, float) and isinstance(after, float) and bar) or sims <= 0:
             return 0.0
         if after <= 0 or before <= bar:
             return 1.0 if after <= bar else 0.0
         covered = min(1.0, max(0.0, math.log(before / after) / math.log(before / bar)))
-        return 1.0 - math.exp(-covered / cpu_h / scale)
+        return 1.0 - math.exp(-(100.0 * covered / sims) / scale)
 
     return reward
 
@@ -123,7 +120,7 @@ class _Arm:
     slices: int = 0
     busy: bool = False  # a slice queued or running
     killed: bool = False
-    criterion: float | None = None  # ROSE's threshold, if stricter than the bar
+    criterion: float | None = None  # its threshold, if stricter than the bar
     validating: bool = False  # its surrogate is being validated: wait for the verdict
 
 
@@ -136,7 +133,7 @@ class _Target:
 
 
 class _Records:
-    """Per-workflow records for the results file, shared by every mode."""
+    """Per-workflow records for the results file."""
 
     def __init__(self) -> None:
         self.records: list[dict] = []
@@ -199,73 +196,62 @@ class SliceController(CampaignController):
     # ── the policy cycle ─────────────────────────────────────────────────────
 
     def _share(self) -> float:
-        """Cpus per open target: the capacity, less what is kept for
-        validations, over the targets still open."""
+        """Cpus per open target: the capacity over the targets still open.
+        Nothing is held back for validations: one starts only when a slice
+        converges, and that slice's cpus are free by then."""
         capacity = float(self.cfg.budget.capacity.get("cpus", 1))
-        # Kept free for validations, which then never wait for a cpu.
-        capacity -= len(self.targets) * float(self.cfg.workflows.validator_resources.get("cpus", 0))
         return capacity / max(1, sum(not t.done for t in self.targets.values()))
 
-    def _cpus(self, arm: _Arm, live: list[_Arm]) -> float:
-        """Cpus for `arm`'s next slice (`live`: the learners on its target)."""
-        share = self._share()
-        if self.cfg.controller.policy == "controller" or not arm.slices:
-            # An equal part of the target's share.  In the bandit policies
-            # too for a learner's first slice: the bandit needs one result
-            # from every arm before it can choose, and getting them all at
-            # once is the cheapest way.
-            return round(share / len(live), 2)
-        return round(share, 2)  # bandit, both: more than fits; the bandit picks
+    def _cpus(self, live: list[_Arm]) -> float:
+        """Cpus for a slice of one of `live` (the learners on its target): an
+        equal part of the target's share.  For the bandit's sized slices this
+        is the starting point; RankedBanditPolicy sizes them."""
+        return math.floor(self._share() / len(live) * 100) / 100  # down: the parts fit
 
-    def _remaining(self, a: _Arm, bar: float) -> float:
-        """Simulations `a` still needs to reach `bar`, projected from its
-        improvement rate; inf if it is not improving."""
-        from workflows import improvement_rate  # noqa: PLC0415
-
-        best = a.history[-1][1] if a.history else math.inf
-        if best <= bar:
-            return 0.0
-        rate = improvement_rate([tuple(h) for h in a.history])
-        if not rate or rate <= 0 or not math.isfinite(best):
-            return math.inf
-        return 100 * math.log10(best / bar) / rate
+    def _ranked(self) -> bool:
+        """Whether the bandit sizes the slices (RankedBanditPolicy)."""
+        return self.cfg.controller.policy in ("bandit", "both")
 
     def _kill(
         self, st: _Target, live: list[_Arm], decisions: dict, reasons: dict, wf_types: dict
     ) -> None:
-        """Kill the learners on `st` projected to need far more simulations
-        than the best, once every one of them has run ``kill_after``
-        iterations.  Never the last one."""
+        """Kill the learners on `st` that will never reach its bar: once a
+        learner has ``kill_after`` points on its curve, spanning a
+        ``kill_span``-fold growth of its data, fit the floor the curve is
+        levelling off at (``projected_floor``) and kill it if that is above
+        ``kill_margin`` × the bar.  Never the last learner on a target.
+
+        The span matters when the bandit sizes: a learner on a sliver of cpus
+        gathers its points over little data, and a floor fitted to a short
+        stretch of curve is a guess.
+
+        Only the hopeless: killing cannot be undone, so it waits for that
+        evidence, and a learner merely behind its rivals is left to the
+        bandit, whose choices can.
+        """
+        from workflows import projected_floor  # noqa: PLC0415
+
         c = self.cfg.controller
-        if c.policy == "bandit" or len(live) < 2:
+        if c.policy == "bandit":
             return
-        if any(len(a.history) < c.kill_after for a in live):
-            return
-        need = {id(a): self._remaining(a, st.threshold) for a in live}
-        lead = min(live, key=lambda a: need[id(a)])
-        if not math.isfinite(need[id(lead)]):
-            return  # nobody is improving: nothing to compare against
-        for a in live:
-            if a is lead or need[id(a)] <= c.kill_factor * need[id(lead)]:
+        for a in list(live):
+            alive = [o for o in live if not o.killed]
+            if len(alive) < 2 or len(a.history) < c.kill_after:
+                continue
+            if a.history[-1][0] < c.kill_span * a.history[0][0]:
+                continue
+            floor = projected_floor([tuple(h) for h in a.history])
+            if floor is None or floor <= c.kill_margin * st.threshold:
                 continue
             a.killed = True
-            why = (
-                f"behind: needs ~{need[id(a)]:.0f} more simulations, "
-                f"{lead.strategy} ~{need[id(lead)]:.0f}"
-            )
+            why = f"levels off at ~{floor:.2e}, above the bar {st.threshold:.2e}"
             t = arm_type(a.target, a.strategy)
             for wf_id, wt in wf_types.items():
                 if wt == t:
                     decisions[wf_id] = CampaignDecision.CANCEL
                     reasons[wf_id] = why
             self.events.append(
-                {
-                    "event": "kill",
-                    "target": a.target,
-                    "strategy": a.strategy,
-                    "why": why,
-                    "leader": lead.strategy,
-                }
+                {"event": "kill", "target": a.target, "strategy": a.strategy, "why": why}
             )
             logger.info("[CAMPAIGN] %s/%s killed — %s", a.target, a.strategy, why)
 
@@ -324,26 +310,36 @@ class SliceController(CampaignController):
             live = [a for a in mine if not a.killed]
             self._kill(st, live, decisions, reasons, wf_types)
             live = [a for a in live if not a.killed]
+            if any(a.busy or a.validating for a in live):
+                continue  # its round is still running: the next waits for all
+            # A new round: every live learner on the target, together, its
+            # share split between them at once.
+            group = [arm_type(o.target, o.strategy) for o in live]
+            ranked = self._ranked()
             for a in live:
-                if a.busy or a.validating:
-                    continue
-                cpus = self._cpus(a, live)
+                cpus = self._cpus(live)
                 n = self._slice(a)
                 a.busy = True
+                context = {
+                    "iterations": n,
+                    "warm_start": a.data,
+                    "criterion": a.criterion,
+                    "mse_before": a.best if math.isfinite(a.best) else None,
+                    "history": a.history,
+                }
+                if ranked:
+                    # The bandit sizes it: its target's share, split between
+                    # these learners by rank (ranked_bandit.py).
+                    context["rank_among"] = group
+                    context["share"] = round(self._share(), 2)
                 requests.append(
                     LaunchRequest.make(
                         arm_type(a.target, a.strategy),
-                        context={
-                            "iterations": n,
-                            "warm_start": a.data,
-                            "criterion": a.criterion,
-                            "mse_before": a.best if math.isfinite(a.best) else None,
-                            "history": a.history,
-                        },
+                        context=context,
                         resources={"cpus": cpus},
-                        # Its own limit, sized to this slice: the one AuCaM
-                        # would learn for the type comes from past slices of
-                        # any size.
+                        # Its own limit, sized to this slice (the bandit scales
+                        # it with the cpus it gives): the one AuCaM would learn
+                        # for the type comes from past slices of any size.
                         spending_limit={
                             "cpu_hours": round(
                                 cpus * n * self.cfg.controller.seconds_per_iteration / 3600, 4
@@ -360,19 +356,19 @@ class SliceController(CampaignController):
                         "event": "slice",
                         "target": a.target,
                         "strategy": a.strategy,
-                        "cpus": cpus,
+                        "cpus": "ranked" if ranked else cpus,
                         "iterations": n,
                         "slice": a.slices + 1,
                         "best_before": a.best if math.isfinite(a.best) else None,
                     }
                 )
                 logger.info(
-                    "[CAMPAIGN] %s/%s: slice %s, %s iterations on %s cpus (best so far %s)",
+                    "[CAMPAIGN] %s/%s: slice %s, %s iterations on %s (best so far %s)",
                     a.target,
                     a.strategy,
                     a.slices + 1,
                     n,
-                    cpus,
+                    "cpus by rank" if ranked else f"{cpus} cpus",
                     f"{a.best:.2e}" if math.isfinite(a.best) else "-",
                 )
 
@@ -437,18 +433,26 @@ class SliceController(CampaignController):
             val = m.get("val_mse")
             source = m.get("source") or ""
             passed = isinstance(val, float) and val <= st.threshold
+            owner = None
             for a in self.arms.values():
                 if a.target == name and a.data and source and a.data.endswith(source):
                     a.validating = False
+                    owner = a.strategy
             self.events.append(
-                {"event": "validation", "target": name, "val_mse": val, "passed": passed}
+                {
+                    "event": "validation",
+                    "target": name,
+                    "strategy": owner,
+                    "val_mse": val,
+                    "passed": passed,
+                }
             )
             if passed and not st.done:
                 st.done, st.val_mse = True, val
                 logger.info("[CAMPAIGN] %s delivered: validated mse %.2e", name, val)
             elif not passed:
-                # Continue that learner with a stricter criterion, so it keeps
-                # learning instead of stopping on the same pass.
+                # Continue that learner with a stricter threshold, so it keeps
+                # learning instead of being sent back on the same pass.
                 for a in self.arms.values():
                     if a.target == name and a.data and source and a.data.endswith(source):
                         a.criterion = (a.criterion or st.threshold) * (
@@ -497,38 +501,6 @@ class SliceController(CampaignController):
             "policy": self.cfg.controller.policy,
             "slices": {t: a.slices for t, a in self.arms.items()},
             "killed": [t for t, a in self.arms.items() if a.killed],
-            "completed": dict(self.completed),
-            "cancelled": dict(self.cancelled),
-            "failed": dict(self.failed),
-        }
-
-
-class BaselineController(CampaignController):
-    """The baselines: ROSE decides everything; this only keeps records."""
-
-    def __init__(self, cfg: Any) -> None:
-        super().__init__()
-        self.cfg = cfg
-        self._log = _Records()
-
-    @property
-    def records(self) -> list[dict]:
-        return self._log.records
-
-    def on_complete(self, result: WorkflowResult) -> None:
-        super().on_complete(result)
-        self._log.record(result)
-
-    def get_summary(self) -> dict:
-        delivered, val = {}, {}
-        for r in self.records:
-            t = self.cfg.target(r["target"])
-            v = r["val_mse"]
-            val[t.name] = v
-            delivered[t.name] = isinstance(v, float) and v <= t.mse_threshold
-        return {
-            "delivered": delivered,
-            "val_mse": val,
             "completed": dict(self.completed),
             "cancelled": dict(self.cancelled),
             "failed": dict(self.failed),

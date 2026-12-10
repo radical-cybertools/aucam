@@ -5,22 +5,25 @@
 #   REPEATS=10 ./run_experiments.sh   # more
 #
 # Every arm gets the same targets, capacity and learners, and repeat i uses
-# seed i in every arm, which sets the order the targets start in:
+# seed i in every arm, which sets the criterion's noise and the stalls:
 #
-#   parallel             ROSE ParallelActiveLearner on each target, on an equal
-#                        static share of the cpus, stopped as soon as one
-#                        learner converges — ROSE doing everything it can
+#   rose                 ROSE alone (run_rose_baseline.py, no AuCaM): a
+#                        ParallelActiveLearner per target on an equal static
+#                        share of the cpus; a learner whose reading is under
+#                        its threshold is validated in the background, and the
+#                        target stops once a surrogate passes
 #   campaign-controller  AuCaM: equal cpus, the controller kills learners
-#                        projected to be far behind
-#   campaign-bandit      AuCaM: the bandit assigns the cpus
-#   campaign-both        AuCaM: the bandit assigns, the controller kills
+#                        whose curve levels off above the bar
+#   campaign-bandit      AuCaM: the bandit sizes each learner's cpus
+#   campaign-both        AuCaM: the bandit sizes, the controller kills
 #
 # A target counts as delivered only if its surrogate passes the same
-# validation in every arm.  Results land in results/, logs in logs/, the
-# figure in figures/; runs/ is the learners' own working state.
+# validation in every arm.  Results land in results/, logs in logs/, AuCaM's
+# summaries in summaries/, the figure in figures/; runs/ is the learners' own
+# working state.
 set -u
 cd "$(dirname "$0")"
-mkdir -p results logs figures
+mkdir -p results logs figures summaries
 
 REPEATS="${REPEATS:-5}"
 
@@ -34,22 +37,28 @@ if [ -z "${KEEP_RESULTS:-}" ] && compgen -G "results/*.json" > /dev/null; then
     echo "archived the previous sweep to $archive"
 fi
 
-run() {  # run TAG REPEAT ARGS...
-    local tag="$1-r$2"; shift 2
+run() {  # run SCRIPT TAG REPEAT ARGS...
+    local script="$1" tag="$2-r$3"; shift 3
     printf '%s  %-24s ' "$(date +%T)" "$tag"
-    if python run_campaign.py "$@" --name "$tag" \
+    if python "$script" "$@" --name "$tag" \
         --results-out "results/$tag.json" > "logs/$tag.log" 2>&1; then
-        grep -oE 'exit_reason=[a-z_]+ spent=\{[^}]*\} wall=[0-9.]+' "logs/$tag.log" | tail -1
+        grep -oE '(exit_reason=[a-z_]+ )?(delivered=\{[^}]*\} )?spent=\{[^}]*\} wall=[0-9.]+' \
+            "logs/$tag.log" | tail -1
     else
         echo "FAILED — see logs/$tag.log"
         grep -E 'exit=|Error|Traceback' "logs/$tag.log" | tail -2 | sed 's/^/    /'
     fi
 }
 
+# ARMS picks which to run (default: all four), e.g. to rerun the campaign
+# alone: KEEP_RESULTS=1 ARMS="controller bandit both" ./run_experiments.sh
+ARMS="${ARMS:-rose controller bandit both}"
+
 for i in $(seq 1 "$REPEATS"); do
-    run parallel "$i" --mode parallel --seed "$i"
+    case " $ARMS " in *" rose "*) run run_rose_baseline.py rose "$i" --seed "$i" ;; esac
     for policy in controller bandit both; do
-        run "campaign-$policy" "$i" --mode campaign --policy "$policy" --seed "$i"
+        case " $ARMS " in *" $policy "*) ;; *) continue ;; esac
+        run run_campaign.py "campaign-$policy" "$i" --policy "$policy" --seed "$i"
     done
 done
 

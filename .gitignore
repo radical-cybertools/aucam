@@ -43,8 +43,10 @@ slurm-*.out
 dump.rdb
 logs/
 
-# Campaign summaries (summary_path defaults to the working directory)
+# Campaign summaries (summary_path defaults to the working directory;
+# rose_campaign writes them to its summaries/)
 *_summary.txt
+campaigns/*/summaries/
 slurm-*.err
 
 # OS / local tooling
