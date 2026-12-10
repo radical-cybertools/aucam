@@ -357,8 +357,6 @@ mkdir -p "$(dirname "${WATCHDOG_LOG}")"
 # it, which is why it is unattributed.
 #
 # EVERY NUMBER BELOW COMES FROM THAT RUN, measured and not chosen:
-#   WORK_FIRE   30 polls = 15 min. Longest live-phase gap between `tasks.jsonl` writes was
-#               8.7 min and the longest single task `wall_s` was 473.4 s, so 1.7x and 1.9x.
 #   GPU_ROWS    240 rows = 60 rounds x 4 GPUs = 10 min. Longest live-phase all-idle stretch
 #               was 3.33 min, so 3x.
 #   WORK_HARD   80 polls = 40 min, the GPU-BLIND escape hatch: a hang that spins a CUDA
@@ -366,11 +364,39 @@ mkdir -p "$(dirname "${WATCHDOG_LOG}")"
 #   WORK_AGAIN  60 polls = 30 min. The stall ran 202 min and one dump cannot say whether a
 #               frame moved.
 #   WORK_MAX    6. Backlog 176 died on dump 52, so this is 12% of a measured lethal dose.
+#
+# ── WORK_FIRE REMEASURED 2026-12-09, 30 -> 24, AND THE OLD MARGIN WAS GONE (asteer 193) ───
+# ~~WORK_FIRE 30 polls = 15 min, 1.7x the 8.7 min longest live-phase gap between
+# `tasks.jsonl` writes~~ -- 8.7 min was job 25116081 alone, and TWO LATER JOBS BEAT IT:
+# 9.60 min in 25139314, and 15.08 min in 25143064 (22:18:55 -> 22:34:00). That last gap is
+# LEGITIMATE: only the two md_labels were running, each writing nothing for its whole
+# 21.5 min. So 15 min was 0.99x the longest legitimate gap, not 1.7x, and the ONLY thing
+# standing between the soft tier and a false dump was the GPU gate.
+#
+# A 1 ns md_label writes NOTHING to `tasks.jsonl` for ~21 min, so no threshold on that file
+# can tell a dead label from a live one. THE GPU SAMPLER CAN, and in 25143064 it separated
+# them cleanly: longest live-phase all-idle stretch 3.00 min, against 13.83 min continuous
+# all-idle in the dead window. So WORK_FIRE is now sized off the GPU GATE and not off the
+# task gap: 24 polls = 12 min, just past GPU_ROWS' own 10 min window (below which
+# `gpubusy=0` cannot yet be true, so a lower number cannot fire anyway) and 4x the 3.00 min
+# the gate must tolerate.
+#
+# WHY IT MATTERS: 25143064's dead window ran 15.43 min (16:34:40 -> the wall), so at 30
+# polls the soft tier came due at 16:49:40 -- the watchdog's LAST sample before the job
+# ended. It was one poll from firing and 15.5 min of allocation died unrecorded. At 24 it
+# fires at 16:46:40, with 3.4 min of wall left to take a stack.
+#
+# WORK_HARD IS LEFT AT 80 DELIBERATELY. Lowering it is what would make the hard tier
+# reachable in a one-hour leg, and it is also what would false-fire: it is GPU-blind, so a
+# legitimate 1 ns label's 21.5 min of silence is only 1.9x from it already. A 5 ns label
+# (40-66 min of wall, writing nothing) WOULD BLOW THROUGH 40 min -- see asteer 193; that is
+# to be resolved BEFORE any 5 ns leg, and not by moving this number alone.
+#
 # Worst case: <=2 dumps in an hour, <=6 in four hours, and 0 on a healthy run -- healthy
-# needs 15 min of zero task rows while active>0 and every GPU idle, and 8.7 and 3.33 minutes
-# neither reach that nor coincide.
+# needs 12 min of zero task rows while active>0 and every GPU idle for 10 of them, and
+# 15.08 and 3.00 minutes do not coincide.
 _WD_POLL_S=30
-_WD_WORK_FIRE=30
+_WD_WORK_FIRE=24
 _WD_WORK_HARD=80
 _WD_WORK_AGAIN=60
 _WD_WORK_MAX=6

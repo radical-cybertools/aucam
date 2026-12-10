@@ -260,3 +260,75 @@ def test_the_thresholds_are_overridable_only_off_a_compute_node():
 def test_the_watchdog_log_records_the_thresholds_it_ran_with():
     """A silent override is a lie about which numbers ran."""
     assert "# thresholds: poll=" in SBATCH.read_text()
+
+
+# ── the SHIPPED numbers, against what three jobs measured (asteer 193) ──────────────────────
+
+
+def _shipped(var: str) -> int:
+    """The default in `delta_sbatch.sh`, not the compressed test value."""
+    m = re.search(rf"^{var}=(\d+)$", SBATCH.read_text(), re.M)
+    assert m is not None, f"{var} has no shipped default"
+    return int(m.group(1))
+
+
+def test_the_soft_tier_is_reachable_inside_a_one_hour_leg():
+    """Job `25143064` died for its last 15.43 min and the soft tier came due at 15.00.
+
+    It was one poll from firing, so the dead quarter-hour went unrecorded.  The bar is the
+    dead window itself: a detector that cannot fire inside the window it is watching for is
+    not armed.  A margin of one poll is not a margin.
+    """
+    due_s = _shipped("_WD_WORK_FIRE") * _shipped("_WD_POLL_S")
+    dead_window_s = 15.43 * 60
+    assert due_s < dead_window_s - 120, (
+        f"the soft tier comes due at {due_s / 60:.2f} min, which leaves "
+        f"{(dead_window_s - due_s) / 60:.2f} min of 25143064's 15.43 min dead window -- "
+        "under two minutes is not enough to take a stack before the wall")
+
+
+def test_the_soft_tier_cannot_come_due_before_its_own_gpu_gate():
+    """Below `GPU_ROWS` worth of samples, `gpubusy=0` cannot yet be true.
+
+    A `WORK_FIRE` under that window is not a tighter detector, it is a number that can only
+    fire through the hard tier -- so the idle evidence the soft tier is named for would never
+    be the thing that fired it.
+    """
+    due_s = _shipped("_WD_WORK_FIRE") * _shipped("_WD_POLL_S")
+    gate_s = _shipped("_WD_GPU_ROWS") / 4 * 10  # 4 GPUs per round, 10 s apart
+    assert due_s > gate_s, (
+        f"the soft tier comes due at {due_s}s but its GPU gate needs {gate_s}s of samples")
+
+
+def test_the_gpu_blind_tier_still_clears_a_legitimate_label():
+    """`WORK_HARD` ignores the GPUs, so only its size keeps it off a live label.
+
+    A 1 ns `md_label` writes nothing to `tasks.jsonl` for its whole run: 1309 s was the
+    longest measured (`25143064`).  The hard tier must clear that, or it dumps on healthy
+    work.  **This is the check that refuses a "make the hard tier reachable in an hour"
+    edit**, which would set it below a label's own silence.
+    """
+    hard_s = _shipped("_WD_WORK_HARD") * _shipped("_WD_POLL_S")
+    longest_label_s = 1309.1
+    assert hard_s > longest_label_s * 1.5, (
+        f"the GPU-blind tier comes due at {hard_s}s against a label that legitimately runs "
+        f"{longest_label_s}s in silence -- under 1.5x it will fire on healthy work")
+
+
+def test_the_task_gap_margin_is_not_claimed_by_the_soft_tier_alone():
+    """The measured longest LEGITIMATE `tasks.jsonl` gap is 15.08 min (`25143064`).
+
+    `WORK_FIRE` is below it on purpose, because no threshold on that file can separate a dead
+    label from a live one -- both write nothing.  The separation is the GPU gate.  This test
+    exists so that fact stays written down where the numbers are: if someone later raises
+    `WORK_FIRE` past the gap to "make it safe", they have rebuilt the blind spot that cost
+    `25143064` its last quarter-hour.
+    """
+    due_s = _shipped("_WD_WORK_FIRE") * _shipped("_WD_POLL_S")
+    longest_legitimate_gap_s = 15.08 * 60
+    assert due_s < longest_legitimate_gap_s, (
+        "WORK_FIRE now exceeds the longest legitimate task gap, so the soft tier is gated on "
+        "the task file rather than on the GPUs -- read asteer 193 before changing this")
+    text = SBATCH.read_text()
+    assert "3.00 min" in text and "13.83 min" in text, (
+        "the GPU gate's two measured numbers must stay beside the thresholds they justify")
