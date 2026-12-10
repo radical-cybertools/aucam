@@ -18,7 +18,7 @@ Assertions:
 
 import asyncio
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignDecision,

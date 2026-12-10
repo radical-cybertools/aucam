@@ -48,9 +48,9 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
-from src.aucam import (
+from aucam import (
     BanditSchedulingPolicy,
     CampaignBudget,
     CampaignController,
@@ -81,6 +81,9 @@ from scheduler import make_policy
 
 H = 3600.0  # seconds per hour
 STEP_S = 0.05  # wall time of one sim step, seconds
+# --bad-reports: a step must outlast one policy cycle (policy_interval_s=0.5),
+# or the next report overwrites the broken one before AuCaM ever reads it.
+BAD_REPORT_STEP_S = 0.6
 FAST_STEP_CPU_H = 0.0002  # CPU-hours per step
 PRECISE_STEP_CPU_H = 0.0003
 ANALYSIS_S = 0.08
@@ -92,6 +95,54 @@ def _cpu_limit(context: dict | None) -> float:
     return float((context or {}).get("spending_limit", {}).get("cpu_hours", math.inf))
 
 
+# ── C2 demo: a workflow that reports malformed values ─────────────────────────
+# A report comes from workflow code, so any field may hold the wrong type.
+# AuCaM used to read reports with bare float() / .split(), so one bad value
+# ended the whole campaign.  Now reporter.clean_report() fixes or drops the
+# value and warns once per workflow and field ("[REPORT] ..."), and the
+# campaign carries on.  --bad-reports makes fast_sim break one field per step
+# so you can watch each path: the [REPORT] warnings, then the campaign
+# finishing normally with cycle_errors=0 in the SUMMARY line.
+# One wrong field per step.  clean_report() warns once per workflow AND field,
+# so each step breaks a different field; two bad cpu_hours in one workflow
+# would give one warning, not two.  Some fixes are silent by design: a numeric
+# string is a number, and an int node_id is a usable name.
+_BAD_REPORT_FIELDS = [
+    # label                           metrics                                     iteration
+    (
+        "cpu_hours as a numeric string (fixed silently)",
+        lambda m: {**m, "cpu_hours": str(m["cpu_hours"])},
+        None,
+    ),
+    ("cpu_hours not a number (warn, dropped)", lambda m: {**m, "cpu_hours": "n/a"}, None),
+    ("node_id as an int (fixed silently)", lambda m: {**m, "node_id": 42}, None),
+    ("metrics not a dict (warn, emptied)", lambda m: "this is not a dict", None),
+    ("gpu_hours infinite (warn, dropped)", lambda m: {**m, "gpu_hours": float("inf")}, None),
+    ("iteration not an integer (warn, 0)", lambda m: m, 1.5),
+    (
+        "cpus_in_use as a numeric string (fixed silently)",
+        lambda m: {**m, "cpus_in_use": str(m["cpus_in_use"])},
+        None,
+    ),
+    (
+        "cpus_in_use not a number (warn: over-use no longer checked)",
+        lambda m: {**m, "cpus_in_use": "two"},
+        None,
+    ),
+]
+
+
+def _below(score, threshold: float) -> bool:
+    """True when `score` is a number under `threshold` (text and None are not)."""
+    return isinstance(score, (int, float)) and not isinstance(score, bool) and score < threshold
+
+
+def _corrupt_report(metrics: dict, step: int):
+    """Break one field of a report. Returns (label, metrics, iteration)."""
+    label, bad_metrics, bad_iteration = _BAD_REPORT_FIELDS[step % len(_BAD_REPORT_FIELDS)]
+    return label, bad_metrics(metrics), step if bad_iteration is None else bad_iteration
+
+
 def make_sim(
     arm: str,
     steps: int,
@@ -99,6 +150,8 @@ def make_sim(
     p_converge: float,
     respect_limit: bool = True,
     overuse_cpus: bool = False,
+    bad_reports: bool = False,
+    bad_score: bool = False,
 ):
     """A synthetic sim: ``steps`` steps of ``step_cpu_h`` each, ~``p_converge`` convergence.
 
@@ -126,15 +179,32 @@ def make_sim(
                     "[%s] stopping at step %d to stay within %.4f cpu_hours", arm, step, limit
                 )
                 break
-            await asyncio.sleep(STEP_S)
+            await asyncio.sleep(BAD_REPORT_STEP_S if bad_reports else STEP_S)
             spent += step_cpu_h
             score += random.gauss(up if converging else down, 0.04 if arm == "fast" else 0.03)
             score = max(0.0, min(1.0, score))
-            await reporter.emit(
-                score=score,
-                metrics={"step": step, "arm": arm, "cpu_hours": spent, "cpus_in_use": cpus},
-                iteration=step,
-            )
+            metrics = {
+                "step": step,
+                "arm": arm,
+                "cpu_hours": spent,
+                "cpus_in_use": cpus,
+                "sim_score": score,
+            }
+            iteration = step
+            reported_score = score
+            if bad_score:
+                # The score and the goal metric as text in every report.
+                # clean_report() leaves both alone — a score may legitimately
+                # be a dict for richer policies — so nothing is dropped and no
+                # report warning fires: the controller simply never gets a
+                # number.  Without _check_goals() reporting it, the campaign
+                # spends its whole budget and stops, saying nothing about why.
+                metrics = {**metrics, "sim_score": "high"}
+                reported_score = "high"  # not `score`: the sim keeps using that
+            if bad_reports:
+                label, metrics, iteration = _corrupt_report(metrics, step)
+                logging.info("[%s] step %d reports %s", arm, step, label)
+            await reporter.emit(score=reported_score, metrics=metrics, iteration=iteration)
 
     sim.__name__ = sim.__qualname__ = f"{arm}_sim"
     return sim
@@ -147,6 +217,17 @@ precise_sim = make_sim("precise", steps=10, step_cpu_h=PRECISE_STEP_CPU_H, p_con
 # --overspend: a precise_sim that runs 3x longer and ignores its spending limit.
 runaway_sim = make_sim(
     "precise", steps=30, step_cpu_h=PRECISE_STEP_CPU_H, p_converge=0.90, respect_limit=False
+)
+# --bad-reports: a fast_sim whose reports have one wrong field per step.
+sloppy_sim = make_sim(
+    "fast", steps=8, step_cpu_h=FAST_STEP_CPU_H, p_converge=0.70, bad_reports=True
+)
+# --bad-score: both arms report the goal metric as text every time, so no
+# workflow can ever satisfy the goal.  Breaking one arm would prove nothing:
+# the other still reports a number and the goal is reached.
+mute_sim = make_sim("fast", steps=6, step_cpu_h=FAST_STEP_CPU_H, p_converge=0.70, bad_score=True)
+mute_precise_sim = make_sim(
+    "precise", steps=10, step_cpu_h=PRECISE_STEP_CPU_H, p_converge=0.90, bad_score=True
 )
 # --overcpu: a precise_sim that uses twice the CPUs AuCaM gives it.
 greedy_sim = make_sim(
@@ -179,12 +260,12 @@ class ShowcaseController(CampaignController):
             # precise_sim is launched imperatively in decide() to show priority control.
             rules=[
                 LaunchRule("fast_sim"),
-                CancelRule(
-                    "fast_sim", when=lambda r: r.score is not None and r.score < cancel_threshold
-                ),
-                CancelRule(
-                    "precise_sim", when=lambda r: r.score is not None and r.score < cancel_threshold
-                ),
+                # A rule reads what the workflow sent, so it must check the
+                # score is a number: `r.score < threshold` on a string raises,
+                # and a raising rule costs the whole rule set its decisions
+                # for that cycle (AuCaM's fallback re-runs these same rules).
+                CancelRule("fast_sim", when=lambda r: _below(r.score, cancel_threshold)),
+                CancelRule("precise_sim", when=lambda r: _below(r.score, cancel_threshold)),
             ],
             goal_type="analysis",
             goal_n=goal_analyses,
@@ -242,7 +323,8 @@ class ShowcaseController(CampaignController):
     # ── goals: targets AuCaM checks every policy cycle ───────────────────────
 
     def goals(self) -> list[Goal]:
-        return [Goal(name="quality", metric="score", threshold=0.8, direction="maximize")]
+        # sim_score: analyses report score 1.0, so the goal names the sims' metric.
+        return [Goal(name="quality", metric="sim_score", threshold=0.99, direction="maximize")]
 
     # ── on_complete: accumulate domain state after each workflow exits ────────
 
@@ -250,9 +332,16 @@ class ShowcaseController(CampaignController):
         super().on_complete(result)  # keeps completed/cancelled/failed counters accurate
         # Best simulation score (analysis runs always report 1.0).
         is_sim = result.workflow_type in ("fast_sim", "precise_sim")
-        if is_sim and result.returncode == 0 and result.final_score is not None:
-            if self._best is None or result.final_score > self._best:
-                self._best = result.final_score
+        # A score is whatever the workflow sent: a controller must check it is
+        # a number before comparing it, or a workflow reporting text takes the
+        # controller down with it (AuCaM catches that and counts it as
+        # controller_errors, but the controller then steers nothing).  Try it
+        # with --bad-score: AuCaM reports the goal as having no data instead.
+        if is_sim and result.returncode == 0:
+            score = result.final_score
+            if isinstance(score, (int, float)) and not isinstance(score, bool):
+                if self._best is None or score > self._best:
+                    self._best = float(score)
 
     # ── get_summary: returned in CampaignOutcome.summary ─────────────────────
 
@@ -274,12 +363,15 @@ class ShowcaseController(CampaignController):
 def build_spec(
     name: str,
     *,
+    summary_path: str | None = None,
     goal_analyses: int = 4,
     max_concurrent: int = 4,
     cancel_threshold: float = 0.3,
     policy=None,
     overspend: bool = False,
     overcpu: bool = False,
+    badreports: bool = False,
+    badscore: bool = False,
     analysis_threshold: float | None = None,
 ) -> CampaignSpec:
     """Wire workflows, dependencies, controller, budget, and policy into one spec."""
@@ -314,7 +406,7 @@ def build_spec(
             #   nothing is charged its CPUs × run time.
             WorkflowConfig(
                 name="fast_sim",
-                block=fast_sim,
+                block=mute_sim if badscore else sloppy_sim if badreports else fast_sim,
                 launch_on_start=True,
                 stale_timeout_s=30.0,
                 cancel_grace_s=2.0,  # it stops on CANCEL; AuCaM waits up to 2 s
@@ -323,7 +415,15 @@ def build_spec(
             ),
             WorkflowConfig(
                 name="precise_sim",
-                block=runaway_sim if overspend else greedy_sim if overcpu else precise_sim,
+                block=(
+                    mute_precise_sim
+                    if badscore
+                    else runaway_sim
+                    if overspend
+                    else greedy_sim
+                    if overcpu
+                    else precise_sim
+                ),
                 launch_on_start=True,
                 stale_timeout_s=60.0,
                 cancel_grace_s=2.0,
@@ -348,6 +448,7 @@ def build_spec(
         scheduling_policy=policy,  # None → new BanditSchedulingPolicy per campaign
         policy_interval_s=0.5,
         shutdown_timeout_s=10.0,
+        summary_path=summary_path,
     )
 
 
@@ -359,12 +460,15 @@ async def run(args: argparse.Namespace) -> None:
     policy = make_policy(args.policy)
     spec = build_spec(
         "demo",
+        summary_path=args.summary or None,
         goal_analyses=args.goal_analyses,
         max_concurrent=args.max_concurrent,
         cancel_threshold=0.3,
         policy=policy,
         overspend=args.overspend,
         overcpu=args.overcpu,
+        badreports=args.bad_reports,
+        badscore=args.bad_score,
         # learn: an analysis only for a sim that reached 0.75, so how much a sim
         # is given matters for reaching the goal.
         analysis_threshold=0.75 if args.policy == "learn" else None,
@@ -424,6 +528,24 @@ def main() -> None:
         "--overcpu",
         action="store_true",
         help="precise_sim uses twice its CPUs; AuCaM cancels it once it reports that",
+    )
+    p.add_argument(
+        "--bad-reports",
+        action="store_true",
+        help="fast_sim reports one malformed field per step; AuCaM cleans each one "
+        "with a [REPORT] warning and the campaign still finishes (issue C2)",
+    )
+    p.add_argument(
+        "--bad-score",
+        action="store_true",
+        help="fast_sim reports the goal metric as text, so the goal can never be "
+        "reached; AuCaM reports it as a goal without data instead of running on silently",
+    )
+    p.add_argument(
+        "--summary",
+        default=".",
+        help="where to write the campaign summary: a directory, a file, or '' to skip "
+        "(a log line can be lost; the file cannot)",
     )
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args()

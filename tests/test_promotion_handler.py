@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from src.aucam import PolicyResult
+from aucam import PolicyResult
 
 ASD = Path(__file__).parent.parent / "campaigns" / "asd_campaign"
 if str(ASD) not in sys.path:

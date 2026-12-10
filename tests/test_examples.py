@@ -7,14 +7,16 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from src.aucam import CampaignController, CampaignManager
+from aucam import CampaignController, CampaignManager
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "campaigns" / "demo_campaign"
@@ -54,6 +56,7 @@ def test_demo_campaign(monkeypatch, flags, check):
     monkeypatch.setattr(
         mod.ShowcaseController, "is_goal_reached", CampaignController.is_goal_reached
     )
+    monkeypatch.setattr(mod.ShowcaseController, "goals", lambda self: [])
     spec = mod.build_spec("demo", **{"goal_analyses": 4, **flags})
     outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=120))
     assert outcome.exit_reason == "goals_satisfied"
@@ -65,6 +68,7 @@ def test_demo_learns_how_much_each_sim_gets(monkeypatch, caplog):
     monkeypatch.setattr(
         mod.ShowcaseController, "is_goal_reached", CampaignController.is_goal_reached
     )
+    monkeypatch.setattr(mod.ShowcaseController, "goals", lambda self: [])
     spec = mod.build_spec(
         "demo", goal_analyses=8, policy=mod.make_policy("learn"), analysis_threshold=0.75
     )
@@ -77,9 +81,20 @@ def test_demo_learns_how_much_each_sim_gets(monkeypatch, caplog):
     assert {"0.5", "1"} <= tried  # it tried smaller and default amounts
 
 
-def _hpc(config: str) -> dict[str, int]:
+def _hpc(config: str, *extra: str, summary: str = "") -> dict[str, int]:
+    # --summary "" by default: the config asks for the working directory,
+    # which here is the campaign's own directory in the checkout, and a test
+    # has no business leaving a file there.  Pass a tmp_path to exercise it.
     proc = subprocess.run(
-        [sys.executable, "run_campaign.py", "--campaign-config", f"campaign_configs/{config}"],
+        [
+            sys.executable,
+            "run_campaign.py",
+            "--campaign-config",
+            f"campaign_configs/{config}",
+            "--summary",
+            summary,
+            *extra,
+        ],
         cwd=HPC,
         capture_output=True,
         text=True,
@@ -92,9 +107,17 @@ def _hpc(config: str) -> dict[str, int]:
     return {"exit": m.group(1), "budget": int(m.group(2)), "resources": int(m.group(3))}
 
 
-def test_hpc_campaign_runs():
-    r = _hpc("campaign.yaml")
+def test_hpc_campaign_runs(tmp_path):
+    r = _hpc("campaign.yaml", summary=str(tmp_path))
     assert r["exit"] == "goals_satisfied" and r["resources"] == 0
+    # The summary file is what a user reads when the log is lost: the config
+    # asks for it, so the whole chain (YAML -> CampaignConfig -> CampaignSpec)
+    # has to work, not just the flag.
+    written = list(tmp_path.glob("*_summary.txt"))
+    assert len(written) == 1, [p.name for p in tmp_path.iterdir()]
+    text = written[0].read_text()
+    assert "CAMPAIGN SUMMARY" in text
+    assert f"exit             : {r['exit']}" in text
 
 
 def test_hpc_campaign_overspending_workflows_are_cancelled():
@@ -103,3 +126,58 @@ def test_hpc_campaign_overspending_workflows_are_cancelled():
 
 def test_hpc_campaign_cpu_overuse_is_cancelled():
     assert _hpc("campaign_overuse_cpus.yaml")["resources"] >= 1
+
+
+def test_demo_goal_is_met_by_the_sims_metric(monkeypatch):
+    """The demo's Goal path end to end: the sims' own sim_score reaches the
+    campaign's metric range and ends the run.  The threshold is lowered so the
+    outcome does not depend on the random walk reaching 0.99."""
+    mod = _demo_module()
+    # Only the Goal ends this run, not the controller's own is_goal_reached().
+    monkeypatch.setattr(
+        mod.ShowcaseController, "is_goal_reached", CampaignController.is_goal_reached
+    )
+    goal = mod.Goal(name="quality", metric="sim_score", threshold=0.0, direction="maximize")
+    monkeypatch.setattr(mod.ShowcaseController, "goals", lambda self: [goal])
+    spec = mod.build_spec("demo", goal_analyses=4)
+    outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=120))
+    assert outcome.exit_reason == "goals_satisfied"
+
+
+def test_demo_with_its_own_goal_ends_cleanly():
+    """The demo exactly as shipped, with its real 0.99 goal: whether the random
+    walk gets there is luck, so this only asserts the goal does not break the
+    run — the failure it guards against is an exception in the goal path."""
+    mod = _demo_module()
+    spec = mod.build_spec("demo", goal_analyses=4)
+    outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=120))
+    assert outcome.exit_reason in {"goals_satisfied", "campaign_idle", "spending_limit"}
+
+
+# ── Over Redis (RhapsodyRedisBackend, a command-line worker) ─────────────────
+# Needs a redis-server on PATH and AUCAM_REDIS_TESTS=1 (opt-in: turn it on in
+# CI once the fix for a report race over Redis has been merged).
+
+
+def _redis_global_config(tmp_path: Path) -> str:
+    server = shutil.which("redis-server")
+    if server is None or os.environ.get("AUCAM_REDIS_TESTS") != "1":
+        pytest.skip("needs redis-server on PATH and AUCAM_REDIS_TESTS=1")
+    text = (HPC / "campaign_configs" / "global_redis.yaml").read_text()
+    text = re.sub(r"(?m)^redis_server_path:.*$", f"redis_server_path: {server}", text)
+    path = tmp_path / "global_redis.yaml"
+    path.write_text(text)
+    return str(path)
+
+
+@pytest.mark.parametrize(
+    "config, check",
+    [
+        ("campaign.yaml", lambda r: r["exit"] == "goals_satisfied" and r["resources"] == 0),
+        ("campaign_overuse.yaml", lambda r: r["budget"] >= 1),
+        ("campaign_overuse_cpus.yaml", lambda r: r["resources"] >= 1),
+    ],
+)
+def test_hpc_campaign_over_redis(tmp_path, config, check):
+    r = _hpc(config, "--global-config", _redis_global_config(tmp_path))
+    assert check(r), r

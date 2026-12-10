@@ -17,7 +17,7 @@ import types
 
 import pytest
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -30,7 +30,7 @@ from src.aucam import (
     WorkflowMessage,
     read_checkpoint,
 )
-from src.aucam.checkpoint import checkpoint_path
+from aucam.checkpoint import checkpoint_path
 
 CAPACITY = {"cpus": 1024, "gpus": 64}
 
@@ -108,7 +108,7 @@ def _run(spec):
 
 def test_running_workflows_get_the_message_and_later_ones_the_sticky_value(caplog):
     seen.clear()
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(_spec(Promote()))
     assert out.completed == {"sim": 3}
     running, later = seen[:2], seen[2]
@@ -156,7 +156,7 @@ class ToOne(CampaignController):
 
 def test_messages_to_one_workflow_in_order_and_bad_targets(caplog):
     seen.clear()
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(_spec(ToOne()))
     assert out.messages_sent == 2
     assert seen[0][1] in ([("a", 1, 1), ("c", [1, 2], 2)], [("a", 1, 1)])
@@ -175,20 +175,28 @@ def test_sticky_values_survive_a_restart(tmp_path):
     class OneMore(CampaignController):
         """Counts only this run (a restore brings back the earlier counters)."""
 
-        launched = finished = 0
+        # NOT `finished`: since the 2026-12-09 merge onto upstream devel,
+        # CampaignController.__init__ owns `completed`/`finished`/`cancelled`/
+        # `failed` as per-type DICTS, so a scalar of that name here is shadowed
+        # by the base's dict and `+= 1` raises TypeError.
+        launched = _done_here = 0
 
         def on_complete(self, result):
             super().on_complete(result)
-            self.finished += 1
+            self._done_here += 1
 
         def decide(self, obs):
-            res = PolicyResult(terminate=self.finished >= 1)
+            res = PolicyResult(terminate=self._done_here >= 1)
             if not self.launched:
                 res.launch_requests.append(LaunchRequest.make("sim"))
                 self.launched = 1
             return res
 
-    _run(_spec(OneMore(), name="restart", checkpoint_dir=str(tmp_path)))
+    # `learn_from_last_run=True` since the 2026-12-09 merge: upstream starts a
+    # FINISHED run fresh, and a sticky value is what the last run learned, so it
+    # comes back only for a run that says the two are related. Before the merge
+    # this line was unnecessary because a finished checkpoint was restored whole.
+    _run(_spec(OneMore(), name="restart", checkpoint_dir=str(tmp_path), learn_from_last_run=True))
     assert seen == [({"model": {"v": 2}}, [])]
 
 
@@ -250,7 +258,7 @@ def _msg(seq, payload):
 
 
 def test_dragon_backend_messages(fake_radex, monkeypatch):
-    from src.aucam_client import Reporter
+    from aucam_client import Reporter
 
     async def go():
         b = RadexDragonBackend("desc")
@@ -290,8 +298,8 @@ def redis_endpoint():
 
 
 def test_redis_backend_messages_and_cli(redis_endpoint, monkeypatch, capsys):
-    from src.aucam import RhapsodyRedisBackend
-    from src.aucam_client.cli import main as cli_main
+    from aucam import RhapsodyRedisBackend
+    from aucam_client.cli import main as cli_main
 
     async def go():
         b = RhapsodyRedisBackend(redis_endpoint)
@@ -321,16 +329,16 @@ def test_redis_backend_messages_and_cli(redis_endpoint, monkeypatch, capsys):
 
 def test_shell_workflow_gets_sticky_value_and_message(redis_endpoint, tmp_path):
     """A command-line workflow: CM_MESSAGES at launch, aucam-report messages while running."""
-    from src.aucam import RhapsodyRedisBackend
+    from aucam import RhapsodyRedisBackend
 
     out_file = tmp_path / "got.txt"
     script = (
         f'echo "launch=$CM_MESSAGES" >> {out_file}\n'
         '[ -n "$CM_CTX_WAIT" ] || exit 0\n'
         "for i in $(seq 1 200); do\n"
-        f"  m=$({sys.executable} -m src.aucam_client messages)\n"
+        f"  m=$({sys.executable} -m aucam_client messages)\n"
         f'  if [ -n "$m" ]; then echo "msg=$m" >> {out_file}; break; fi\n'
-        f"  {sys.executable} -m src.aucam_client emit --score 0\n"
+        f"  {sys.executable} -m aucam_client emit --score 0\n"
         "  sleep 0.05\n"
         "done\n"
     )

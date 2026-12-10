@@ -16,13 +16,34 @@ import json
 import logging
 import os
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
 CHECKPOINT_VERSION = 1
+
+# Exit reasons of a campaign that ended on its own.  Its final checkpoint is
+# marked finished, and the next run with the same name starts fresh instead of
+# restoring it (R3).  "signal" and "external" (killed, crashed, cancelled by
+# the caller) leave it resumable.
+FINISHED_EXIT_REASONS = frozenset(
+    {"goals_satisfied", "controller_terminate", "campaign_idle", "spending_limit"}
+)
+
+
+def known_fields(cls: type, data: dict[str, Any], what: str = "") -> dict[str, Any]:
+    """``data`` without keys ``cls`` (a dataclass) has no field for (M6).
+
+    A checkpoint from another AuCaM version can carry fields this one does
+    not know; they are dropped with a warning instead of failing ``cls(**data)``.
+    """
+    names = {f.name for f in fields(cls)}
+    extra = sorted(k for k in data if k not in names)
+    if extra:
+        logger.warning("[CKPT] %s: unknown fields ignored: %s", what or cls.__name__, extra)
+    return {k: v for k, v in data.items() if k in names}
 
 
 @dataclass
@@ -120,8 +141,18 @@ class CampaignCheckpoint:
     goals: list[dict] | None = None
     # Sticky message values per workflow type ({type: {name: payload}}).
     sticky_messages: dict[str, dict] = field(default_factory=dict)
+    # [min, max] per metric over successful workflows, for goals (None: none).
+    metric_range: dict[str, list[float]] | None = None
+    # The same per workflow type, for a goal that names the types it counts.
+    metric_range_by_type: dict[str, dict[str, list[float]]] | None = None
+    # How many successful workflows have met each n-of-N goal so far.
+    goal_hits: dict[str, int] | None = None
     policy_state: Any = None
     controller_state: Any = None
+    # Written by a campaign that ended on its own (FINISHED_EXIT_REASONS).
+    # Last, so existing positional construction keeps working.
+    finished: bool = False
+    exit_reason: str | None = None
 
 
 # ── Serialization ─────────────────────────────────────────────────────────────
@@ -135,7 +166,7 @@ def _to_json(ckpt: CampaignCheckpoint) -> dict[str, Any]:
 def _request(r: dict) -> QueuedRequestRecord:
     """A request record; older checkpoints may carry ranges ("bounds"), now unused."""
     r = {k: v for k, v in r.items() if k != "bounds"}
-    return QueuedRequestRecord(**r)
+    return QueuedRequestRecord(**known_fields(QueuedRequestRecord, r, "queued request"))
 
 
 def _from_json(d: dict[str, Any]) -> CampaignCheckpoint:
@@ -147,11 +178,15 @@ def _from_json(d: dict[str, Any]) -> CampaignCheckpoint:
         r.pop("declared_spending", None)
         if isinstance(r.get("request"), dict):
             r["request"] = _request(r["request"])
-        active.append(ActiveWorkflowRecord(**r))
+        active.append(
+            ActiveWorkflowRecord(**known_fields(ActiveWorkflowRecord, r, "active workflow"))
+        )
     return CampaignCheckpoint(
         campaign_name=d["campaign_name"],
         written_at=d.get("written_at", 0.0),
         version=d.get("version", CHECKPOINT_VERSION),
+        finished=bool(d.get("finished", False)),
+        exit_reason=d.get("exit_reason"),
         queue=queue,
         active=active,
         paused_wf_ids=d.get("paused_wf_ids", []),
@@ -179,6 +214,9 @@ def _from_json(d: dict[str, Any]) -> CampaignCheckpoint:
         pending_credit=d.get("pending_credit", {}),
         goals=d.get("goals"),
         sticky_messages=d.get("sticky_messages", {}),
+        metric_range=d.get("metric_range"),
+        metric_range_by_type=d.get("metric_range_by_type"),
+        goal_hits=d.get("goal_hits"),
         policy_state=d.get("policy_state"),
         controller_state=d.get("controller_state"),
     )
@@ -191,11 +229,34 @@ def checkpoint_path(checkpoint_dir: str, campaign_name: str) -> Path:
     return Path(checkpoint_dir) / f"{campaign_name}.json"
 
 
-def write_checkpoint(path: Path | str, ckpt: CampaignCheckpoint) -> None:
-    """Atomically write checkpoint to disk.  Silently logs errors; never raises.
+def serialize_checkpoint(ckpt: CampaignCheckpoint) -> str:
+    """The checkpoint as JSON text.
 
-    Each call creates a unique .tmp file so concurrent writes from the policy-
-    cycle thread pool and the shutdown path don't race on the same temp file.
+    Call it where the state lives (the event loop) and hand only the text to
+    another thread: serializing there would walk dicts the loop keeps
+    changing (R4).
+    """
+    return json.dumps(_to_json(ckpt), indent=2)
+
+
+def archive_checkpoint(path: Path | str, label: str) -> Path | None:
+    """Move a checkpoint aside as ``<name>.<label>-<time>.json``; None if it failed."""
+    path = Path(path)
+    target = path.with_name(f"{path.stem}.{label}-{time.strftime('%Y%m%dT%H%M%S')}{path.suffix}")
+    try:
+        os.replace(path, target)
+    except OSError:
+        logger.warning(f"[CKPT] could not move {path} aside", exc_info=True)
+        return None
+    return target
+
+
+def write_checkpoint(path: Path | str, ckpt: CampaignCheckpoint | str) -> None:
+    """Atomically write a checkpoint (or its serialize_checkpoint() text) to disk.
+
+    Silently logs errors; never raises.  Each call creates a unique .tmp file
+    so concurrent writes from the policy-cycle thread pool and the shutdown
+    path don't race on the same temp file.
     """
     import tempfile  # noqa: PLC0415
 
@@ -205,10 +266,11 @@ def write_checkpoint(path: Path | str, ckpt: CampaignCheckpoint) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_str = tempfile.mkstemp(dir=path.parent, prefix=path.stem + ".", suffix=".tmp")
         tmp = Path(tmp_str)
+        text = ckpt if isinstance(ckpt, str) else serialize_checkpoint(ckpt)
         with os.fdopen(fd, "w") as fh:
-            json.dump(_to_json(ckpt), fh, indent=2)
+            fh.write(text)
         os.replace(tmp, path)
-        logger.debug(f"[CKPT] wrote {path} (cycles={ckpt.policy_cycles})")
+        logger.debug(f"[CKPT] wrote {path}")
     except Exception:
         logger.warning(f"[CKPT] write failed: {path}", exc_info=True)
         if tmp is not None:

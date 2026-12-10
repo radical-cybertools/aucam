@@ -8,7 +8,7 @@ import asyncio
 import logging
 import time
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -72,7 +72,7 @@ def _run(ctl, decide_timeout_s=None):
 
 def test_decide_raising_uses_fallback_and_campaign_reaches_goal(caplog):
     ctl = Faulty({1: "raise", 2: "raise", 3: "wrong"}, goal_n=8)
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(ctl)
     assert out.goal_reached
     assert out.controller_errors == 3
@@ -86,7 +86,7 @@ def test_decide_raising_uses_fallback_and_campaign_reaches_goal(caplog):
 def test_slow_decide_times_out_and_later_cycles_fall_back_until_it_returns(caplog):
     ctl = Faulty({1: "slow"}, slow_s=0.3, goal_n=12)
     t0 = time.monotonic()
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(ctl, decide_timeout_s=0.1)
     assert out.goal_reached
     assert out.controller_errors == 1  # the timeout; "busy" cycles are not errors
@@ -127,7 +127,7 @@ class BadObserve(Faulty):
 
 def test_observe_raising_uses_base_observe(caplog):
     ctl = BadObserve()
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _run(ctl)
     assert out.goal_reached
     assert out.controller_errors == 2
@@ -168,7 +168,7 @@ def _go(spec):
 
 
 def test_a_cycle_that_raises_is_skipped_and_the_campaign_goes_on(monkeypatch, caplog):
-    from src.aucam import campaign as campaign_mod
+    from aucam import campaign as campaign_mod
 
     orig = campaign_mod._CampaignInstance._collect_telemetry
     calls = {"n": 0}
@@ -180,7 +180,7 @@ def test_a_cycle_that_raises_is_skipped_and_the_campaign_goes_on(monkeypatch, ca
         return orig(self)
 
     monkeypatch.setattr(campaign_mod._CampaignInstance, "_collect_telemetry", flaky)
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _go(_spec_with(CampaignController(launch=["quick"], goal_type="quick", goal_n=5)))
     assert out.goal_reached
     assert out.cycle_errors == 2
@@ -189,7 +189,7 @@ def test_a_cycle_that_raises_is_skipped_and_the_campaign_goes_on(monkeypatch, ca
 
 
 def test_consecutive_failures_end_the_campaign(caplog):
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         out = _go(_spec_with(AlwaysRaises(), max_consecutive_errors=3))
     assert out.exit_reason == "controller_failed"
     assert out.controller_errors == 3 and not out.goal_reached

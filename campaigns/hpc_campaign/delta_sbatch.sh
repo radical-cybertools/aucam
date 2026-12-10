@@ -90,6 +90,14 @@ unset SLURM_EXPORT_ENV
 export PYTHONUNBUFFERED=1
 source "${VE}/bin/activate"
 
+# radex's C++ core and the Dragon it was built against (delta_env_setup.sh
+# links them).  Without these on the path the core can load a different
+# libdragon and fail on an undefined dragon::... symbol, which reaches the
+# campaign as a data-backend ImportError.
+RADEX_REPO="${RADEX_REPO:-${WORK_DIR}/radex}"
+DRAGON_LIB_DIR="$(python -c 'import dragon, os; print(os.path.join(os.path.dirname(dragon.__file__), "lib"))' 2>/dev/null || true)"
+export LD_LIBRARY_PATH="${RADEX_REPO}/install/lib64:${RADEX_REPO}/install/lib:${DRAGON_LIB_DIR}:${LD_LIBRARY_PATH:-}"
+
 if [ "${ENGINE}" = "dragon" ]; then
     dragon-config add --ofi-runtime-lib="${FAB_LIB}"
 fi

@@ -3,7 +3,7 @@
 AuCaM runs a scientific campaign on HPC within its budget. A **campaign**
 pursues one scientific goal through many **workflows** (simulation runs,
 analyses, …). You describe the workflows, the decision logic and the
-limits; AuCaM launches the workflows, watches their results while they run, and
+budget limits; AuCaM launches the workflows, watches their results while they run, and
 acts on them.
 
 What AuCaM does:
@@ -24,7 +24,9 @@ What AuCaM does:
   allocation.
 - **Returns the outcome** — when the campaign ends, `run()` returns its
   outcome (exit reason, counts, spending, the controller's summary), so a
-  script or an agent can plan the next campaign.
+  script or an agent can plan the next campaign. Set
+  `CampaignSpec.summary_path` and the same facts are written to a file as
+  well, so a run that loses its log still says how it ended.
 
 ![AuCaM capability demo](docs/figures/aucam_impact.png)
 
@@ -35,13 +37,40 @@ What AuCaM does:
 
 ## Install
 
+AuCaM is released from GitHub, not PyPI. To use it:
+
+```bash
+pip install "aucam @ git+https://github.com/radical-project/campaign_manager.git@v0.1.0"
+pip install "aucam[dragon,telemetry] @ git+https://github.com/radical-project/campaign_manager.git@v0.1.0"
+```
+
+To work on it, from a checkout:
+
 ```bash
 pip install -e .                          # core (Python ≥ 3.11)
 pip install -e ".[telemetry]"             # + OpenTelemetry + GPU metrics
 pip install -e ".[dragon]"                # + Dragon/RADICAL HPC backend
 pip install -e ".[dragon,telemetry]"      # HPC + telemetry
+pip install -e ".[adr]"                   # + radical.adr, for ADR policies
 pip install -e ".[dev]"                   # + pytest, ruff, coverage
 ```
+
+(`[adr]` installs radical.adr from its own GitHub repository, which is also
+why AuCaM is not on PyPI: PyPI does not accept a dependency given as a URL,
+even inside an extra.)
+
+The packages are `aucam` (the campaign manager) and `aucam_client` (what a
+command-line workflow reports with), both importable by those names:
+
+```python
+from aucam import CampaignManager, CampaignSpec  # not src.aucam
+from aucam_client import Reporter
+```
+
+They live under `src/`, which is not part of the import path. Code written
+against the old `src.aucam` / `src.aucam_client` paths needs the `src.`
+prefix dropped; a script that put the checkout root on `sys.path` to import
+them should put `<checkout>/src` there instead.
 
 ## Hello world
 
@@ -49,7 +78,7 @@ pip install -e ".[dev]"                   # + pytest, ruff, coverage
 import asyncio
 import random
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -112,11 +141,18 @@ asyncio.run(main())
 ```bash
 pytest                   # full suite
 pytest -m "not slow"     # skip slow integration tests
-pytest --cov=src         # with coverage
+pytest --cov=aucam       # with coverage
+AUCAM_REDIS_TESTS=1 pytest -m slow -k redis   # example campaigns over Redis (needs redis-server)
 
-ruff check --no-fix .    # lint (pyproject sets fix = true; plain `ruff check .` edits files)
+ruff check .             # lint (fix: ruff check --fix .)
 ruff format --check .    # formatting
 ```
+
+`tests/test_api_snapshot.py` fails when the public API (`aucam.__all__`,
+`aucam_client`, the `aucam-report` options) changes. If the change is
+intended, update the snapshot with `python -m tests.api_snapshot --update`
+and say in the commit message what changed for users. `tests/test_compat.py`
+checks that checkpoints and reports written by earlier versions still load.
 
 ---
 

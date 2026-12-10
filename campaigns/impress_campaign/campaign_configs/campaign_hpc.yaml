@@ -1,0 +1,45 @@
+# IMPRESS campaign — Delta GPU node (delta_sbatch.sh with ENGINE=dragon).
+#
+# Sized to the allocation delta_sbatch.sh requests: one gpuA100x4 node,
+# --cpus-per-task=16, --gpus-per-node=4.  Change capacity if you change those.
+#
+# With IMPRESS-A installed, each run's spending_limit, resources and
+# budget_floor come from the IMPRESS spec's offer (workflow_config()); the
+# `workflows.impress` values below are used only without it.  The campaign
+# budget must be larger than one run's spending_limit, or no run fits
+# (AuCaM warns about that at startup).
+#
+# Smoke test (delta-small-molecule-smoke.yaml: 2 lineages, max_cycles 1,
+# budget 6 gpu_hours / 10 cpu_hours): one IMPRESS run at a time, done after one.
+
+controller:
+  goal_n: 1
+  budget_warn_fraction: 0.80
+
+budget:
+  max_concurrent: 1
+  max_concurrency_per_workflow: 1
+  capacity:            # the job's allocation
+    cpus: 16
+    gpus: 4
+  spending:            # whole campaign; >= the IMPRESS spec's own budget
+    cpu_hours: 10.0
+    gpu_hours: 6.0
+
+workflows:
+  impress:
+    spending_limit:    # used only without IMPRESS-A's offer
+      cpu_hours: 10.0
+      gpu_hours: 6.0
+    resources:
+      cpus: 16
+      gpus: 4
+    stale_timeout_s: 3600.0
+    respect_limit: true
+    score_floor: 0.0
+
+policy_interval_s: 10.0
+shutdown_timeout_s: 300.0   # IMPRESS's own backend_shutdown_timeout_s is 300
+checkpoint_dir: ~
+summary_path: "."   # the campaign summary is written here as <campaign>_summary.txt (~ = nowhere)
+max_consecutive_failures: 3   # end the campaign after 3 failed runs in a row

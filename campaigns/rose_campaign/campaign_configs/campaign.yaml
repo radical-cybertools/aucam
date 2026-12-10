@@ -1,0 +1,115 @@
+# ROSE campaign — local / dev defaults.
+#
+# Three workflow types, one per kind of ROSE learner:
+#   sequential_al  — SequentialActiveLearner, one iteration at a time
+#   parallel_al    — ParallelActiveLearner, parallel_learners inside one workflow
+#   algo_select    — AlgorithmSelector, races the strategies in `algorithms` below
+#
+# Each iteration is four short scikit-learn tasks: about 11 s of wall clock
+# and 0.0033 cpu-h per cpu the learner holds.
+
+controller:
+  goal_n: 6                 # end anyway once this many learners have finished
+
+budget:
+  # Deliberately less capacity than the queue wants: the LaunchRules keep
+  # requesting learners, so AuCaM has to choose which type gets the next slot
+  # rather than running everything at once.  Raising it does not help: the
+  # goal needs one learner to cross the threshold, so every extra learner
+  # running alongside adds cpu-hours without bringing that moment closer.
+  max_concurrent: 3
+  max_concurrency_per_workflow: 2
+  capacity:
+    cpus: 4
+  # What a goal-seeking run may spend.  Enough for the single-batch arm to run
+  # its three learners to the end: 0.040 for the 1-cpu sequential learner and
+  # 0.079 each for the two 2-cpu ones.
+  spending:
+    cpu_hours: 0.4
+  # What a run with no goal gets (--mode budget), where the allocation is the
+  # only thing that ends the campaign rather than a safety limit.  0.8 cpu-h
+  # buys a dozen or more learners.
+  spending_fixed:
+    cpu_hours: 0.8
+
+rose:
+  metric_name: mean_squared_error_mse
+  # The threshold: good enough for the science, and the single number the
+  # whole experiment turns on.
+  #
+  # It has to be measured against the *field* the campaign sees, not against
+  # one learner.  Three workflows run at once and parallel_al reports the best
+  # of its two internal learners, so the goal is reading the minimum of about
+  # four draws — and the minimum of a field is far below the mean of one.
+  # Measured that way, the best-of-field crosses 0.0025 at iteration 2 of 12
+  # (the campaign ends before it has steered anything) and 0.0005 at
+  # iteration 5 to 7, which is mid-run, reached on every run, and still twenty
+  # times above the 2.5e-5 noise floor.
+  mse_threshold: 0.0005
+  # ROSE's own stop criterion, set to the SAME value as mse_threshold.
+  #
+  # This is the experiment's whole premise: ROSE already stops a learner whose
+  # surrogate is good enough, so a comparison that leaves this out of reach is
+  # not measuring a campaign manager, it is measuring a stopping threshold —
+  # something ROSE has had all along.  With it on, every learner that converges
+  # stops itself, and what is left for AuCaM is only what ROSE's criterion
+  # structurally cannot do: stop the OTHER learners once the campaign has what
+  # it needed, and give up on one that is never going to get there.
+  criterion_threshold: 0.0005
+  # Far enough that a learner has a visible dead tail for the cancel rule to
+  # find, short enough that the strategies have not all converged on the floor
+  # — past about 12 the three of them bunch up and no bar separates them.
+  max_iter: 12
+  parallel_learners: 2
+  # The most important number in this file.  The response is 1-D, so 100
+  # starting points resolve it to the noise floor and every learner was
+  # already under the goal at iteration 1 — nothing left to steer.  At 30 the
+  # error starts near 0.008 and falls over a dozen iterations.
+  n_labeled: 30
+  n_features: 1
+  pool: 500                 # unlabelled candidates to query from
+  batch: 10                 # points labelled per iteration
+  n_eval: 500               # held-out points the criterion scores on
+  # Response noise.  The MSE floor is about noise^2, so this sets how much
+  # room the learning curve has: at 0.02 the floor is 0.0004, every strategy
+  # was sitting on it by iteration 12, and no bar could tell them apart.  At
+  # 0.005 the floor is 2.5e-5 and they finish a factor of three apart.
+  noise: 0.005
+  algorithms: [coverage, uncertainty]
+  # One strategy per learner type.  A user running ROSE does not know which
+  # acquisition suits their response surface, so they run a field of them —
+  # blind sampling included, since it is the control every active-learning
+  # study carries.  Measured over 40 seeds at these settings, against the
+  # 0.0005 threshold in 12 iterations:
+  #
+  #   uncertainty  reaches it in 40/40 runs, first at iteration 6.6
+  #   coverage     reaches it in 38/40 runs, first at iteration 9.8
+  #   random       reaches it in 19/40 runs — the rest never get there
+  #
+  # So the field contains learners that converge quickly, slowly, and not at
+  # all, which is the honest situation and the only one where a campaign
+  # manager has anything to decide.  `random` on the cheap 1-cpu type: it is
+  # the one ROSE's criterion can never stop, because that criterion only ever
+  # fires on success.
+  strategies:
+    sequential_al: random
+    parallel_al: uncertainty
+  python: ""                # empty → the interpreter running the campaign
+  run_dir: ""               # empty → campaigns/rose_campaign/runs
+
+workflows:
+  sequential_resources: {cpus: 1}
+  parallel_resources:   {cpus: 2}
+  selector_resources:   {cpus: 2}
+  # Per-learner spending limits. AuCaM cancels a learner that goes past its own.
+  # Sized to let a learner reach max_iter: 0.0033 cpu-h per cpu-iteration, so
+  # 12 iterations costs 0.040 on one cpu and 0.079 on two, plus headroom.
+  sequential_spending_limit: {cpu_hours: 0.07}
+  parallel_spending_limit:   {cpu_hours: 0.13}
+  selector_spending_limit:   {cpu_hours: 0.13}
+  stale_timeout_s: 300.0
+
+policy_interval_s: 1.0
+shutdown_timeout_s: 30.0
+checkpoint_dir: ~
+summary_path: "."   # the campaign summary is written here as <campaign>_summary.txt (~ = nowhere)

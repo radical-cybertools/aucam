@@ -54,3 +54,4 @@ workflows:
 policy_interval_s: 0.1         # checks often: sim_worker_b runs only ≈ 0.3 s
 shutdown_timeout_s: 10.0
 checkpoint_dir: ~
+summary_path: "."   # the campaign summary is written here as <campaign>_summary.txt (~ = nowhere)

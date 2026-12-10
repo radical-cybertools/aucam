@@ -38,6 +38,12 @@ Guidance for Claude Code in this repository.
   caller (a script or an agent) plans the next campaign from the outcome.
 - Every workflow runs as one AsyncFlow block (`launch_cmd` = a block with one
   executable task).
+- Other people's code uses AuCaM: keep the public API (`aucam.__all__`,
+  `aucam_client`, `aucam-report`) compatible. Add, don't remove or rename;
+  new fields and parameters go last and have defaults. `tests/test_api_snapshot.py`
+  catches changes; update it (`python -m tests.api_snapshot --update`) only for
+  an intended change. Checkpoints and reports written by earlier versions must
+  keep loading (`tests/test_compat.py`).
 - Terms: CampaignManager (CM), `run(spec)` → `CampaignOutcome`,
   CampaignBudget, `spending_limit`,
   CampaignController, PolicyResult, WorkflowQueue, SchedulingPolicy,
@@ -45,7 +51,7 @@ Guidance for Claude Code in this repository.
 
 ## Traps
 
-- Imports are `from src.aucam import ...`.
+- Imports are `from aucam import ...`.
 - A `WorkflowDependency` target needs `launch_on_start=False`, or it starts
   immediately.
 - A Python workflow gets `reporter`, `flow` and `context` only if its
@@ -64,7 +70,7 @@ Guidance for Claude Code in this repository.
 pip install -e ".[dev]"      # Python ≥ 3.11; [redis] for Redis + aucam-report
 pytest                       # tests needing unreleased radical.asyncflow features skip (known-gaps X1)
 pytest -m "not slow"
-ruff check --no-fix . && ruff format --check .   # lint (plain `ruff check .` edits files)
+ruff check . && ruff format --check .   # lint (fix: ruff check --fix .)
 python docs/figures/src/architecture.py              # redraw the architecture figure
 python campaigns/hpc_campaign/figures/doc_figures.py # redraw the budget/bandit figures (~1 min)
 ```

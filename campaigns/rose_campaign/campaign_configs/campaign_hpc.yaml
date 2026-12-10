@@ -1,0 +1,66 @@
+# ROSE campaign — Delta (NSF ACCESS) defaults.
+#
+# Launched by delta_sbatch.sh, which sets up the environment and runs
+# run_campaign.py --hpc.  What scales here is the *campaign* — how many
+# learners run at once and how many the allocation buys — not the simulation.
+# The science knobs match campaign.yaml on purpose; see the note under `rose`.
+#
+# NOTE the task scripts chain through pickle files in each learner's --workdir.
+# Set run_dir to somewhere on a shared filesystem the compute nodes can all
+# see.
+
+controller:
+  goal_n: 12
+  cancel_without_improvement: {cpu_hours: 0.08}
+  cancel_min_delta: 0.02
+
+budget:
+  max_concurrent: 8
+  max_concurrency_per_workflow: 4
+  capacity:
+    cpus: 32                # the three types want more, so something waits
+  spending:
+    cpu_hours: 4.0
+  spending_fixed:
+    cpu_hours: 8.0
+
+rose:
+  metric_name: mean_squared_error_mse
+  mse_threshold: 0.0005
+  criterion_threshold: 0.0004
+  max_iter: 16
+  parallel_learners: 4
+  # Deliberately the same small problem as campaign.yaml, and not a bigger
+  # one.  The response is a front on x.mean(axis=1), which concentrates as
+  # dimensions rise: at n_features 8 almost every point lands in the steep
+  # band, neighbour spread is then only noise, and `uncertainty` gets steadily
+  # *worse* over a run (measured: 0.047 -> 0.055) while no strategy comes near
+  # 0.001.  The earlier n_features 8 / mse_threshold 0.001 pairing could never
+  # have met its goal.  n_labeled 30 is what gives the curve its slope, so
+  # raising it or `batch` flattens the thing the campaign is steering.
+  n_labeled: 30
+  n_features: 1
+  pool: 2000
+  batch: 10
+  n_eval: 2000
+  noise: 0.02
+  algorithms: [uncertainty, random]
+  strategies:
+    sequential_al: coverage
+    parallel_al: uncertainty
+  python: "${ROSE_PYTHON}"
+  run_dir: "${ROSE_RUN_DIR}"
+
+workflows:
+  sequential_resources: {cpus: 2}
+  parallel_resources:   {cpus: 8}
+  selector_resources:   {cpus: 8}
+  sequential_spending_limit: {cpu_hours: 0.5}
+  parallel_spending_limit:   {cpu_hours: 2.0}
+  selector_spending_limit:   {cpu_hours: 2.0}
+  stale_timeout_s: 1800.0
+
+policy_interval_s: 2.0
+shutdown_timeout_s: 120.0
+checkpoint_dir: "${ROSE_RUN_DIR}/checkpoints"
+summary_path: "."   # the campaign summary is written here as <campaign>_summary.txt (~ = nowhere)

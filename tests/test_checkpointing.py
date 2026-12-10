@@ -16,7 +16,7 @@ import asyncio
 import time
 from pathlib import Path
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignCheckpoint,
     CampaignController,
@@ -30,7 +30,7 @@ from src.aucam import (
     read_checkpoint,
     write_checkpoint,
 )
-from src.aucam.checkpoint import (
+from aucam.checkpoint import (
     ActiveWorkflowRecord,
     QueuedRequestRecord,
     _from_json,
@@ -371,7 +371,7 @@ def test_an_older_checkpoint_never_replaces_a_newer_one(tmp_path):
     one written at shutdown; it must not replace it."""
     import threading
 
-    from src.aucam.campaign import _CampaignInstance
+    from aucam.campaign import _CampaignInstance
 
     inst = _CampaignInstance.__new__(_CampaignInstance)
     inst._ckpt_lock, inst._ckpt_written = threading.Lock(), 0

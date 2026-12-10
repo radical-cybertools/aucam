@@ -1,0 +1,3444 @@
+{
+ "aucam-report": {
+  "kind": "cli",
+  "subcommands": {
+   "done": [
+    "--rc"
+   ],
+   "emit": [
+    "--iteration",
+    "--metric",
+    "--metrics",
+    "--score"
+   ],
+   "signal": [],
+   "wait-resume": [
+    "--interval"
+   ]
+  }
+ },
+ "aucam.ADRController": {
+  "bases": [
+   "CampaignController"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   },
+   {
+    "annotation": "Any",
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "policy"
+   },
+   {
+    "annotation": "list[str] | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "launch"
+   },
+   {
+    "annotation": "str | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "goal_type"
+   },
+   {
+    "annotation": "int | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "goal_n"
+   },
+   {
+    "annotation": "list[CancelRule | CostCancelRule | LaunchRule] | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "rules"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "decide_async": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "dict",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "obs"
+     }
+    ]
+   },
+   "restore": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "Any",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "state"
+     }
+    ]
+   },
+   "state": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "translate": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "Any",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "decision"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.ADRSchedulingPolicy": {
+  "bases": [
+   "RankingSchedulingPolicy"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   },
+   {
+    "annotation": "ADRController | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "controller"
+   },
+   {
+    "annotation": "Any",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "policy"
+   },
+   {
+    "annotation": "Callable[[list[LaunchRequest], SchedulingContext], list[LaunchRequest] | None] | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "rule_fn"
+   },
+   {
+    "annotation": "SchedulingPolicy | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "fallback"
+   },
+   {
+    "annotation": "int",
+    "default": "3",
+    "kind": "KEYWORD_ONLY",
+    "name": "max_age_cycles"
+   },
+   {
+    "annotation": "float",
+    "default": "60.0",
+    "kind": "KEYWORD_ONLY",
+    "name": "refresh_timeout_s"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "refresh": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "SchedulingContext",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "ctx"
+     },
+     {
+      "annotation": "list[LaunchRequest]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "queued"
+     },
+     {
+      "annotation": "dict",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "obs"
+     }
+    ]
+   },
+   "select": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "list[LaunchRequest]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "candidates"
+     },
+     {
+      "annotation": "SchedulingContext",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "ctx"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.Allocation": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "spending_limit",
+   "resources"
+  ],
+  "fields": {
+   "resources": "<factory>",
+   "spending_limit": "<factory>"
+  },
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.AllocationRecord": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "workflow_id",
+   "workflow_type",
+   "outcome",
+   "wall_time_s",
+   "spending_limit",
+   "resources",
+   "spent",
+   "source",
+   "progress",
+   "credit",
+   "pending",
+   "finished_at"
+  ],
+  "fields": {
+   "credit": "0.0",
+   "finished_at": "0.0",
+   "outcome": "<required>",
+   "pending": "False",
+   "progress": "0.0",
+   "resources": "<factory>",
+   "source": "None",
+   "spending_limit": "<factory>",
+   "spent": "<factory>",
+   "wall_time_s": "<required>",
+   "workflow_id": "<required>",
+   "workflow_type": "<required>"
+  },
+  "kind": "class",
+  "methods": {
+   "total_progress": "property"
+  }
+ },
+ "aucam.BanditSchedulingPolicy": {
+  "bases": [
+   "SchedulingPolicy"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   },
+   {
+    "annotation": "float",
+    "default": "1.4142135623730951",
+    "kind": "KEYWORD_ONLY",
+    "name": "exploration"
+   },
+   {
+    "annotation": "Callable[[WorkflowResult], float] | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "reward_fn"
+   },
+   {
+    "annotation": "bool",
+    "default": "False",
+    "kind": "KEYWORD_ONLY",
+    "name": "cost_aware"
+   },
+   {
+    "annotation": "float",
+    "default": "1.0",
+    "kind": "KEYWORD_ONLY",
+    "name": "cost_weight"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "arm_stats": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "on_outcome": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "LaunchRequest",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "request"
+     },
+     {
+      "annotation": "WorkflowResult",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "result"
+     }
+    ]
+   },
+   "restore": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "dict",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "state"
+     }
+    ]
+   },
+   "select": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "list[LaunchRequest]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "candidates"
+     },
+     {
+      "annotation": "SchedulingContext",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "ctx"
+     }
+    ]
+   },
+   "state": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.BlockProfiler": {
+  "bases": [
+   "_ProfilerBase"
+  ],
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.BudgetAllocator": {
+  "bases": [
+   "object"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "campaign_view": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "campaign"
+     }
+    ]
+   },
+   "clear_in_flight": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "campaign"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "close": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "campaign"
+     }
+    ]
+   },
+   "in_flight": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "campaign"
+     }
+    ]
+   },
+   "limit_reached": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "campaign"
+     }
+    ]
+   },
+   "limits": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "campaign"
+     }
+    ]
+   },
+   "open": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "campaign"
+     },
+     {
+      "annotation": "dict[str, float] | None",
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "limits"
+     }
+    ]
+   },
+   "record": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "campaign"
+     },
+     {
+      "annotation": "dict[str, float]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "usage"
+     }
+    ]
+   },
+   "restore": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "campaign"
+     },
+     {
+      "annotation": "dict[str, float]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "spent"
+     }
+    ]
+   },
+   "set_in_flight": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "campaign"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     },
+     {
+      "annotation": "dict[str, float]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "estimate"
+     }
+    ]
+   },
+   "shortfall": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "campaign"
+     },
+     {
+      "annotation": "dict[str, float]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cost"
+     }
+    ]
+   },
+   "spending_fraction": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "campaign"
+     }
+    ]
+   },
+   "spent": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "campaign"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.CampaignBudget": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "max_concurrent_workflows",
+   "max_concurrency_per_workflow",
+   "capacity",
+   "spending",
+   "on_limit",
+   "target_utilization",
+   "max_waiting_tasks",
+   "overcommit"
+  ],
+  "fields": {
+   "capacity": "<required>",
+   "max_concurrency_per_workflow": "<required>",
+   "max_concurrent_workflows": "<required>",
+   "max_waiting_tasks": "None",
+   "on_limit": "'cancel'",
+   "overcommit": "1.0",
+   "spending": "<factory>",
+   "target_utilization": "0.85"
+  },
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.CampaignCheckpoint": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "campaign_name",
+   "written_at",
+   "version",
+   "queue",
+   "active",
+   "paused_wf_ids",
+   "dep_satisfied",
+   "dep_triggered",
+   "dep_pending",
+   "spent",
+   "instances_run",
+   "completed",
+   "cancelled",
+   "failed",
+   "stale_cancels",
+   "walltime_cancels",
+   "budget_cancels",
+   "resource_cancels",
+   "unfit_dropped",
+   "controller_errors",
+   "policy_cancels",
+   "policy_cycles",
+   "type_cost_stats",
+   "type_resource_stats",
+   "type_totals",
+   "type_raised",
+   "allocations",
+   "pending_credit",
+   "goals",
+   "metric_range",
+   "metric_range_by_type",
+   "goal_hits",
+   "policy_state",
+   "controller_state",
+   "finished",
+   "exit_reason"
+  ],
+  "fields": {
+   "active": "<factory>",
+   "allocations": "<factory>",
+   "budget_cancels": "0",
+   "campaign_name": "<required>",
+   "cancelled": "0",
+   "completed": "0",
+   "controller_errors": "0",
+   "controller_state": "None",
+   "dep_pending": "<factory>",
+   "dep_satisfied": "<factory>",
+   "dep_triggered": "<factory>",
+   "exit_reason": "None",
+   "failed": "0",
+   "finished": "False",
+   "goal_hits": "None",
+   "goals": "None",
+   "instances_run": "0",
+   "metric_range": "None",
+   "metric_range_by_type": "None",
+   "paused_wf_ids": "<factory>",
+   "pending_credit": "<factory>",
+   "policy_cancels": "0",
+   "policy_cycles": "0",
+   "policy_state": "None",
+   "queue": "<factory>",
+   "resource_cancels": "0",
+   "spent": "<factory>",
+   "stale_cancels": "0",
+   "type_cost_stats": "<factory>",
+   "type_raised": "<factory>",
+   "type_resource_stats": "<factory>",
+   "type_totals": "<factory>",
+   "unfit_dropped": "0",
+   "version": "1",
+   "walltime_cancels": "0",
+   "written_at": "<factory>"
+  },
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.CampaignController": {
+  "bases": [
+   "object"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   },
+   {
+    "annotation": "list[str] | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "launch"
+   },
+   {
+    "annotation": "str | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "goal_type"
+   },
+   {
+    "annotation": "int | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "goal_n"
+   },
+   {
+    "annotation": "list[CancelRule | CostCancelRule | LaunchRule] | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "rules"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "decide": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "dict",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "obs"
+     }
+    ]
+   },
+   "decide_async": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "dict",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "obs"
+     }
+    ]
+   },
+   "get_summary": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "goals": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "is_goal_reached": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "observe": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "QueueSnapshot",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "queue_snapshot"
+     },
+     {
+      "annotation": "dict",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "budget"
+     },
+     {
+      "annotation": "dict[str, int] | None",
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "running"
+     },
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "VAR_KEYWORD",
+      "name": "kwargs"
+     }
+    ]
+   },
+   "on_complete": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "WorkflowResult",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "result"
+     }
+    ]
+   },
+   "progress": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "WorkflowResult",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "result"
+     }
+    ]
+   },
+   "restore": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "Any",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "state"
+     }
+    ]
+   },
+   "state": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "take_usage": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.CampaignDecision": {
+  "bases": [
+   "StrEnum"
+  ],
+  "kind": "class",
+  "members": {
+   "CANCEL": "'CANCEL'",
+   "FINISH": "'FINISH'",
+   "NOOP": "'NOOP'",
+   "PAUSE": "'PAUSE'",
+   "RESUME": "'RESUME'"
+  }
+ },
+ "aucam.CampaignManager": {
+  "bases": [
+   "object"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   },
+   {
+    "annotation": "Any",
+    "default": "None",
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "backend"
+   },
+   {
+    "annotation": "bool",
+    "default": "False",
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "enable_telemetry"
+   },
+   {
+    "annotation": "str | None",
+    "default": "None",
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "telemetry_checkpoint_dir"
+   },
+   {
+    "annotation": "bool",
+    "default": "True",
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "install_signal_handlers"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "run": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "CampaignSpec",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "spec"
+     }
+    ]
+   },
+   "stop": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.CampaignOutcome": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "campaign_name",
+   "completed",
+   "cancelled",
+   "failed",
+   "elapsed_s",
+   "goal_reached",
+   "exit_reason",
+   "spent",
+   "summary",
+   "budget_cancels",
+   "resource_cancels",
+   "unfit_dropped",
+   "controller_errors",
+   "model_usage",
+   "goals",
+   "report_issues",
+   "goals_without_data",
+   "failure_examples",
+   "finished"
+  ],
+  "fields": {
+   "budget_cancels": "0",
+   "campaign_name": "<required>",
+   "cancelled": "<required>",
+   "completed": "<required>",
+   "controller_errors": "0",
+   "elapsed_s": "<required>",
+   "exit_reason": "'unknown'",
+   "failed": "<required>",
+   "failure_examples": "<factory>",
+   "finished": "<factory>",
+   "goal_reached": "<required>",
+   "goals": "<factory>",
+   "goals_without_data": "<factory>",
+   "model_usage": "<factory>",
+   "report_issues": "<factory>",
+   "resource_cancels": "0",
+   "spent": "<factory>",
+   "summary": "<factory>",
+   "unfit_dropped": "0"
+  },
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.CampaignSpec": {
+  "bases": [
+   "BaseModel"
+  ],
+  "field_order": [
+   "name",
+   "budget",
+   "controller",
+   "workflows",
+   "dependencies",
+   "policy_interval_s",
+   "max_queue_depth",
+   "age_threshold_s",
+   "shutdown_timeout_s",
+   "min_cost_samples",
+   "cancel_grace_s",
+   "decide_timeout_s",
+   "data_backend",
+   "checkpoint_dir",
+   "scheduling_policy",
+   "idle_exit_s",
+   "learn_from_last_run",
+   "max_consecutive_failures",
+   "summary_path"
+  ],
+  "fields": {
+   "age_threshold_s": "300.0",
+   "budget": "<required>",
+   "cancel_grace_s": "0.0",
+   "checkpoint_dir": "None",
+   "controller": "<required>",
+   "data_backend": "None",
+   "decide_timeout_s": "None",
+   "dependencies": "[]",
+   "idle_exit_s": "'auto'",
+   "learn_from_last_run": "False",
+   "max_consecutive_failures": "None",
+   "max_queue_depth": "50",
+   "min_cost_samples": "3",
+   "name": "<required>",
+   "policy_interval_s": "60.0",
+   "scheduling_policy": "None",
+   "shutdown_timeout_s": "120.0",
+   "summary_path": "None",
+   "workflows": "<required>"
+  },
+  "kind": "class",
+  "methods": {
+   "idle_exit_after": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "model_post_init": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "Any",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "_CampaignSpec__context"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.CancelRule": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "workflow_type",
+   "when"
+  ],
+  "fields": {
+   "when": "<required>",
+   "workflow_type": "<required>"
+  },
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.CostCancelRule": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "workflow_type",
+   "max_without_improvement",
+   "direction",
+   "min_delta"
+  ],
+  "fields": {
+   "_best": "<factory>",
+   "direction": "'maximize'",
+   "max_without_improvement": "<required>",
+   "min_delta": "0.0",
+   "workflow_type": "<required>"
+  },
+  "kind": "class",
+  "methods": {
+   "check": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     },
+     {
+      "annotation": "float | None",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "score"
+     },
+     {
+      "annotation": "dict[str, float]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "spent"
+     }
+    ]
+   },
+   "forget": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "set[str]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "running"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.DataBackend": {
+  "bases": [
+   "Protocol"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   },
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "VAR_POSITIONAL",
+    "name": "args"
+   },
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "VAR_KEYWORD",
+    "name": "kwargs"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "clear_signal": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "delete_report": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "endpoint": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "get_report": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "make_reporter": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "poll_signal": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "write_signal": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     },
+     {
+      "annotation": "CampaignDecision",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "decision"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.FIFOSchedulingPolicy": {
+  "bases": [
+   "SchedulingPolicy"
+  ],
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.Goal": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "name",
+   "metric",
+   "threshold",
+   "direction",
+   "source",
+   "count",
+   "workflows"
+  ],
+  "fields": {
+   "count": "1",
+   "direction": "<required>",
+   "metric": "<required>",
+   "name": "<required>",
+   "source": "'auto'",
+   "threshold": "<required>",
+   "workflows": "None"
+  },
+  "kind": "class",
+  "methods": {
+   "satisfied": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "float",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "value"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.LLMSchedulingPolicy": {
+  "bases": [
+   "RankingSchedulingPolicy"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   },
+   {
+    "annotation": "str",
+    "default": null,
+    "kind": "KEYWORD_ONLY",
+    "name": "model"
+   },
+   {
+    "annotation": "str | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "endpoint"
+   },
+   {
+    "annotation": "str | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "api_key"
+   },
+   {
+    "annotation": "Callable | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "client"
+   },
+   {
+    "annotation": "str | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "system_prompt"
+   },
+   {
+    "annotation": "int",
+    "default": "512",
+    "kind": "KEYWORD_ONLY",
+    "name": "max_tokens"
+   },
+   {
+    "annotation": "float",
+    "default": "0.0",
+    "kind": "KEYWORD_ONLY",
+    "name": "temperature"
+   },
+   {
+    "annotation": "SchedulingPolicy | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "fallback"
+   },
+   {
+    "annotation": "int",
+    "default": "3",
+    "kind": "KEYWORD_ONLY",
+    "name": "max_age_cycles"
+   },
+   {
+    "annotation": "float",
+    "default": "60.0",
+    "kind": "KEYWORD_ONLY",
+    "name": "refresh_timeout_s"
+   },
+   {
+    "annotation": "bool",
+    "default": "False",
+    "kind": "KEYWORD_ONLY",
+    "name": "charge_usage"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "refresh": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "SchedulingContext",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "ctx"
+     },
+     {
+      "annotation": "list[LaunchRequest]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "queued"
+     },
+     {
+      "annotation": "dict",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "obs"
+     }
+    ]
+   },
+   "render": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "SchedulingContext",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "ctx"
+     },
+     {
+      "annotation": "list[LaunchRequest]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "queued"
+     },
+     {
+      "annotation": "dict",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "obs"
+     }
+    ]
+   },
+   "take_usage": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.LaunchPriority": {
+  "bases": [
+   "StrEnum"
+  ],
+  "kind": "class",
+  "members": {
+   "CRITICAL": "'CRITICAL'",
+   "HIGH": "'HIGH'",
+   "LOW": "'LOW'",
+   "NORMAL": "'NORMAL'"
+  }
+ },
+ "aucam.LaunchRequest": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "workflow_type",
+   "priority",
+   "enqueued_at",
+   "campaign_name",
+   "context",
+   "requester",
+   "spending_limit",
+   "resources"
+  ],
+  "fields": {
+   "campaign_name": "''",
+   "context": "<factory>",
+   "enqueued_at": "<required>",
+   "priority": "<required>",
+   "requester": "'unknown'",
+   "resources": "None",
+   "spending_limit": "None",
+   "workflow_type": "<required>"
+  },
+  "kind": "class",
+  "methods": {
+   "make": {
+    "kind": "classmethod",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cls"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "workflow_type"
+     },
+     {
+      "annotation": "LaunchPriority",
+      "default": "<LaunchPriority.NORMAL: 'NORMAL'>",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "priority"
+     },
+     {
+      "annotation": "dict | None",
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "context"
+     },
+     {
+      "annotation": "str",
+      "default": "'policy_agent'",
+      "kind": "KEYWORD_ONLY",
+      "name": "requester"
+     },
+     {
+      "annotation": "dict | None",
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "spending_limit"
+     },
+     {
+      "annotation": "dict | None",
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "resources"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.LaunchRule": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "workflow_type"
+  ],
+  "fields": {
+   "workflow_type": "<required>"
+  },
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.LocalDictBackend": {
+  "bases": [
+   "object"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "clear_signal": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "delete_report": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "endpoint": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "get_report": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "make_reporter": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "poll_signal": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "sync_get_report": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "write_signal": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     },
+     {
+      "annotation": "CampaignDecision",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "decision"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.NodeResources": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "backend",
+   "node_id",
+   "cpu_percent",
+   "memory_percent",
+   "gpu_percent",
+   "disk_read_bytes",
+   "disk_write_bytes",
+   "net_sent_bytes",
+   "net_recv_bytes"
+  ],
+  "fields": {
+   "backend": "<required>",
+   "cpu_percent": "0.0",
+   "disk_read_bytes": "0.0",
+   "disk_write_bytes": "0.0",
+   "gpu_percent": "0.0",
+   "memory_percent": "0.0",
+   "net_recv_bytes": "0.0",
+   "net_sent_bytes": "0.0",
+   "node_id": "<required>"
+  },
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.PolicyResult": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "decisions",
+   "launch_requests",
+   "terminate",
+   "cancel_queued",
+   "goals",
+   "remove_goals",
+   "reasons"
+  ],
+  "fields": {
+   "cancel_queued": "None",
+   "decisions": "<factory>",
+   "goals": "<factory>",
+   "launch_requests": "<factory>",
+   "reasons": "<factory>",
+   "remove_goals": "<factory>",
+   "terminate": "False"
+  },
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.QueueSnapshot": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "total_queued",
+   "by_priority",
+   "by_type",
+   "oldest_wait_s"
+  ],
+  "fields": {
+   "by_priority": "<required>",
+   "by_type": "<required>",
+   "oldest_wait_s": "<required>",
+   "total_queued": "<required>"
+  },
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.RESOURCE_KEYS": {
+  "kind": "value",
+  "type": "tuple"
+ },
+ "aucam.RadexDragonBackend": {
+  "bases": [
+   "object"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   },
+   {
+    "annotation": "str",
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "descriptor"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "clear_signal": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "close": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "delete_report": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "endpoint": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "get_report": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "make_reporter": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "poll_signal": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "write_signal": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     },
+     {
+      "annotation": "CampaignDecision",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "decision"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.RadexDragonReporter": {
+  "bases": [
+   "WorkflowReporter"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   },
+   {
+    "annotation": "str",
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "wf_id"
+   },
+   {
+    "annotation": "str",
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "descriptor"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "emit": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "Any",
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "score"
+     },
+     {
+      "annotation": "dict | None",
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "metrics"
+     },
+     {
+      "annotation": "int",
+      "default": "0",
+      "kind": "KEYWORD_ONLY",
+      "name": "iteration"
+     }
+    ]
+   },
+   "poll": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.RankingSchedulingPolicy": {
+  "bases": [
+   "SchedulingPolicy"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   },
+   {
+    "annotation": "SchedulingPolicy | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "fallback"
+   },
+   {
+    "annotation": "int",
+    "default": "3",
+    "kind": "KEYWORD_ONLY",
+    "name": "max_age_cycles"
+   },
+   {
+    "annotation": "float",
+    "default": "60.0",
+    "kind": "KEYWORD_ONLY",
+    "name": "refresh_timeout_s"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "fresh": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "on_outcome": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "LaunchRequest",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "request"
+     },
+     {
+      "annotation": "WorkflowResult",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "result"
+     }
+    ]
+   },
+   "restore": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "Any",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "state"
+     }
+    ]
+   },
+   "select": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "list[LaunchRequest]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "candidates"
+     },
+     {
+      "annotation": "SchedulingContext",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "ctx"
+     }
+    ]
+   },
+   "set_ranking": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "list[str]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "ranking"
+     },
+     {
+      "annotation": "dict[str, float] | None",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "factors"
+     },
+     {
+      "annotation": "int",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cycle"
+     }
+    ]
+   },
+   "state": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "value": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "workflow_type"
+     },
+     {
+      "annotation": "SizingContext",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "ctx"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.RhapsodyRedisBackend": {
+  "bases": [
+   "object"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   },
+   {
+    "annotation": "str",
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "descriptor"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "clear_signal": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "close": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "delete_report": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "endpoint": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "get_report": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "make_reporter": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "poll_signal": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   },
+   "write_signal": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     },
+     {
+      "annotation": "CampaignDecision",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "decision"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.SchedulingContext": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "running_by_type",
+   "max_concurrency",
+   "max_concurrency_per_type",
+   "telemetry",
+   "history",
+   "policy_cycles",
+   "campaign_name",
+   "budget_remaining_fraction",
+   "max_running_by_type",
+   "budget_left"
+  ],
+  "fields": {
+   "budget_left": "<factory>",
+   "budget_remaining_fraction": "1.0",
+   "campaign_name": "<required>",
+   "history": "<required>",
+   "max_concurrency": "<required>",
+   "max_concurrency_per_type": "<required>",
+   "max_running_by_type": "<factory>",
+   "policy_cycles": "<required>",
+   "running_by_type": "<required>",
+   "telemetry": "<required>"
+  },
+  "kind": "class",
+  "methods": {
+   "cap": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "workflow_type"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.SchedulingPolicy": {
+  "bases": [
+   "object"
+  ],
+  "kind": "class",
+  "methods": {
+   "on_outcome": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "LaunchRequest",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "request"
+     },
+     {
+      "annotation": "WorkflowResult",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "result"
+     }
+    ]
+   },
+   "refresh": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "SchedulingContext",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "ctx"
+     },
+     {
+      "annotation": "list[LaunchRequest]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "queued"
+     },
+     {
+      "annotation": "dict",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "obs"
+     }
+    ]
+   },
+   "restore": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "Any",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "state"
+     }
+    ]
+   },
+   "select": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "list[LaunchRequest]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "candidates"
+     },
+     {
+      "annotation": "SchedulingContext",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "ctx"
+     }
+    ]
+   },
+   "size": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "LaunchRequest",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "request"
+     },
+     {
+      "annotation": "SizingContext",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "ctx"
+     }
+    ]
+   },
+   "state": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "take_usage": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "value": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "workflow_type"
+     },
+     {
+      "annotation": "SizingContext",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "ctx"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.SizingContext": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "proposal",
+   "learned_cost",
+   "remaining",
+   "queued",
+   "learned_resources",
+   "by_type",
+   "requested",
+   "start",
+   "raised",
+   "raised_resources",
+   "allocations",
+   "free",
+   "capacity",
+   "learn"
+  ],
+  "fields": {
+   "allocations": "<factory>",
+   "by_type": "<factory>",
+   "capacity": "<factory>",
+   "free": "<factory>",
+   "learn": "True",
+   "learned_cost": "<required>",
+   "learned_resources": "<factory>",
+   "proposal": "<required>",
+   "queued": "<required>",
+   "raised": "<factory>",
+   "raised_resources": "<factory>",
+   "remaining": "<required>",
+   "requested": "None",
+   "start": "None"
+  },
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.TaskProfiler": {
+  "bases": [
+   "_ProfilerBase"
+  ],
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.TelemetrySnapshot": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "running_wall_s",
+   "node_resources",
+   "spent",
+   "running_consumption",
+   "wf_node"
+  ],
+  "fields": {
+   "node_resources": "<factory>",
+   "running_consumption": "<factory>",
+   "running_wall_s": "<factory>",
+   "spent": "<factory>",
+   "wf_node": "<factory>"
+  },
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.WorkflowConfig": {
+  "bases": [
+   "BaseModel"
+  ],
+  "field_order": [
+   "name",
+   "block",
+   "launch_cmd",
+   "spending_limit",
+   "budget_floor",
+   "resources",
+   "learn",
+   "cancel_grace_s",
+   "pause_timeout_s",
+   "supports_pause",
+   "launch_on_start",
+   "max_running",
+   "max_wall_time_s",
+   "stale_timeout_s",
+   "env",
+   "task_description",
+   "on_completion",
+   "max_start_wait_s"
+  ],
+  "fields": {
+   "block": "None",
+   "budget_floor": "{}",
+   "cancel_grace_s": "None",
+   "env": "{}",
+   "launch_cmd": "None",
+   "launch_on_start": "True",
+   "learn": "True",
+   "max_running": "None",
+   "max_start_wait_s": "None",
+   "max_wall_time_s": "None",
+   "name": "<required>",
+   "on_completion": "None",
+   "pause_timeout_s": "None",
+   "resources": "{}",
+   "spending_limit": "{}",
+   "stale_timeout_s": "None",
+   "supports_pause": "False",
+   "task_description": "{}"
+  },
+  "kind": "class",
+  "methods": {
+   "model_post_init": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "Any",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "_WorkflowConfig__context"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.WorkflowDependency": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "source",
+   "target",
+   "condition"
+  ],
+  "fields": {
+   "condition": "<factory>",
+   "source": "<required>",
+   "target": "<required>"
+  },
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.WorkflowQueue": {
+  "bases": [
+   "object"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   },
+   {
+    "annotation": "float",
+    "default": "300.0",
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "age_threshold_s"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "candidates": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "clear": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "entries": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "peek": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "pop": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "push": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "aucam.types.LaunchRequest",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "request"
+     }
+    ]
+   },
+   "remove_by_type": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "str",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "workflow_type"
+     },
+     {
+      "annotation": "int",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "count"
+     }
+    ]
+   },
+   "remove_request": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "aucam.types.LaunchRequest",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "request"
+     }
+    ]
+   },
+   "snapshot": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.WorkflowReport": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "wf_id",
+   "score",
+   "metrics",
+   "emitted_at",
+   "iteration",
+   "done",
+   "returncode"
+  ],
+  "fields": {
+   "done": "False",
+   "emitted_at": "<factory>",
+   "iteration": "0",
+   "metrics": "<factory>",
+   "returncode": "None",
+   "score": "<required>",
+   "wf_id": "<required>"
+  },
+  "kind": "class",
+  "methods": {
+   "from_dict": {
+    "kind": "classmethod",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cls"
+     },
+     {
+      "annotation": "Mapping[str, Any]",
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "data"
+     },
+     {
+      "annotation": "str",
+      "default": "'?'",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "wf_id"
+     }
+    ]
+   }
+  }
+ },
+ "aucam.WorkflowReporter": {
+  "bases": [
+   "ABC"
+  ],
+  "kind": "class",
+  "methods": {
+   "emit": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "Any",
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "score"
+     },
+     {
+      "annotation": "dict | None",
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "metrics"
+     },
+     {
+      "annotation": "int",
+      "default": "0",
+      "kind": "KEYWORD_ONLY",
+      "name": "iteration"
+     }
+    ]
+   },
+   "poll": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "wait_for_resume": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "wf_id": "property"
+  }
+ },
+ "aucam.WorkflowResult": {
+  "bases": [
+   "object"
+  ],
+  "field_order": [
+   "workflow_id",
+   "workflow_type",
+   "returncode",
+   "wall_time_s",
+   "final_metrics",
+   "resource_profile",
+   "final_score",
+   "spent",
+   "spending_limit",
+   "over_budget",
+   "resources",
+   "over_resources",
+   "cancel",
+   "finished",
+   "reason"
+  ],
+  "fields": {
+   "cancel": "None",
+   "final_metrics": "<factory>",
+   "final_score": "None",
+   "finished": "False",
+   "over_budget": "False",
+   "over_resources": "False",
+   "reason": "None",
+   "resource_profile": "<factory>",
+   "resources": "<factory>",
+   "returncode": "<required>",
+   "spending_limit": "<factory>",
+   "spent": "<factory>",
+   "wall_time_s": "<required>",
+   "workflow_id": "<required>",
+   "workflow_type": "<required>"
+  },
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam.WorkflowStatus": {
+  "bases": [
+   "StrEnum"
+  ],
+  "kind": "class",
+  "members": {
+   "CANCELLED": "'CANCELLED'",
+   "COMPLETED": "'COMPLETED'",
+   "FAILED": "'FAILED'",
+   "PAUSED": "'PAUSED'",
+   "PENDING": "'PENDING'",
+   "RUNNING": "'RUNNING'"
+  }
+ },
+ "aucam.checkpoint_path": {
+  "kind": "function",
+  "params": [
+   {
+    "annotation": "str",
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "checkpoint_dir"
+   },
+   {
+    "annotation": "str",
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "campaign_name"
+   }
+  ]
+ },
+ "aucam.format_campaign_summary": {
+  "kind": "function",
+  "params": [
+   {
+    "annotation": "CampaignOutcome",
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "outcome"
+   }
+  ]
+ },
+ "aucam.parse_ranking": {
+  "kind": "function",
+  "params": [
+   {
+    "annotation": "Any",
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "data"
+   },
+   {
+    "annotation": "set[str] | None",
+    "default": "None",
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "known"
+   }
+  ]
+ },
+ "aucam.read_checkpoint": {
+  "kind": "function",
+  "params": [
+   {
+    "annotation": "Path | str",
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "path"
+   }
+  ]
+ },
+ "aucam.write_checkpoint": {
+  "kind": "function",
+  "params": [
+   {
+    "annotation": "Path | str",
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "path"
+   },
+   {
+    "annotation": "CampaignCheckpoint | str",
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "ckpt"
+   }
+  ]
+ },
+ "aucam_client.Reporter": {
+  "bases": [
+   "object"
+  ],
+  "init": [
+   {
+    "annotation": null,
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "self"
+   },
+   {
+    "annotation": "str | None",
+    "default": "None",
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "wf_id"
+   },
+   {
+    "annotation": "str | None",
+    "default": "None",
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "endpoint"
+   },
+   {
+    "annotation": "str | None",
+    "default": "None",
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "backend"
+   }
+  ],
+  "kind": "class",
+  "methods": {
+   "done": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "int",
+      "default": "0",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "returncode"
+     }
+    ]
+   },
+   "emit": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "Any",
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "score"
+     },
+     {
+      "annotation": "dict | None",
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "metrics"
+     },
+     {
+      "annotation": "int",
+      "default": "0",
+      "kind": "KEYWORD_ONLY",
+      "name": "iteration"
+     }
+    ]
+   },
+   "poll_signal": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     }
+    ]
+   },
+   "wait_for_resume": {
+    "kind": "method",
+    "params": [
+     {
+      "annotation": null,
+      "default": null,
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "self"
+     },
+     {
+      "annotation": "float",
+      "default": "1.0",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "interval"
+     }
+    ]
+   }
+  }
+ },
+ "aucam_client.ReporterConfigError": {
+  "bases": [
+   "RuntimeError"
+  ],
+  "kind": "class",
+  "methods": {}
+ },
+ "aucam_client.SIGNAL_SUFFIX": {
+  "kind": "value",
+  "type": "str"
+ },
+ "aucam_client.encode_report": {
+  "kind": "function",
+  "params": [
+   {
+    "annotation": "str",
+    "default": null,
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "name": "wf_id"
+   },
+   {
+    "annotation": "Any",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "score"
+   },
+   {
+    "annotation": "dict | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "metrics"
+   },
+   {
+    "annotation": "int",
+    "default": "0",
+    "kind": "KEYWORD_ONLY",
+    "name": "iteration"
+   },
+   {
+    "annotation": "float | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "emitted_at"
+   },
+   {
+    "annotation": "bool",
+    "default": "False",
+    "kind": "KEYWORD_ONLY",
+    "name": "done"
+   },
+   {
+    "annotation": "int | None",
+    "default": "None",
+    "kind": "KEYWORD_ONLY",
+    "name": "returncode"
+   }
+  ]
+ }
+}

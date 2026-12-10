@@ -70,7 +70,7 @@ from datetime import UTC, datetime
 from statistics import mean
 from typing import Any
 
-from src.aucam import PolicyResult, WorkflowMessage
+from aucam import PolicyResult, WorkflowMessage
 
 from controller import DESIGN, AsdController
 

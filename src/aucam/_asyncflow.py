@@ -1,0 +1,116 @@
+"""What AuCaM needs from AsyncFlow's telemetry, in one place (M2).
+
+Everything here goes through public API except reading the raw event log,
+for which radical.asyncflow and rhapsody offer no accessor: ``TelemetryReader``
+serves OTel metrics and traces, not the events AuCaM charges from.  That one
+use is marked below and written up in docs/known-gaps.md; if rhapsody adds a
+public accessor, this module is the only place to change.
+
+Each accessor degrades to "no telemetry" rather than raising, so a release
+that moves something underneath leaves campaigns running, uncharged by task
+rather than stopped.  Checked against radical.asyncflow 0.7 / rhapsody 0.7.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+import uuid
+from typing import Any
+
+logger = logging.getLogger(__name__)
+_warned: set[str] = set()
+
+# The AuCaM workflow lifecycle, as rhapsody's own event types.
+_EVENTS = ("TaskStarted", "TaskCompleted", "TaskFailed", "TaskCanceled")
+
+
+def _missing(what: str) -> None:
+    if what not in _warned:
+        _warned.add(what)
+        logger.debug("[ASYNCFLOW] %s not available in this radical.asyncflow", what)
+
+
+def session_id(tel: Any) -> str | None:
+    """The telemetry session's id, or None."""
+    if tel is None:
+        return None
+    try:
+        return tel.session_id
+    except Exception:
+        _missing("TelemetryManager.session_id")
+        return None
+
+
+def event_log(tel: Any) -> list:
+    """The telemetry's in-memory event list (newest last); empty if unavailable.
+
+    The one private read left (see the module docstring): rhapsody keeps the
+    raw events in ``TelemetryManager._event_log`` and exposes no accessor for
+    them.  AuCaM needs the events themselves, not the OTel spans, because it
+    charges from the resources an event carries.
+    """
+    log = getattr(tel, "_event_log", None) if tel is not None else None
+    if log is None:
+        if tel is not None:
+            _missing("TelemetryManager._event_log")
+        return []
+    return log
+
+
+def emit(
+    flow: Any,
+    tel: Any,
+    event_type: str,
+    *,
+    task_id: str,
+    workflow_id: str | None = None,
+    **fields: Any,
+) -> None:
+    """Emit one of AuCaM's own lifecycle events; nothing if it cannot.
+
+    ``WorkflowEngine._emit`` would do this, but it is private; building the
+    event here costs only the fields it would have filled in -- a fresh id,
+    the times, the session, which backend the work went to, and the workflow
+    id, which rhapsody's events carry as an attribute rather than a field.
+    """
+    if tel is None:
+        return
+    if workflow_id is not None:
+        fields.setdefault("attributes", {})["asyncflow.workflow_id"] = workflow_id
+    sid = session_id(tel)
+    if sid is None:
+        return
+    try:
+        from rhapsody import telemetry as rtel
+
+        cls = getattr(rtel, event_type)
+    except Exception:
+        _missing(f"rhapsody.telemetry.{event_type}")
+        return
+    now = time.time()
+    try:
+        tel.emit(
+            cls(
+                event_id=str(uuid.uuid4()),
+                event_time=fields.pop("event_time", now),
+                emit_time=now,
+                session_id=sid,
+                backend=_backend_name(flow),
+                task_id=task_id,
+                **fields,
+            )
+        )
+    except Exception:
+        _missing(f"emitting {event_type}")
+
+
+def _backend_name(flow: Any) -> str:
+    """The default backend's name, the same string the engine keys it by."""
+    try:
+        backend = flow.backend
+    except Exception:
+        return ""
+    if backend is None:
+        return ""
+    return getattr(backend, "name", None) or type(backend).__name__

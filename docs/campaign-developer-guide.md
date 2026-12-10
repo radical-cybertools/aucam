@@ -45,7 +45,7 @@ first; to run something right away, see the [demo campaign](demo-campaign-guide.
 import asyncio
 import random
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -96,6 +96,23 @@ line like:
 ```
 
 (`cancelled` counts the workflows still going when the goal was reached.)
+
+That line can be lost: a workflow that reconfigures root logging — the IMPRESS
+path under Dragon does — takes AuCaM's own records with it, and the exit
+reason is then gone for the whole run. Set `CampaignSpec.summary_path` and the
+same facts are written to a file as well:
+
+```python
+CampaignSpec(..., summary_path=".")  # ./<campaign>_summary.txt
+CampaignSpec(..., summary_path="out/run.txt")
+```
+
+The file holds more than the line does: the counts per workflow type, the
+goals, what was spent, and the problems worth seeing — failed runs with their
+error, goals that never got data, and workflows whose reports were dropped or
+replaced. `format_campaign_summary(outcome)` returns the same text, so a
+campaign can print it or add sections of its own. The example campaigns take
+`--summary` for this, defaulting to the working directory.
 
 ---
 
@@ -169,6 +186,12 @@ exist on the compute node. The program's environment has:
 | `CM_DATA_ENDPOINT`, `CM_DATA_BACKEND` | How to reach the data backend (Redis or Dragon only) |
 | *`WorkflowConfig.env`* | As given |
 
+`<KEY>` and `<DIM>` are the key upper-cased, with every character other than
+`A-Z`, `0-9` and `_` replaced by `_`: context key `my-key` becomes
+`CM_CTX_MY_KEY`. Names in `WorkflowConfig.env` must already be shell variable
+names (letters, digits and `_`, not starting with a digit), or the
+`WorkflowConfig` is rejected.
+
 Its exit code becomes `WorkflowResult.returncode` (§12).
 
 ### `on_completion`
@@ -177,6 +200,12 @@ A plain function called once per finished workflow, after
 `controller.on_complete()` — for side effects such as saving results. Don't
 call `controller.on_complete()` from it, and don't `await` in it. To start
 follow-on work, use a dependency (§7) or the controller.
+
+If `on_completion`, `controller.on_complete()`, `controller.progress()` or
+the scheduling policy's `on_outcome()` raises, AuCaM logs it (with a
+traceback the first few times) and finishes the workflow as usual: its
+spending is recorded and its dependencies are checked. The SUMMARY line
+counts these as `hook_errors=`.
 
 ---
 
@@ -227,7 +256,7 @@ Needs the Redis or Dragon data backend (with the default in-process backend
 the program runs but cannot report). Three options:
 
 1. **The `aucam-report` command** (installed with AuCaM; also
-   `python -m src.aucam_client`):
+   `python -m aucam_client`):
 
    ```bash
    aucam-report emit --score 0.82 --metric cpu_hours=1.5 --iteration 3
@@ -249,7 +278,7 @@ the program runs but cannot report). Three options:
    object `{"wf_id", "score", "metrics", "iteration", "emitted_at"}`
    (`emitted_at` = Unix time, used for stale detection); read signals with
    `GET` then `DEL` of `<CM_WORKFLOW_ID>:signal`; messages: see below.
-3. **Python:** `from src.aucam_client import Reporter` (`emit()`,
+3. **Python:** `from aucam_client import Reporter` (`emit()`,
    `poll_signal()`, `wait_for_resume()`, `messages()`); it needs only `redis` / `radex`.
 
 ### Messages from the controller
@@ -286,6 +315,21 @@ Set with `CampaignSpec.data_backend`:
 | `LocalDictBackend` (default) | Local runs and tests; in-process |
 | `RhapsodyRedisBackend` | Redis server; `pip install -e ".[redis]"` |
 | `RadexDragonBackend` | Dragon distributed dictionary, multi-node HPC |
+
+With `RhapsodyRedisBackend`, every report is stored as a JSON object, from
+Python workflows too: `score` and `metrics` must be numbers, strings,
+booleans, `None`, lists or dicts of these (NumPy scalars and arrays are
+converted); anything else makes `reporter.emit()` raise `TypeError`. AuCaM
+ignores, with a warning, a value under a workflow's key that is not a JSON
+object.
+
+With any backend, AuCaM checks each report where it reads it, and a wrong
+value is dropped with a warning (once per workflow and field) instead of
+failing the campaign: `metrics` that is not a dict, a `cpu_seconds`,
+`gpu_seconds`, `cpu_hours` or `gpu_hours` that is not a number (numeric
+strings are accepted), a spending amount that is negative or not finite, an
+`emitted_at` that is not a time (the read time is used), unknown report keys.
+Other metrics are passed on as reported.
 
 ---
 
@@ -439,11 +483,12 @@ class BestScore(CampaignController):
 
 | Exit reason | When |
 |---|---|
-| `goals_satisfied` | The goal is reached: all `Goal`s are satisfied (each names a key of the observation, a threshold and `"minimize"` / `"maximize"`), or `decide()` returned `terminate=True` and the controller's `is_goal_reached()` is True (the built-in `goal_type` / `goal_n`, or your own) |
+| `goals_satisfied` | The goal is reached: all `Goal`s are satisfied (each names a metric, a threshold and `"minimize"` / `"maximize"`, and optionally `source`, `workflows` and `count` — see `Goal`), or `decide()` returned `terminate=True` and the controller's `is_goal_reached()` is True (the built-in `goal_type` / `goal_n`, or your own) |
 | `controller_terminate` | `decide()` returned `terminate=True` with the goal not reached |
 | `spending_limit` | The campaign's spending limit is reached and nothing is running, or actual spending went past it and the running workflows were cancelled (`on_limit="cancel"`, §9) |
 | `campaign_idle` | Idle for `idle_exit_s`: queue empty, nothing running or paused, no requests held by dependencies |
-| `controller_failed` | `max_consecutive_errors` policy cycles in a row failed (§5) |
+| `controller_failed` | `max_consecutive_errors` policy CYCLES in a row failed (§5) |
+| `consecutive_failures` | `max_consecutive_failures` WORKFLOWS in a row failed (raised or exited non-zero); off by default. A completed workflow resets the count, a cancelled one does not change it |
 | `signal` | AuCaM received SIGTERM or SIGINT, or `cm.stop()` was called |
 
 Then AuCaM clears the queue, cancels running workflows (gracefully where
@@ -451,21 +496,36 @@ their type has a grace period, see below; waiting up to `shutdown_timeout_s`
 in all), writes a final checkpoint and `run()` returns the outcome.
 
 **Restarting a campaign.** With `checkpoint_dir` set, AuCaM saves the
-campaign's state after every policy cycle. Started again with the same spec,
-it continues from it: the queue (with each request's own limits), requests
+campaign's state after every policy cycle. Started again with the same spec
+after it was interrupted (a signal, a crash), it continues from it: the queue (with each request's own limits), requests
 held by dependencies, counters, spending, learned costs and raised limits,
-the allocation history, goals (with the
-controller's changes) and the `state()` of the scheduling policy (the
-bandit's statistics) and of the controller. Workflows that were running:
+the allocation history, goals (with the controller's changes) together with
+the best metric values recorded for them (for all workflow types and per
+type) and how many workflows have met each `count` goal, and the `state()`
+of the scheduling policy (the bandit's statistics) and of the controller.
+Workflows that were running:
 
 - a command-line program reporting through Redis or Dragon may still be
   running: AuCaM **adopts** it under its old id, follows its reports, and
   finishes it on its `done` report (`aucam-report done --rc N`). If it sends
-  no report within `stale_timeout_s` (default 60 s), it died with AuCaM:
+  no report within `stale_timeout_s` (or, when that is unset, the longer of
+  60 s and three policy cycles), it died with AuCaM:
   AuCaM charges what it last reported and runs it again. An adopted program
   can be cancelled only through CANCEL (AuCaM has no handle to its task);
 - any other workflow died with AuCaM: AuCaM charges what it had spent by the
   last checkpoint and runs it again from the start.
+
+A campaign that **finished** on its own (goals, terminate, idle, spending
+limit) marks its last checkpoint finished. The next run with the same name
+and `checkpoint_dir` does not continue it: it moves it aside as
+`<name>.finished-<time>.json` and starts a new run. Whether the two runs are
+related is your choice, `CampaignSpec.learn_from_last_run`:
+
+- `False` (default) — independent: the new run starts from scratch. Use this
+  when you built the new spec from the last run's outcome yourself.
+- `True` — related: the new run starts with what the last one learned
+  (learned costs and resources per type, the scheduling policy's state);
+  its queue, counters, spending and goals still start fresh.
 
 **Graceful cancel.** Every cancel — by the controller, a rule, a limit, or at
 shutdown — is graceful for a workflow type with `cancel_grace_s > 0`
@@ -559,7 +619,8 @@ ranking, or after errors, the `fallback` policy decides (default: a bandit).
   `$OPENAI_API_KEY`). `client=` replaces the built-in HTTP client, e.g. with a
   stub in tests.
 - **`ADRController(policy)`** makes the campaign's decisions with a radical.adr
-  `Policy` (`pip install -e ../radical.adr`): every cycle AuCaM awaits
+  `Policy` (`pip install -e ".[adr]"`, which installs radical.adr from
+  GitHub): every cycle AuCaM awaits
   `policy.decide(obs)` and applies the Decision — spawn → launch request
   (`task_name` is the workflow type, `task_kwargs` its context), cancel →
   CANCEL, goals, stop → end the campaign. Its `launch` / `rules` only decide
@@ -811,6 +872,8 @@ command-line overrides. Their keys are specific to each example; see the
 | A command-line workflow's reports never arrive | It needs `RhapsodyRedisBackend` or `RadexDragonBackend` |
 | A dependency target starts immediately | Set `launch_on_start=False` on it |
 | The campaign ends with `campaign_idle` too early | Raise `idle_exit_s` or set it to `None` |
+| The campaign ends with `spending_limit` right after it starts | A workflow type's `spending_limit` is more than `budget.spending`, so no run fits; AuCaM logs a warning naming the type at startup |
+| Every run fails and the campaign keeps relaunching until its budget is gone | Set `max_consecutive_failures` (e.g. 3) to end it with `consecutive_failures`; the error is in the log after `worker raised` |
 | PAUSE has no effect | `supports_pause=True` is needed, and the workflow must `poll()` |
 | A cancel takes `cancel_grace_s` seconds | The workflow does not check for CANCEL; set its `cancel_grace_s` to 0 |
 | `llm_tokens` (or another dimension) stays 0 | Only `cpu_hours` / `gpu_hours` are charged without reports; the workflow must report it; see [budget.md](budget.md) §3 |
@@ -838,7 +901,38 @@ Planned features and known problems: [known gaps](known-gaps.md).
 | `age_threshold_s` | 300.0 | NORMAL requests waiting longer become HIGH |
 | `data_backend` | `None` → `LocalDictBackend` | §4 |
 | `checkpoint_dir` | `None` | Save state after every policy cycle; restore on restart (§6, "Restarting a campaign") |
+| `learn_from_last_run` | `False` | After a finished run with the same name: start with what it learned (§6) |
+| `max_consecutive_failures` | `None` | End the campaign after this many failed workflows in a row (§6) |
 | `scheduling_policy` | `None` → new `BanditSchedulingPolicy` | §8 |
+| `summary_path` | `None` | Where to write the end-of-campaign summary: a directory gets `<campaign>_summary.txt`, any other path is the file, `None` writes nothing (§2) |
+
+### `WorkflowConfig`
+
+One per workflow type. `name` and one of `block` / `launch_cmd` are required;
+`spending_limit` and `resources` are the starting amounts AuCaM learns from
+(§8), and a command-line workflow's `resources` may come from its
+`task_description` instead.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `name` | — | Required; the type's name, used in requests, goals and counts |
+| `block` | `None` | An async Python function AuCaM runs in-process (§3) |
+| `launch_cmd` | `None` | A command line AuCaM submits as a task instead (§3) |
+| `spending_limit` | `{}` | What one workflow may spend, at first (§8) |
+| `budget_floor` | `{}` | Below this the type is not launched at all |
+| `resources` | `{}` | What one workflow holds at once, at first (§8) |
+| `learn` | `True` | Let AuCaM size the next ones from what this type cost; `False` keeps the starting amounts (§8) |
+| `cancel_grace_s` | `None` → `CampaignSpec.cancel_grace_s` | Seconds between CANCEL and a forced stop (§6) |
+| `pause_timeout_s` | `None` | Cancel a workflow that has not picked up a PAUSE in this long (§6) |
+| `supports_pause` | `False` | The workflow polls for PAUSE, so PAUSE has an effect (§6) |
+| `launch_on_start` | `True` | AuCaM may launch this type from the controller's `launch` list at the start |
+| `max_running` | `None` | Most of this type running at once (the campaign's own limits still apply) |
+| `max_wall_time_s` | `None` | Cancel a workflow that runs longer than this (§6) |
+| `stale_timeout_s` | `None` | Cancel a workflow that stops reporting for this long, after its first report (§6) |
+| `env` | `{}` | Extra environment for a command-line workflow's task |
+| `task_description` | `{}` | Passed to the execution backend (`ranks`, `cores_per_rank`, …) for a command-line workflow (§3) |
+| `on_completion` | `None` | A hook run when a workflow of this type finishes (§7) |
+| `max_start_wait_s` | `None` | Cancel a workflow whose program never starts: no telemetry event and no report within this long after the launch. Off by default, because a backend queue is not a fault; set it where a task that never starts should not hold its allocation (§6) |
 
 ### `WorkflowResult`
 
@@ -856,7 +950,7 @@ Planned features and known problems: [known gaps](known-gaps.md).
 
 ### Imports
 
-Everything is in `src.aucam`: `CampaignManager`, `CampaignSpec`,
+Everything is in `aucam`: `CampaignManager`, `CampaignSpec`,
 `CampaignBudget`, `WorkflowConfig`, `WorkflowDependency`,
 `CampaignController`, `CancelRule`, `CostCancelRule`, `LaunchRule`, `Goal`, `PolicyResult`,
 `WorkflowMessage`, `Message`,
@@ -867,8 +961,22 @@ Everything is in `src.aucam`: `CampaignManager`, `CampaignSpec`,
 `RankingSchedulingPolicy`, `LLMSchedulingPolicy`, `ADRSchedulingPolicy`,
 `ADRController`, `LocalDictBackend`, `RhapsodyRedisBackend`,
 `RadexDragonBackend`, `TelemetrySnapshot`, `QueueSnapshot`, `BlockProfiler`,
-`TaskProfiler`, checkpoint helpers. The command-line reporting client is
-`src.aucam_client`.
+`TaskProfiler`, `format_campaign_summary`, checkpoint helpers. The
+command-line reporting client is `aucam_client`.
+
+The rest of what `aucam` exports is for writing a backend, a policy or a
+tool, rather than a campaign:
+
+| Name | What it is |
+|---|---|
+| `DataBackend` | The protocol a data backend implements (§4); `LocalDictBackend`, `RhapsodyRedisBackend` and `RadexDragonBackend` are the ones AuCaM ships |
+| `RadexDragonReporter` | What a Dragon worker process reports through, the Dragon counterpart of `aucam_client` |
+| `WorkflowStatus` | The states AuCaM tracks a workflow through, as they appear in a checkpoint |
+| `WorkflowQueue` | The request queue, for a tool reading a checkpoint's queue |
+| `BudgetAllocator` | The ledger: what is spent, held in flight and left (§2 of [budgets and spending](budget.md)) |
+| `RESOURCE_KEYS`, `NodeResources` | The resource names AuCaM knows (`cpus`, `gpus`, …) and one node's worth of them |
+| `CampaignCheckpoint`, `read_checkpoint`, `write_checkpoint`, `checkpoint_path` | A campaign's saved state, for reading or writing one outside AuCaM (§6) |
+| `parse_ranking` | Reads an AI ranking out of a model's reply, for a `RankingSchedulingPolicy` (§8) |
 
 ### Changes from earlier versions
 

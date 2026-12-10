@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignCheckpoint,
     CampaignController,
@@ -31,9 +31,9 @@ from src.aucam import (
     checkpoint_path,
     write_checkpoint,
 )
-from src.aucam.budget import BudgetAllocator
-from src.aucam.campaign import _CampaignInstance
-from src.aucam.checkpoint import (
+from aucam.budget import BudgetAllocator
+from aucam.campaign import _CampaignInstance
+from aucam.checkpoint import (
     QueuedRequestRecord,
     _from_json,
     _to_json,
@@ -134,8 +134,8 @@ def test_b3_learned_cost_unit() -> None:
     """_learned_cost() is empty until min_samples are reached, then the mean."""
     from unittest.mock import MagicMock
 
-    from src.aucam import CampaignBudget, CampaignController, CampaignSpec, WorkflowConfig
-    from src.aucam.campaign import _CampaignInstance
+    from aucam import CampaignBudget, CampaignController, CampaignSpec, WorkflowConfig
+    from aucam.campaign import _CampaignInstance
 
     spec = CampaignSpec(
         name="lc",
@@ -313,7 +313,7 @@ def test_dep_satisfied_missing_in_old_checkpoint() -> None:
 def test_dep_satisfied_restored_before_queue(tmp_path: Path) -> None:
     """After recovery, dep_satisfied is restored so queued target-type requests
     launch immediately without waiting for a redundant source completion."""
-    from src.aucam import WorkflowDependency
+    from aucam import WorkflowDependency
 
     class DoneCtrl(CampaignController):
         def decide(self, obs: dict) -> PolicyResult:
@@ -390,8 +390,8 @@ def test_inner_block_uid_registered_in_wf_tags() -> None:
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 
-    from src.aucam import CampaignBudget, CampaignController, CampaignSpec, WorkflowConfig
-    from src.aucam.campaign import _CampaignInstance
+    from aucam import CampaignBudget, CampaignController, CampaignSpec, WorkflowConfig
+    from aucam.campaign import _CampaignInstance
 
     spec = CampaignSpec(
         name="inner",
@@ -452,8 +452,8 @@ def test_inner_block_cross_campaign_not_registered() -> None:
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 
-    from src.aucam import CampaignBudget, CampaignController, CampaignSpec, WorkflowConfig
-    from src.aucam.campaign import _CampaignInstance
+    from aucam import CampaignBudget, CampaignController, CampaignSpec, WorkflowConfig
+    from aucam.campaign import _CampaignInstance
 
     spec = CampaignSpec(
         name="other",
@@ -760,8 +760,8 @@ def _task_event(etype: str, task_id: str, tag: str):
 def _counting_instance():
     from unittest.mock import MagicMock
 
-    from src.aucam import CampaignBudget, CampaignController, CampaignSpec, WorkflowConfig
-    from src.aucam.campaign import _CampaignInstance
+    from aucam import CampaignBudget, CampaignController, CampaignSpec, WorkflowConfig
+    from aucam.campaign import _CampaignInstance
 
     spec = CampaignSpec(
         name="counts",

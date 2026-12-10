@@ -19,14 +19,21 @@ comes out the far end of registry -> gate -> pointer -> `load_promoted` -> `resp
 from __future__ import annotations
 
 import asyncio
-import sys
 from pathlib import Path
 
 import pytest
 
 from tests.test_surrogate_workflows import (  # noqa: F401 -- the stubs are the harness
-    ASD, EXAMPLE, ROME, _FakeManager, _FakeReporter, _polled, _service, _stub_rome,
-    asd_workflows, needs_rome,
+    ASD,
+    EXAMPLE,
+    ROME,
+    _FakeManager,
+    _FakeReporter,
+    _polled,
+    _service,
+    _stub_rome,
+    asd_workflows,
+    needs_rome,
 )
 
 MODEL_B = "pocket_preorg"
@@ -179,8 +186,8 @@ def test_a_seeded_prior_is_served_as_a_real_response_through_the_whole_seam(tmp_
     disguise.
     """
     asd_workflows.rome_example_dir(str(ROME))
-    from asteer.contracts import SurrogateRequest
     import streams
+    from asteer.contracts import SurrogateRequest
     from preorg_train_wrapper import PRIOR_VALUES, preorg_predictor
 
     root = str(tmp_path / "registry")

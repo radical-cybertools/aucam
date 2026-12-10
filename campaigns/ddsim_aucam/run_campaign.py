@@ -34,9 +34,9 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignManager,
     CampaignSpec,
@@ -67,6 +67,7 @@ def build_spec(
     scheduling_policy: SchedulingPolicy | None = None,
     cpu_hours: float | None = None,
     gpu_hours: float | None = None,
+    summary_path: str | None = None,
     engine: str = "concurrent",
 ) -> CampaignSpec:
     """Describe one campaign: two arms, a controller, and a budget.
@@ -146,7 +147,9 @@ def build_spec(
         ],
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
+        summary_path=summary_path,
         checkpoint_dir=ccfg.checkpoint_dir,
+        max_consecutive_failures=ccfg.max_consecutive_failures,
         data_backend=data_backend,
         scheduling_policy=scheduling_policy,
     )
@@ -161,7 +164,7 @@ def _make_policy(name: str, ccfg=None) -> SchedulingPolicy | None:
     ref_s = stale_timeout / slow_multiplier  — calibrated to the fast arm's
     expected duration, so the fast arm naturally scores higher than the slow arm.
     """
-    from src.aucam import BanditSchedulingPolicy, FIFOSchedulingPolicy
+    from aucam import BanditSchedulingPolicy, FIFOSchedulingPolicy
 
     if name == "bandit":
         stale = ccfg.workflows.miniapps.stale_timeout_s if ccfg is not None else 1800.0
@@ -209,6 +212,7 @@ async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace
         cpu_hours=args.spending_cpu_hours,
         gpu_hours=args.spending_gpu_hours,
         engine=gcfg.engine,
+        summary_path=(args.summary or None),
     )
     logging.info(
         "[RUN] %s (num_step_fast=%d  num_step_slow=%d)",
@@ -278,6 +282,11 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         help="max concurrent replicas per campaign",
     )
     p.add_argument("--checkpoint-dir", default=ccfg.checkpoint_dir)
+    p.add_argument(
+        "--summary",
+        default=ccfg.summary_path,
+        help="where to write the campaign summary: a directory, a file, or '' to skip (a log line can be lost; the file cannot)",
+    )
 
     # MiniApps workflow parameters
     p.add_argument("--total-num-sim", type=int, default=ccfg.workflows.miniapps.total_num_sim)
@@ -326,6 +335,7 @@ def main() -> None:
     ccfg.controller.score_ceiling = args.score_ceiling
     ccfg.budget.max_concurrent = args.max_concurrent
     ccfg.checkpoint_dir = args.checkpoint_dir
+    ccfg.summary_path = args.summary
     ccfg.workflows.miniapps.total_num_sim = args.total_num_sim
     ccfg.workflows.miniapps.num_step = args.num_step
     ccfg.workflows.miniapps.num_epochs = args.num_epochs
@@ -336,7 +346,7 @@ def main() -> None:
         format="%(asctime)s  %(levelname)-7s  %(message)s",
         datefmt="%H:%M:%S",
     )
-    logging.getLogger("src.aucam").setLevel(log_level)
+    logging.getLogger("aucam").setLevel(log_level)
 
     asyncio.run(run(gcfg, ccfg, args))
 

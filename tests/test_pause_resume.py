@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 import os
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignDecision,
@@ -172,14 +172,14 @@ def test_pause_resume_lifecycle() -> None:
 
 def test_local_dict_backend_endpoint_is_none() -> None:
     """LocalDictBackend.endpoint() returns None (in-process, no external connection)."""
-    from src.aucam.data_backend import LocalDictBackend
+    from aucam.data_backend import LocalDictBackend
 
     assert LocalDictBackend().endpoint() is None
 
 
 def test_local_dict_signal_roundtrip() -> None:
     """write_signal / poll_signal / clear_signal round-trip on LocalDictBackend."""
-    from src.aucam.data_backend import LocalDictBackend
+    from aucam.data_backend import LocalDictBackend
 
     async def _run():
         backend = LocalDictBackend()

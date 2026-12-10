@@ -37,7 +37,7 @@ Three ways to use it:
   (``aucam-report emit --score 0.8 --metric cpu_hours=1.5``,
   ``aucam-report signal``, ``aucam-report wait-resume``, ``aucam-report messages``,
   ``aucam-report done``);
-* Python — ``from src.aucam_client import Reporter``.
+* Python — ``from aucam_client import Reporter``.
 
 This package imports only the standard library plus ``redis`` or ``radex``
 (lazily), so a compute node does not need the rest of AuCaM.
@@ -129,6 +129,7 @@ class Reporter:
             import redis  # noqa: PLC0415
 
             host, port = self.endpoint.rsplit(":", 1)
+            host = host.strip("[]")  # [ipv6]:port
             self._client = redis.Redis(host=host, port=int(port), protocol=2)
         return self._client
 

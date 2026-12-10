@@ -50,6 +50,13 @@ campaigns/*/work/
 
 # SLURM logs
 slurm-*.out
+
+# Redis dump written where a campaign or test runs
+dump.rdb
+logs/
+
+# Campaign summaries (summary_path defaults to the working directory)
+*_summary.txt
 slurm-*.err
 # ...and where this project's own `--output` puts them. `campaigns/*/logs/` below already
 # covers the per-campaign directory; the Delta scripts write `asd_<jobid>.{out,err}` to a
@@ -64,3 +71,8 @@ slurm-*.err
 
 # Local design notes under review
 docs/s1-design-note.md
+
+# per-learner / per-run state written by the campaigns
+campaigns/*/runs/
+campaigns/*/results/
+campaigns/*/logs/

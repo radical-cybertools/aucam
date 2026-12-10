@@ -44,11 +44,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from src.aucam import (
+from aucam import (
     CampaignController,
     LaunchRequest,
     PolicyResult,
-    WorkflowMessage,
     WorkflowResult,
 )
 

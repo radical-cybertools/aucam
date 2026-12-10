@@ -16,7 +16,7 @@
 #SBATCH --tasks-per-node=1
 #SBATCH --cpus-per-task=16
 #SBATCH --gpus-per-node=1
-#SBATCH --time=04:00:00
+#SBATCH --time=01:00:00
 #SBATCH --job-name=aucam_ddsim
 #SBATCH --mail-user=your@email.com
 #SBATCH --mail-type=ALL

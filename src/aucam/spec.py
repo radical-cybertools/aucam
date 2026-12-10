@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
@@ -9,6 +11,28 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, field_validator, model_validator
 
 from .types import WorkflowResult
+
+
+def _non_negative(value: object) -> bool:
+    """A finite number >= 0 (not a bool)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value) and value >= 0
+
+
+# A shell variable name: what the command-line wrapper may export.
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def env_name_part(key: object) -> str:
+    """``key`` as the tail of a variable name: ``CM_CTX_<tail>``.
+
+    Upper-cased; every character other than A-Z, 0-9 and _ becomes _, so a
+    key from a LaunchRequest (written by a controller, maybe an AI policy)
+    can never inject shell code.  ``"my-key"`` -> ``"MY_KEY"``.
+    """
+    return re.sub(r"[^A-Z0-9_]", "_", str(key).upper())
+
 
 if TYPE_CHECKING:
     pass
@@ -142,8 +166,27 @@ class WorkflowConfig(BaseModel):
     # Also the workflow's resources when it sets none.
     task_description: dict[str, Any] = {}
     on_completion: Callable[[WorkflowResult], None] | None = None
+    # Auto-cancel a workflow that was launched but never started within this
+    # many seconds (None: never).  A workflow whose task sits in the
+    # backend's queue is charged from its launch (B7), so it does hit
+    # max_wall_time_s and its spending limit in the end -- but only after
+    # burning them; this ends it as soon as the wait is plainly too long,
+    # and says so.  Only command-line workflows can be in that state; a
+    # Python block runs inside AuCaM and starts at once.
+    max_start_wait_s: float | None = None
 
     model_config = {"arbitrary_types_allowed": True}
+
+    @field_validator("env")
+    @classmethod
+    def _env_names(cls, env: dict[str, str]) -> dict[str, str]:
+        bad = [k for k in env if not ENV_NAME.fullmatch(k)]
+        if bad:
+            raise ValueError(
+                f"env names must be shell variable names (letters, digits, _; "
+                f"not starting with a digit): {bad}"
+            )
+        return env
 
     @model_validator(mode="before")
     @classmethod
@@ -191,6 +234,38 @@ class WorkflowConfig(BaseModel):
     def _check_max_running(cls, v):
         if v is not None and v < 1:
             raise ValueError("max_running must be >= 1 (or None)")
+        return v
+
+    @field_validator("max_start_wait_s")
+    @classmethod
+    def _check_max_start_wait(cls, v):
+        if v is not None and not (_non_negative(v) and v > 0):
+            raise ValueError("max_start_wait_s must be a finite number > 0 (or None)")
+        return v
+
+    # A limit of 0 or less would cancel every workflow of the type at the
+    # first policy cycle, and a NaN would silently switch the check off
+    # (every comparison with it is false), so neither is accepted (M7).
+    @field_validator("max_wall_time_s")
+    @classmethod
+    def _check_max_wall_time(cls, v):
+        if v is not None and not (_non_negative(v) and v > 0):
+            raise ValueError("max_wall_time_s must be a finite number > 0 (or None)")
+        return v
+
+    @field_validator("stale_timeout_s")
+    @classmethod
+    def _check_stale_timeout(cls, v):
+        if v is not None and not (_non_negative(v) and v > 0):
+            raise ValueError("stale_timeout_s must be a finite number > 0 (or None)")
+        return v
+
+    @field_validator("cancel_grace_s")
+    @classmethod
+    def _check_cancel_grace(cls, v):
+        # 0 is meaningful here: cancel at once, without asking first.
+        if v is not None and not _non_negative(v):
+            raise ValueError("cancel_grace_s must be a finite number >= 0 (or None)")
         return v
 
 
@@ -245,6 +320,13 @@ class CampaignBudget:
             raise ValueError("max_waiting_tasks must be >= 0, or None")
         if self.overcommit < 1:
             raise ValueError("overcommit must be >= 1.0")
+        for name in ("max_concurrent_workflows", "max_concurrency_per_workflow"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be an integer >= 1, got {value!r}")
+        for key, value in (self.spending or {}).items():
+            if not _non_negative(value):
+                raise ValueError(f"spending[{key!r}] must be a number >= 0, got {value!r}")
         from .types import RESOURCE_KEYS  # noqa: PLC0415
 
         if not isinstance(self.capacity, dict) or not self.capacity:
@@ -300,6 +382,26 @@ class CampaignSpec(BaseModel):
     # None = never end an idle campaign (it ends by goals, terminate, the
     # spending limit or a signal).
     idle_exit_s: float | Literal["auto"] | None = "auto"
+    # When the last run with this name and checkpoint_dir finished on its own
+    # (goals, terminate, idle, spending limit), whether this run is related to
+    # it (R3).  False (default): a new, independent run — e.g. one whose spec
+    # the caller already built from the last run's outcome.  True: start with
+    # what the last run learned (per-type costs and resource use, the
+    # scheduling policy's state); queue, counters, spending and goals start
+    # fresh either way.  An interrupted run (signal, crash) always resumes.
+    learn_from_last_run: bool = False
+    # End the campaign after this many workflows in a row have failed (raised
+    # or exited non-zero), with exit_reason "consecutive_failures": a campaign
+    # whose every run fails at once otherwise relaunches until its spending
+    # limit is used up.  A completed workflow resets the count; a cancelled
+    # one leaves it as is.  None (default): never.
+    max_consecutive_failures: int | None = None
+    # Where to write the end-of-campaign summary (None: nowhere).  A log line
+    # can be lost -- under Dragon a workflow that reconfigures root logging
+    # takes AuCaM's own records with it -- so the same facts also go to a file.
+    # A directory (existing, or a path ending in a separator) gets
+    # "<campaign>_summary.txt" inside it; any other path is used as the file.
+    summary_path: str | None = None
 
     model_config = {"arbitrary_types_allowed": True}
 
@@ -310,11 +412,25 @@ class CampaignSpec(BaseModel):
             raise ValueError("max_consecutive_errors must be >= 1 (or None)")
         return v
 
+    @field_validator("summary_path")
+    @classmethod
+    def _check_summary_path(cls, v):
+        if v is not None and not str(v).strip():
+            raise ValueError("summary_path must be a path (or None)")
+        return v
+
     @field_validator("min_cost_samples")
     @classmethod
     def _check_min_cost_samples(cls, v):
         if v < 1:
             raise ValueError("min_cost_samples must be >= 1")
+        return v
+
+    @field_validator("max_consecutive_failures")
+    @classmethod
+    def _check_max_consecutive_failures(cls, v):
+        if v is not None and v < 1:
+            raise ValueError("max_consecutive_failures must be >= 1 or None")
         return v
 
     @field_validator("idle_exit_s")
@@ -323,6 +439,30 @@ class CampaignSpec(BaseModel):
         if isinstance(v, (int, float)) and not isinstance(v, bool) and v < 0:
             raise ValueError("idle_exit_s must be >= 0, 'auto' or None")
         return v
+
+    def _check_values(self) -> None:
+        """Names that must match and numbers that must be in range."""
+        names = [w.name for w in self.workflows]
+        dupes = sorted({n for n in names if names.count(n) > 1})
+        if dupes:
+            raise ValueError(f"workflow names must be unique: {dupes}")
+        known = set(names)
+        for dep in self.dependencies:
+            missing = [n for n in (dep.source, dep.target) if n not in known]
+            if missing:
+                raise ValueError(
+                    f"dependency {dep.source!r} -> {dep.target!r}: unknown workflow {missing}"
+                )
+        if not (_non_negative(self.policy_interval_s) and self.policy_interval_s > 0):
+            raise ValueError(f"policy_interval_s must be > 0, got {self.policy_interval_s!r}")
+        for name in ("shutdown_timeout_s", "age_threshold_s", "cancel_grace_s"):
+            if not _non_negative(getattr(self, name)):
+                raise ValueError(f"{name} must be a number >= 0, got {getattr(self, name)!r}")
+        if isinstance(self.max_queue_depth, bool) or self.max_queue_depth < 1:
+            raise ValueError(f"max_queue_depth must be >= 1, got {self.max_queue_depth!r}")
+        timeout = self.decide_timeout_s
+        if timeout is not None and not (_non_negative(timeout) and timeout > 0):
+            raise ValueError(f"decide_timeout_s must be > 0 or None, got {timeout!r}")
 
     def idle_exit_after(self) -> float | None:
         """Seconds of idleness after which the campaign ends (None = never)."""
@@ -333,6 +473,7 @@ class CampaignSpec(BaseModel):
         return float(self.idle_exit_s)
 
     def model_post_init(self, __context: Any) -> None:
+        self._check_values()
         if self.data_backend is None:
             from .data_backend import LocalDictBackend  # noqa: PLC0415
 

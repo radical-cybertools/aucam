@@ -13,7 +13,7 @@ graceful shutdown, BudgetAllocator.
 import asyncio
 import time
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,

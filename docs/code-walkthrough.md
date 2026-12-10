@@ -11,8 +11,16 @@ planned work in [known gaps](known-gaps.md), and budget internals in
 
 | Module | Holds |
 |---|---|
+| `src/aucam/__init__.py` | What AuCaM promises its users: every public name, and `__all__` (the API snapshot guards it — see CONTRIBUTING.md) |
 | `src/aucam/manager.py` | `CampaignManager`: `run(spec)` (engine set-up, one campaign, its outcome), `stop()`, signal handling |
-| `src/aucam/campaign.py` | `_CampaignInstance`: everything that runs one campaign — launch, policy cycle, scheduler, accounting, dependencies, checkpoint, shutdown |
+| `src/aucam/campaign.py` | `_CampaignInstance`: runs one campaign — state, scheduler loop, policy cycle, goals, shutdown; the rest comes from the mixins below |
+| `src/aucam/_launching.py` | `LaunchMixin`: futures, the command-line wrapper, sizing, free capacity |
+| `src/aucam/_finishing.py` | `FinishMixin`: `_on_done` — results, hooks, allocation history, dependencies |
+| `src/aucam/_accounting.py` | `AccountingMixin`: costs, spending so far, task telemetry |
+| `src/aucam/_cancelling.py` | `CancelMixin`: cancel, pause, the automatic cancel rules |
+| `src/aucam/_checkpointing.py` | `CheckpointMixin`: build / restore checkpoints, adopt workflows after a restart |
+| `src/aucam/_campaign_support.py` | Module-level helpers and `_WorkflowInstance` (per-workflow state) |
+| `src/aucam/_asyncflow.py` | The AsyncFlow internals AuCaM uses, in one place |
 | `src/aucam/controller.py` | `CampaignController` base class, `CancelRule`, `LaunchRule`, `Goal`, `PolicyResult` |
 | `src/aucam/scheduler.py` | `SchedulingPolicy` (FIFO base; `size()` sizes each workflow), `FIFOSchedulingPolicy`, `BanditSchedulingPolicy` (UCB1), `RankingSchedulingPolicy` and `LLMSchedulingPolicy` (AI ranking, `refresh()`), `SchedulingContext`, `SizingContext` |
 | `src/aucam/adr.py` | `ADRController`, `ADRSchedulingPolicy`: bridges to radical.adr policies |
@@ -20,6 +28,7 @@ planned work in [known gaps](known-gaps.md), and budget internals in
 | `src/aucam/budget.py` | `BudgetAllocator`: the campaign's spending ledger |
 | `src/aucam/spec.py` | `CampaignSpec`, `CampaignBudget`, `WorkflowConfig`, `WorkflowDependency` |
 | `src/aucam/types.py` | `WorkflowResult`, `LaunchRequest`, `Allocation`, `AllocationRecord`, `CampaignOutcome`, snapshots and enums |
+| `src/aucam/summary.py` | `format_campaign_summary`: the end-of-campaign summary as text, which `CampaignSpec.summary_path` writes to a file |
 | `src/aucam/reporter.py` | `WorkflowReport`, `WorkflowReporter` (interface), `LocalDictReporter`, `Message` |
 | `src/aucam/data_backend.py` | `DataBackend` protocol; `LocalDictBackend`, `RadexDragonBackend`, `RhapsodyRedisBackend` and their reporters |
 | `src/aucam/checkpoint.py` | `CampaignCheckpoint` and its JSON read/write |

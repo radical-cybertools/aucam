@@ -51,12 +51,12 @@ def _impress():
     untestable without it.
     """
     from impress_a.cli import build_roles, load_spec
+    from impress_a.compose.interlock import TrustLedger
     from impress_a.integrations.aucam import (  # private: see the module docstring
         _fit_resources,
         _narrow_budget,
         _ReporterSink,
     )
-    from impress_a.compose.interlock import TrustLedger
     from impress_a.integrations.reporting import run_with_sink
     from impress_a.manager import CampaignManager
     from impress_a.tools.registry import Registry
@@ -1731,7 +1731,7 @@ class SurrogateService:
 
     # -- lifecycle ---------------------------------------------------------
 
-    async def start(self, flow: Any) -> "SurrogateService":
+    async def start(self, flow: Any) -> SurrogateService:
         """Bring every model's stream up and bind it, before the campaign exists.
 
         The engine is the campaign's own, handed to `CampaignManager(flow=...)` afterwards.
@@ -1742,6 +1742,7 @@ class SurrogateService:
         """
         rome_example_dir(self.rome_root)
         import run_asd_surrogates_rome as asd  # noqa: PLC0415
+
         # Imported here rather than reached through `asd`: that module imports `streams`
         # inside its own functions, so it is not an attribute of it.
         import streams as rome_streams  # noqa: PLC0415

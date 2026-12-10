@@ -30,7 +30,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from src.aucam import PolicyResult
+from aucam import PolicyResult
 
 ASD = Path(__file__).parent.parent / "campaigns" / "asd_campaign"
 if str(ASD) not in sys.path:

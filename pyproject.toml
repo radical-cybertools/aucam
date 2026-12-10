@@ -28,7 +28,7 @@ dependencies = [
 
 [project.scripts]
 # Report to CM from a command-line workflow written in any language.
-aucam-report = "src.aucam_client.cli:main"
+aucam-report = "aucam_client.cli:main"
 
 [project.optional-dependencies]
 # Redis DataBackend (RhapsodyRedisBackend) and the aucam-report client
@@ -49,9 +49,9 @@ telemetry = [
 ]
 
 # ADR bridge (ADRController, ADRSchedulingPolicy) for radical.adr policies.
-# radical.adr is not yet on PyPI; install editable:  pip install -e ../radical.adr
+# radical.adr is not on PyPI: installed from its GitHub repository.
 adr = [
-    "radical.adr",
+    "radical.adr @ git+https://github.com/radical-cybertools/radical.adr.git",
     "pydantic>=2",
 ]
 
@@ -66,22 +66,29 @@ dev = [
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
     "anyio>=4.0.0",
-    "ruff>=0.1.0",
+    # Redis tests (tests/test_aucam_client.py) run against an in-process fake
+    "fakeredis>=2.20",
+    "ruff>=0.17",
 ]
 
+[tool.setuptools]
+# src layout: the directory is not part of the import path, so the packages
+# are imported as `aucam` and `aucam_client` (M3).
+package-dir = {"" = "src"}
+
 [tool.setuptools.packages.find]
-where = ["."]
-include = ["src*"]
+where = ["src"]
+include = ["aucam*", "aucam_client*"]
 
 [tool.pyright]
 pythonVersion = "3.11"
 include = ["."]
-extraPaths = ["."]
+extraPaths = ["src"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-fix = true
+# No fix = true: plain `ruff check .` (as CI runs it) must report, not fix.
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "I", "N", "UP"]
@@ -89,9 +96,12 @@ ignore = ["UP007", "UP045", "E501"]
 
 [tool.ruff.lint.isort]
 # Stated rather than detected: ruff's detection of these changed between
-# versions. `src` is this package; the campaign runners import their sibling
-# modules (config.py, controller.py, ...) by plain name.
-known-first-party = ["src"]
+# versions. The campaign runners import their sibling modules (config.py,
+# controller.py, ...) by plain name.
+# `["src"]` until the 2026-12-09 merge onto upstream devel, which moved to a true
+# src layout: the packages are imported as `aucam` / `aucam_client`, and `src` is
+# no longer an import name at all, so naming it here grouped nothing.
+known-first-party = ["aucam", "aucam_client"]
 known-local-folder = ["config", "controller", "records", "reporting", "scheduler",
                       "workflows"]
 
@@ -102,7 +112,10 @@ indent-style = "space"
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests"]
+# so `pytest` works against the checkout, installed or not (src layout, M3)
+pythonpath = ["src"]
 asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "integration: marks tests as integration tests",
@@ -110,7 +123,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["src"]
+source = ["aucam", "aucam_client"]
 omit = ["tests/*"]
 
 [tool.coverage.report]

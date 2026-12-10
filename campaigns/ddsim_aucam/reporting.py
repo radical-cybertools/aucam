@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from src.aucam import CampaignOutcome, SchedulingPolicy, WorkflowResult
+from aucam import CampaignOutcome, SchedulingPolicy, WorkflowResult
 
 from config import CampaignConfig
 

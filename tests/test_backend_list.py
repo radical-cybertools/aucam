@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from radical.asyncflow import LocalExecutionBackend
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,

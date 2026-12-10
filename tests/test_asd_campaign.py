@@ -24,7 +24,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from src.aucam import CampaignBudget, CampaignManager, CampaignSpec, WorkflowConfig
+from aucam import CampaignBudget, CampaignManager, CampaignSpec, WorkflowConfig
 
 ASD = Path(__file__).parent.parent / "campaigns" / "asd_campaign"
 sys.path.insert(0, str(ASD))  # `workflows` imports `records`, as the campaign does

@@ -26,13 +26,159 @@ sbatch delta_sbatch.sh
 
 | File | Purpose |
 |---|---|
-| `run_campaign.py` | Entry point — builds the AuCaM `CampaignSpec` and runs it |
-| `controller.py` | `ImpressController` — goal tracking, live score logging, budget monitor |
+| `run_campaign.py` | Entry point — builds the AuCaM `CampaignSpec` and runs it (`--spec` for one type, `--multi-arm` for three) |
+| `controller.py` | `ImpressController` (one type) and `MultiArmController` (three): goal tracking, live scores, cancel rules, the plots' telemetry |
+| `quality.py` | Experiment 2: `QualityController`, which keeps a run while it pays and ends a good one with `FINISH`, and the bandit's good-design reward |
+| `scheduler.py` | The policies the experiments compare — `bandit`, `throughput`, `fifo`, `even` — and `RecordingPolicy`, which writes which type was picked and when |
+| `make_specs.py` | Writes the three arms' specs from IMPRESS's mock spec (see *The specs*) |
+| `calibrate_borderline.sh` | Sweeps the middle arm's knob until it pays *sometimes* |
+| `plot_results.py`, `plot_quality.py` | The figures, drawn from a run's telemetry (`--stats` prints each arm's hit rate instead) |
+| `run_results_experiment.sh`, `run_quality_experiment.sh` | One experiment each: the steered campaign, its baselines, then the figures |
 | `config.py` | Dataclasses + YAML loaders for `GlobalConfig` / `CampaignConfig` |
-| `campaign_configs/campaign.yaml` | Campaign defaults (goal, budget, spending limits) |
-| `campaign_configs/global.yaml` | Engine / telemetry defaults |
+| `campaign_configs/campaign.yaml` | Campaign defaults (goal, budget, spending limits), used for a local run |
+| `campaign_configs/campaign_multi_arm.yaml` | The experiments' campaign: three types, a node-sized allocation |
+| `campaign_configs/campaign_hpc.yaml` | The single-type campaign for a Delta node — `delta_sbatch.sh` picks it when `SLURM_JOB_ID` is set |
+| `campaign_configs/global.yaml` | Engine / telemetry defaults (the engine picks the launcher; the backends come from the IMPRESS spec) |
 | `delta_env_setup.sh` | Create the VE on Delta (run once) |
 | `delta_sbatch.sh` | Slurm job script |
+
+---
+
+## The two experiments
+
+The campaign above answers "does it run". These answer "what did AuCaM
+contribute", from a run's own telemetry rather than from an assertion. On the
+mock tools they are quick -- four campaigns each: about 90 seconds for
+experiment 1 at `GOAL_N=30` and about four minutes for experiment 2 (macOS,
+2026-12-03) -- and each writes its figures beside the telemetry they came
+from.
+
+```bash
+pip install matplotlib               # the figures need it; the campaigns do not
+python make_specs.py                 # the three arms, from IMPRESS's mock spec
+./run_results_experiment.sh          # experiment 1 — 60 results (GOAL_N=30 for a shorter run)
+./run_quality_experiment.sh          # experiment 2 — 60 good designs
+```
+
+Each script runs `make_specs.py` itself when `specs/` is missing, so the
+second line is only there to show what happens.
+
+**Experiment 1 — the same campaign and goal, steered and not.** Four runs:
+the bandit with a cost-cancel rule, an even split with neither, and each
+alone — a 2x2, so the two mechanisms can be told apart rather than only
+measured together. `plot_results.py` then draws `figures/`:
+
+| Figure | Question |
+|---|---|
+| `01_steering_vs_baseline.png` | Did steering reach the goal for less? |
+| `02_bandit_learning.png` | Did the scheduler learn which type pays, and stop exploring? |
+| `03_cancellation_savings.png` | What did cancelling in flight save, run by run? (skipped when nothing was cancelled mid-campaign) |
+| `04_mechanisms.png` | Steering and cancelling separated: what is each worth, with and without the other? |
+
+**Experiment 2 — *N* good designs, for the fewest GPU-hours.** A design is
+good once its quality reaches a bar. IMPRESS keeps improving a run for as
+long as it is allowed to, so `QualityController` decides every cycle whether
+each run is worth its next one: a run whose design has reached the bar is
+ended with `FINISH` — stopped early, but counted as a completion, not a
+cancellation — and one that is not paying is cancelled. The bandit is
+rewarded for good designs per GPU-hour. Four runs again (bandit or even
+split, with the controller stopping runs or not), and `plot_quality.py`
+draws `figures/quality/`.
+
+### What they look like
+
+Three of them, kept in `figures/` so this page has something to show. They
+are from the run of 2026-12-03 (`GOAL_N=30`, mock tools) while the middle arm
+was still being calibrated, so **the ratios will move** when it is; what each
+figure says will not. A run overwrites them, along with the others it draws;
+only the three below are committed.
+
+![Steering vs baseline](figures/01_steering_vs_baseline.png)
+
+*Experiment 1, figure 1. The same goal reached twice. The hatched part of
+each bar is what went to runs that produced nothing -- the steered campaign
+spends less and wastes a smaller share of it.*
+
+![Steering and cancelling, separated](figures/04_mechanisms.png)
+
+*Experiment 1, figure 4. The 2x2: what each mechanism is worth with and
+without the other. Cancelling earns its keep on a campaign that keeps
+launching a type that cannot pay; steer away from that type and there is
+little left to catch.*
+
+![What 30 good designs cost](figures/q3_cost_of_n_designs.png)
+
+*Experiment 2, figure 3. The same 30 good designs, four ways. The orange
+block is the GPU-hours spent improving a design after it was already good
+enough -- which is what `FINISH` removes -- and the hatched block is runs
+that never got there, which the cancel rule removes.*
+
+Both scripts run on `campaign_configs/campaign_multi_arm.yaml`;
+`campaign.yaml` stays the single-type local default.
+
+**The specs.** The arms differ in one knob of IMPRESS's mock spec,
+`params.mock_rfd3_design.difficulty`, which that spec documents: 0.25 clears
+every bar, 0.5 misses acceptance while keeping the pattern's trust, 0.8 goes
+under the integrity floor. That is what gives the scheduler something to
+learn — one type that pays, one that sometimes does, one that rarely does.
+`make_specs.py` writes the six specs into `specs/` as a few-line edit of
+`mock-small-molecule-binding.yaml` from the IMPRESS checkout (`$IMPRESS_DIR`,
+or `--from`) -- `campaign_id`, `difficulty`, and for the middle arm
+`diffusion_steps` -- keeping that file's thresholds, chain and comments; the
+experiment-2 set also raises `target_front` and `max_cycles`, so a run keeps
+improving its design until the controller stops it. They are generated rather
+than committed, because IMPRESS owns the format and a copy here would go
+stale; `--specs-dir` overrides.
+
+**Calibrating the arms.** The middle arm is the one worth checking after a
+change to IMPRESS or to the base spec. It has to pay *sometimes*: an arm that
+never clears a bar is a second hopeless arm, and the scheduler then only has
+to tell one live arm from two dead ones, which is a weaker thing to
+demonstrate. One short run says where it sits:
+
+```bash
+python make_specs.py                      # or --borderline-steps 130, see below
+GOAL_N=30 ./run_results_experiment.sh
+python plot_results.py --stats --telemetry runs/even.jsonl
+```
+
+Read the **even-split** run, not the bandit's: the bandit starves the arm it
+dislikes, which is exactly the arm being judged, so its sample is both small
+and chosen. At `GOAL_N=30` the even split gives every arm about thirty runs.
+
+```
+arm                    launched finished cancelled  with a result   rate
+Tractable                    30       30         0             30  100%
+Borderline                   29       29         0              0    0%
+Refractory                   29       28         1              0    0%
+```
+
+That is a dead middle arm: 0 of 29. `--stats` says so itself when a run is
+too thin to judge -- fewer than ten completions of an arm and it tells you to
+read the even-split run instead.
+
+`difficulty` alone turned out to be close to a step: on 2026-12-03, 0.4
+cleared every bar and 0.45 and 0.5 cleared none, over 29 runs each. So the
+borderline arm keeps the 0.5 the base spec calls "a weak design" and is given
+more sampling to compensate — `diffusion_steps: 110` against the base spec's
+50, the knob that spec says "can pull a chain back over its bars after
+difficulty has pushed it under". That is also what a scientist would do with
+a hard target, and it makes the arm marginal by construction rather than by
+bisection. `--borderline-steps` moves it: more steps, more often over the
+bar. It is a wide knob too — 50 cleared nothing and 110 cleared everything on
+2026-12-03 — so `./calibrate_borderline.sh` sweeps it, one even-split
+campaign per value, and prints the arm's rate for each:
+
+```
+steps   borderline
+   60   0 of 15 runs (0%)
+   70   4 of 15 runs (27%)
+   80   9 of 16 runs (56%)
+   90  15 of 15 runs (100%)
+```
+
+(Illustrative numbers — run it to get yours.) Then
+`python make_specs.py --borderline-steps 80`.
 
 ---
 
@@ -179,29 +325,35 @@ After the drop the queue is empty and nothing can run, so the campaign shuts dow
 ========================================================================
   CAMPAIGN SUMMARY  impress-mock-small-molecule-binding
 ========================================================================
-  exit            : spending_limit
-  goal reached    : False
-  elapsed         : 6.9s
+  exit             : spending_limit
+  goal reached     : False
+  elapsed          : 6.9s
 
-  workflows run   : 3
-    completed     : 3
-    cancelled     : 0  (cancel rate 0%)
-    failed        : 0
-    budget_cancels: 0
-    resource_cancels: 0
-    unfit_dropped : 1
-  controller_errors: 0
+  workflows run    : 3
+    completed      : 3
+    cancelled      : 0  (cancel rate 0%)
+    failed         : 0
+    at its limit   : 0 budget, 0 resources
+    unfit dropped  : 1
+  controller errors: 0
 
   spent:
     cpu_hours           : 0.000012
     gpu_hours           : 0.000000
 
-  impress scores:
-    n               : 3
-    best_progress   : 1.000
-    avg_progress    : 1.000
+  controller summary:
+    impress:
+      avg_progress        : 1.0
+      best_progress       : 1.0
+      n                   : 3
 ========================================================================
 ```
+
+The same block is written to a file when `--summary` is given (a directory
+gets `impress-…_summary.txt`): under Dragon the IMPRESS path reconfigures
+root logging, so these records can be missing from the job log entirely, and
+then the file is all that says how the campaign ended. `summary_path` in
+`campaign_configs/campaign.yaml` sets it for every run.
 
 `unfit_dropped=1` — the one DROP at the scheduler level. All three completed
 workflows scored `progress=1.000`, so `avg_progress=1.000`.

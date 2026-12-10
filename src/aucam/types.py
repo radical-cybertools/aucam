@@ -19,6 +19,10 @@ class WorkflowStatus(StrEnum):
 
 class CampaignDecision(StrEnum):
     CANCEL = "CANCEL"
+    # End a running workflow because it is done -- its result is good enough,
+    # and more time would not improve it.  Stopped exactly like CANCEL, but
+    # counted as completed (returncode 0, WorkflowResult.finished).
+    FINISH = "FINISH"
     PAUSE = "PAUSE"
     RESUME = "RESUME"
     NOOP = "NOOP"
@@ -65,6 +69,11 @@ class WorkflowResult:
     # exited on its own within its grace period; "forced" — AuCaM cancelled it
     # (no grace period, or it did not exit in time).  None if not cancelled.
     cancel: str | None = None
+    # The controller ended it with FINISH: stopped early because it was done.
+    # Counted as completed (returncode 0).
+    finished: bool = False
+    # Why the controller ended it (PolicyResult.reasons), for FINISH or CANCEL.
+    reason: str | None = None
 
 
 @dataclass
@@ -225,7 +234,7 @@ class CampaignOutcome:
     elapsed_s: float
     goal_reached: bool
     # Why the campaign ended: goals_satisfied, controller_terminate,
-    # spending_limit, campaign_idle or signal.
+    # spending_limit, campaign_idle, consecutive_failures or signal.
     exit_reason: str = "unknown"
     spent: dict[str, float] = field(default_factory=dict)  # actual resource consumption
     summary: dict = field(default_factory=dict)  # controller-provided scientific aggregates
@@ -251,3 +260,14 @@ class CampaignOutcome:
     # The campaign's goals when it ended, including changes the controller
     # made while it ran (Goal objects).
     goals: list = field(default_factory=list)
+    # Reported values AuCaM had to drop or replace, by workflow type and
+    # field: {"fast_sim": {"cpu_hours": 2}}.  A workflow misreporting its
+    # spending or metrics shows up here rather than only in the log.
+    report_issues: dict[str, dict[str, int]] = field(default_factory=dict)
+    # Goal metric -> why it never had a usable value, naming the workflow
+    # types involved.  A goal listed here could not be reached.
+    goals_without_data: dict[str, str] = field(default_factory=dict)
+    # Workflow type -> the first failure's error, one line.
+    failure_examples: dict[str, str] = field(default_factory=dict)
+    # Of the completions, those the controller ended with FINISH, per type.
+    finished: dict[str, int] = field(default_factory=dict)

@@ -1,0 +1,231 @@
+# Changelog
+
+## Unreleased
+
+### Added
+
+- `CampaignDecision.FINISH`: end a running workflow because it is **done** —
+  its result is good enough and more time would not improve it. The workflow
+  is stopped exactly as `CANCEL` stops it, but counted as a completion
+  (`returncode 0`), so the campaign's cancel counters and a bandit's reward do
+  not read a success as a failure. `WorkflowResult.finished` says it happened.
+- `PolicyResult.reasons`: why a workflow in `decisions` is being stopped, by
+  workflow id. It reaches the log (`[WORKFLOW-x] FINISH (policy): …`) and
+  `WorkflowResult.reason`, for `FINISH` and `CANCEL` alike, so a controller
+  need not keep its own record of what it decided and why.
+- `CampaignOutcome.finished` and `CampaignController.finished`: of the
+  completions, how many were ended with `FINISH`, per workflow type. The
+  campaign summary's by-type line says so — `3 ok (2 finished early)` — so a
+  campaign that stops runs on quality rather than on failure reads correctly.
+
+## 0.1.0 — 2026-12-02
+
+No public names, parameters or fields were removed or renamed; everything new
+has a default. The behaviour changes below can still affect existing code.
+
+### Added
+
+- `CampaignSpec.summary_path`: where to write the end-of-campaign summary (a
+  directory gets `<campaign>_summary.txt`; `None`, the default, writes
+  nothing). The summary has until now been a log line only, and a log line
+  can be lost — under Dragon a workflow that reconfigures root logging takes
+  AuCaM's own records with it, and the exit reason is gone for the whole run.
+  Writing it is best-effort: a campaign that did its work is not failed by a
+  full disk at the very end, so a problem there is a warning.
+- `format_campaign_summary(outcome)`: the same block of text, from the
+  `CampaignOutcome` that `run()` returns, so a campaign can print it, add
+  sections of its own, or keep it beside its results. It carries what a log
+  line holds plus the per-type breakdown, the goals, the spend, and the
+  problems worth seeing — failures, goals without data, and report issues.
+  A controller summary that groups its numbers (`{"impress": {"n": 3, …}}`)
+  is unfolded one level, so no row holds a dict's repr. The example
+  campaigns all take `--summary` (default: the working directory), and
+  `impress_campaign` now logs this text instead of a view of its own, so its
+  console output and its summary file cannot drift apart.
+
+- `WorkflowConfig.max_start_wait_s` (default `None`, off): auto-cancel a
+  workflow that was launched but never started within this many seconds.
+  Only a command-line workflow can be in that state; a Python block runs
+  inside AuCaM and starts at once.
+- `CampaignSpec.max_consecutive_failures` (default `None`, off): end the
+  campaign after this many failed workflows in a row, with the new exit
+  reason `consecutive_failures`. A completed workflow resets the count.
+  Such a campaign did not finish on its own, so its checkpoint resumes
+  like an interrupted one.
+- A warning at startup when a workflow type's `spending_limit` is more than
+  the campaign's `budget.spending` in the same dimension: such a run never
+  fits, and the campaign ends with `spending_limit` almost at once.
+- `CampaignSpec.learn_from_last_run` (default `False`): after a run with the
+  same name and `checkpoint_dir` finished on its own, whether the next run
+  starts with what it learned (see "Checkpoints" below).
+- `RhapsodyRedisBackend.close()`, `WorkflowQueue.entries()`,
+  `WorkflowReport.from_dict()`; `write_checkpoint()` also accepts the text
+  from `serialize_checkpoint()`.
+- `CampaignCheckpoint.finished` and `exit_reason` (last fields).
+- `CampaignOutcome.report_issues`, `goals_without_data` and
+  `failure_examples` (last fields): reported values AuCaM had to drop or
+  replace (workflow type -> field -> count), goal metrics that never had a
+  usable value and why, and the first error per workflow type. They are also
+  in the `SUMMARY` log line. A workflow that misreports, a goal that cannot
+  be reached, or a run that failed are visible in a campaign's own summary
+  instead of only in the log, which a batch job's user may never read.
+- The SUMMARY log line also shows `cycle_errors=`, `hook_errors=`,
+  `finish_errors=` and `unknown_dropped=` (before `spent=`).
+- The `[adr]` extra installs radical.adr from
+  https://github.com/radical-cybertools/radical.adr.
+
+### Changed
+
+- **The packages are imported as `aucam` and `aucam_client`** (M3), not
+  `src.aucam` and `src.aucam_client`. They still live under `src/`, which is
+  now a source directory rather than a package of its own, so a project with
+  its own `src/` no longer collides with AuCaM's. For callers: drop the
+  `src.` prefix from imports; a script that put the checkout root on
+  `sys.path` should point at `<checkout>/src`; `--cov=src` becomes
+  `--cov=aucam`. `pytest` works against a checkout without installing, as
+  before. Nothing else about the public API changed, and the API snapshot
+  records the new annotation paths.
+- Everything AuCaM needs from AsyncFlow's telemetry now goes through public
+  API (M2): the manager that `start_telemetry()` returns, its `session_id`
+  and `emit()` with RHAPSODY's own event classes, and
+  `WorkflowEngine.backend.name`. One private read is left -- the raw event
+  log, which has no public accessor -- in a single place, and written up in
+  `docs/known-gaps.md` as a request to RHAPSODY.
+
+**Specs that are now rejected.**
+
+`CampaignSpec`, `CampaignBudget` and `WorkflowConfig` raise `ValueError` for
+values that used to be accepted and then misbehaved:
+
+- duplicate workflow names; a `WorkflowDependency` whose `source` or `target`
+  is not a workflow of the spec;
+- `policy_interval_s <= 0`; negative `shutdown_timeout_s`, `age_threshold_s`
+  or `cancel_grace_s`; `max_queue_depth < 1`; `decide_timeout_s <= 0`;
+- `max_concurrent_workflows` or `max_concurrency_per_workflow` that is not
+  an integer >= 1; a `spending` limit that is not a finite number >= 0;
+- a `WorkflowConfig.env` name that is not a shell variable name (letters,
+  digits and `_`, not starting with a digit).
+
+**Behaviour.**
+
+- **Unknown workflow types.** A `LaunchRequest` for a type the campaign does
+  not have is dropped with a warning. It used to be held forever, and the
+  campaign never went idle.
+- **Reports.** AuCaM checks each report where it reads it: a wrong value is
+  dropped or fixed with a warning instead of ending the campaign (e.g.
+  `metrics` that is not a dict, a non-numeric `cpu_seconds`, `node_id: 42`
+  becomes `"42"`, unknown keys in a stored report are ignored).
+  `WorkflowResult.final_metrics` shows the cleaned values. A policy cycle
+  that still fails is logged and skipped; `CampaignManager.run()` returns an
+  outcome instead of raising.
+- **Remote data backends.** A workflow that finishes while AuCaM reads its
+  report from Redis or Dragon no longer ends the campaign (`KeyError`).
+- **Redis data backend.** Reports are stored and read as JSON only. A Python
+  workflow's `reporter.emit()` with a `score` or `metrics` that is not JSON
+  (NumPy values are converted) raises `TypeError`; a stored value that is not
+  a JSON object is ignored with a warning. The backend keeps one connection
+  instead of one per call, and accepts IPv6 endpoints (`[::1]:6379`).
+- **Command-line workflows.** Names of exported variables built from
+  `LaunchRequest` keys use only `A-Z`, `0-9` and `_`: context key `my-key`
+  is `CM_CTX_MY_KEY` (such a variable used to be missing).
+- **Hooks.** If `controller.on_complete()`, `on_completion`,
+  `controller.progress()` or a scheduling policy's `on_outcome()` raises,
+  the error is logged and the workflow is still finished: its spending is
+  recorded and its dependencies are checked.
+- **Spending.** Resources × time is charged for the time a workflow ran: a
+  Python block from its start; a command-line workflow with task telemetry
+  from its task's start or first report, so time waiting in the backend's
+  queue is no longer charged, nor counted against its spending limit or
+  `max_wall_time_s`. `WorkflowResult.wall_time_s` is still time since
+  launch. Durations use a monotonic clock.
+- **Telemetry fallback.** CPU use from AsyncFlow telemetry is split among
+  overlapping workflows (as GPU use was) and counts only the workflow's node
+  when known, so GPU-only workflows are charged less CPU.
+- **Cancels at a limit.** A run that ends on its own before a cancel for
+  going over its limit takes effect is no longer `over_budget` /
+  `over_resources`, does not raise the next run's limit, and is not counted
+  in `budget_cancels` / `resource_cancels`.
+
+**Checkpoints.**
+
+- A campaign that ends on its own (goals, terminate, idle, spending limit)
+  marks its final checkpoint finished. The next run with the same name and
+  `checkpoint_dir` moves it aside (`<name>.finished-<time>.json`) and starts
+  a new run — from scratch by default, or with what the last run learned
+  when `learn_from_last_run=True`. It used to restore the finished state.
+  A run that was interrupted (signal, crash) still resumes.
+- Checkpoints written by earlier versions load as before, and are resumed
+  (they do not record whether the run finished; delete one to start fresh).
+- Records with fields this version does not know load with a warning; a
+  checkpoint from a newer version is moved aside and the run starts fresh.
+- A request that was raised to HIGH priority by aging stays HIGH after a
+  restore.
+
+### Fixed
+
+- A reported spending amount that was not a number (dropped by
+  `clean_report`) left its dimension with no source. For `cpu_hours` /
+  `gpu_hours` AuCaM fell back to resources x run time silently; for a
+  dimension with no charge rate (`llm_tokens` and other reported-only ones)
+  nothing could be charged at all, so a workflow that had reported 900
+  tokens was charged none of them. Now the fallback warns, and a dimension
+  that cannot be estimated holds the last amount the workflow reported.
+- `clean_report` now also cleans `cpus_in_use` / `gpus_in_use`. AuCaM reads
+  them to cancel a workflow using more than it was given; a wrong value was
+  ignored silently, so that check simply stopped working.
+- A program that had already finished was cancelled anyway, and the run
+  filed as "cancelled at its limit". When a workflow's last report is the
+  one that puts it over a limit, the program has usually exited by the time
+  AuCaM reads it, and neither its future nor its exit code shows that yet.
+  The controller was told `returncode` -1 for a program that exited 0, the
+  campaign counted a cancellation that never happened, and the next run of
+  that type had its limit raised by 25 % while the finished run's real cost
+  -- the better figure, and the one the sizing mechanism wants -- was
+  discarded, because only successful runs teach it. AuCaM now takes a
+  workflow at its word when its last report says it has finished
+  (`aucam-report done --rc N`, `Reporter().done(rc)`): it neither decides
+  nor performs a cancellation for it, and says once, where the run is
+  recorded, that it finished over its limit. A report that arrives *after*
+  AuCaM asked it to stop is unaffected: stopping because you were asked is
+  still a cancellation.
+- A cancellation was counted by reason (stale reporter, wall time, spending
+  limit, resources) when a policy cycle *decided* it, so one that was never
+  carried out -- because the program finished first -- left the campaign's
+  counters too high. The reason is now counted where the cancellation
+  happens, with the rest of the outcome.
+- A workflow's run time was measured from the wrong moment, in three ways
+  that together meant a command-line workflow could be charged for a
+  backend queue wait, or not charged at all. The run clock now starts at
+  the launch -- charging too much beats charging nothing, which would put a
+  quiet workflow beyond `max_wall_time_s` and its spending limit for as
+  long as it stayed quiet -- and the first evidence of the real start
+  corrects it, once:
+  - A task event's own time, as before (telemetry).
+  - Otherwise the first report's `emitted_at`: the moment the workflow
+    emitted it, not the moment AuCaM read it, which is a policy cycle later
+    (10 s in the HPC configs) and more again on a remote read. The
+    telemetry path already used the event's own time; the report path threw
+    the figure away.
+  - Only the first such correction counts. A later report says nothing
+    about when the program started, so a workflow that reports every few
+    seconds would otherwise be charged for its last interval instead of its
+    whole run.
+  Both are clamped into the window between the launch and now, so a
+  workflow's own clock being off cannot move its start outside its run.
+  Without telemetry none of this applied at all before: a command-line
+  workflow was marked running at launch and no report could correct it.
+- The `max_wall_time_s` cancellation warning said `wall=` for a figure that
+  is the time the workflow ran, which read as the time since launch when a
+  workflow had sat in a queue. It now says `ran=`.
+- A goal whose metric never gets a usable value is reported once a few
+  workflows have completed (`[GOALS]` warning and `goals_without_data`),
+  naming the workflow types that reported it and what they sent. Such a
+  campaign used to run to its budget without saying why.
+
+### Internal
+
+- `campaign.py` is split into mixins (`_launching.py`, `_finishing.py`,
+  `_accounting.py`, `_cancelling.py`, `_checkpointing.py`) and
+  `_campaign_support.py`; `from aucam.campaign import ...` still works.
+  The AsyncFlow attributes used without a public API are in `_asyncflow.py`.
+- `pyproject.toml` no longer sets ruff `fix = true`: `ruff check .` reports.

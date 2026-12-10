@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import json
+import logging
+import threading
+import time
+from collections.abc import Callable
 from typing import Any, Protocol, runtime_checkable
 
 from .reporter import LocalDictReporter, Message, WorkflowReport, WorkflowReporter, unread
 from .types import CampaignDecision
+
+logger = logging.getLogger(__name__)
 
 # Message channel (CM → workflow), same keys on every remote backend:
 #   <wf_id>:messages       — the messages not yet read, oldest first (CM writes)
@@ -20,21 +29,55 @@ def _append(stored: list | None, read: int, message: dict) -> list:
     return [m for m in (stored or []) if int(m.get("seq", 0)) > read] + [message]
 
 
-def _decode_report(raw: bytes | None) -> dict | None:
-    """Decode a report stored in Redis.
 
-    Command-line workflows write UTF-8 JSON (the language-neutral protocol of
-    ``src.aucam_client``); Python reporters write a pickled dict.
+def _json_default(value: Any) -> Any:
+    """JSON for NumPy-style scalars and arrays (``.item()`` / ``.tolist()``)."""
+    for method in ("tolist", "item"):
+        fn = getattr(value, method, None)
+        if callable(fn):
+            return fn()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
+def _encode_report(payload: dict) -> bytes:
+    """A report as UTF-8 JSON, the one format reports are stored in.
+
+    Raise TypeError if the score or metrics cannot be written as JSON.
+    """
+    try:
+        return json.dumps(payload, default=_json_default).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise TypeError(
+            f"report is not JSON-serializable ({exc}); with a Redis DataBackend, "
+            "score and metrics must be numbers, strings, booleans, None, lists or "
+            "dicts of these (NumPy scalars and arrays are converted)"
+        ) from exc
+
+
+def _decode_report(raw: bytes | None, key: str = "?") -> dict | None:
+    """Decode a report stored in Redis: a UTF-8 JSON object, else None.
+
+    Every writer (``aucam_client`` and the Python reporter) writes JSON.
+    Anything else is ignored with a warning, never unpickled: unpickling runs
+    code chosen by whoever wrote the value.
     """
     if not raw:
         return None
     if raw[:1] == b"\x80":  # pickle protocol header
-        import pickle  # noqa: PLC0415
-
-        return pickle.loads(raw)
-    import json  # noqa: PLC0415
-
-    return json.loads(raw.decode("utf-8"))
+        logger.warning(
+            "[DATA] report %r is pickled; pickled reports are not read (only JSON) — ignored",
+            key,
+        )
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+    except (UnicodeDecodeError, ValueError):
+        logger.warning("[DATA] report %r is not valid UTF-8 JSON — ignored", key)
+        return None
+    if not isinstance(data, dict):
+        logger.warning("[DATA] report %r is not a JSON object — ignored", key)
+        return None
+    return data
 
 
 @runtime_checkable
@@ -149,7 +192,6 @@ class RadexDragonBackend:
     """
 
     def __init__(self, descriptor: str) -> None:
-        import threading  # noqa: PLC0415
 
         self._descriptor = descriptor
         self._lock = threading.Lock()
@@ -249,9 +291,9 @@ class RadexDragonBackend:
                 return client.get_picklable(wf_id)
 
         raw = await asyncio.to_thread(_read)
-        if raw is None:
+        if not isinstance(raw, dict):
             return None
-        return WorkflowReport(**raw)
+        return WorkflowReport.from_dict(raw, wf_id)
 
     async def delete_report(self, wf_id: str) -> None:
         import asyncio  # noqa: PLC0415
@@ -330,6 +372,43 @@ class RadexDragonReporter(WorkflowReporter):
         return new
 
 
+def _parse_endpoint(descriptor: str) -> tuple[str, int]:
+    """``host:port``, ``[ipv6]:port`` or ``ipv6:port`` -> (host, port)."""
+    host, sep, port = descriptor.strip().rpartition(":")
+    if not sep or not host or not port.isdigit():
+        raise ValueError(f"Redis endpoint must be host:port, got {descriptor!r}")
+    return host.strip("[]"), int(port)
+
+
+class _RedisConnection:
+    """One redis-py client per endpoint, made on first use (D1).
+
+    redis-py clients are thread-safe and pool their connections, so every
+    asyncio.to_thread() call shares one instead of opening a TCP connection
+    per call.
+    """
+
+    def __init__(self, host: str, port: int) -> None:
+        self.host, self.port = host, port
+        self._client: Any = None
+        self._lock = threading.Lock()
+
+    def client(self) -> Any:
+        with self._lock:
+            if self._client is None:
+                import redis  # noqa: PLC0415
+
+                self._client = redis.Redis(host=self.host, port=self.port, protocol=2)
+            return self._client
+
+    def close(self) -> None:
+        with self._lock:
+            client, self._client = self._client, None
+        if client is not None:
+            with contextlib.suppress(Exception):
+                client.close()
+
+
 class RhapsodyRedisBackend:
     """
     DataBackend backed by a Redis instance managed by Rhapsody.
@@ -341,52 +420,31 @@ class RhapsodyRedisBackend:
     """
 
     def __init__(self, descriptor: str) -> None:
-        host, port = descriptor.split(":")
-        self._host = host
-        self._port = int(port)
+        self._host, self._port = _parse_endpoint(descriptor)
+        self._conn = _RedisConnection(self._host, self._port)
 
     def endpoint(self) -> str:
-        return f"{self._host}:{self._port}"
+        host = f"[{self._host}]" if ":" in self._host else self._host
+        return f"{host}:{self._port}"
+
+    def close(self) -> None:
+        """Close the shared Redis connection (optional; also on garbage collection)."""
+        self._conn.close()
+
+    async def _call(self, fn: Callable[[Any], Any]) -> Any:
+        return await asyncio.to_thread(lambda: fn(self._conn.client()))
 
     # ── Signal channel ────────────────────────────────────────────────────────
 
     async def write_signal(self, wf_id: str, decision: CampaignDecision) -> None:
-        import asyncio  # noqa: PLC0415
-
-        host, port = self._host, self._port
-
-        def _write():
-            import redis  # noqa: PLC0415
-
-            redis.Redis(host=host, port=port, protocol=2).set(f"{wf_id}:signal", decision.value)
-
-        await asyncio.to_thread(_write)
+        await self._call(lambda r: r.set(f"{wf_id}:signal", decision.value))
 
     async def poll_signal(self, wf_id: str) -> CampaignDecision | None:
-        import asyncio  # noqa: PLC0415
-
-        host, port = self._host, self._port
-
-        def _peek():
-            import redis  # noqa: PLC0415
-
-            raw = redis.Redis(host=host, port=port, protocol=2).get(f"{wf_id}:signal")
-            return raw.decode() if raw else None
-
-        raw = await asyncio.to_thread(_peek)
-        return CampaignDecision(raw) if raw else None
+        raw = await self._call(lambda r: r.get(f"{wf_id}:signal"))
+        return CampaignDecision(raw.decode()) if raw else None
 
     async def clear_signal(self, wf_id: str) -> None:
-        import asyncio  # noqa: PLC0415
-
-        host, port = self._host, self._port
-
-        def _del():
-            import redis  # noqa: PLC0415
-
-            redis.Redis(host=host, port=port, protocol=2).delete(f"{wf_id}:signal")
-
-        await asyncio.to_thread(_del)
+        await self._call(lambda r: r.delete(f"{wf_id}:signal"))
 
     async def send_message(self, wf_id: str, message: dict) -> None:
         import asyncio  # noqa: PLC0415
@@ -408,47 +466,37 @@ class RhapsodyRedisBackend:
     # ── Report channel ────────────────────────────────────────────────────────
 
     def make_reporter(self, wf_id: str) -> RhapsodyRedisReporter:
-        return RhapsodyRedisReporter(wf_id=wf_id, host=self._host, port=self._port)
+        return RhapsodyRedisReporter(wf_id=wf_id, host=self._host, port=self._port, conn=self._conn)
 
     async def get_report(self, wf_id: str) -> WorkflowReport | None:
-        import asyncio  # noqa: PLC0415
-
-        host, port = self._host, self._port
-
-        def _read():
-            import redis  # noqa: PLC0415
-
-            client = redis.Redis(host=host, port=port, protocol=2)
-            return _decode_report(client.get(wf_id))
-
-        data = await asyncio.to_thread(_read)
+        data = _decode_report(await self._call(lambda r: r.get(wf_id)), wf_id)
         if data is None:
             return None
-        return WorkflowReport(**data)
+        return WorkflowReport.from_dict(data, wf_id)
 
     async def delete_report(self, wf_id: str) -> None:
-        import asyncio  # noqa: PLC0415
-
-        host, port = self._host, self._port
-
-        def _del():
-            import redis  # noqa: PLC0415
-
-            r = redis.Redis(host=host, port=port, protocol=2)
-            r.delete(wf_id)
-            r.delete(f"{wf_id}:signal")
-            r.delete(wf_id + MESSAGES_SUFFIX, wf_id + MESSAGES_READ_SUFFIX)
-
-        await asyncio.to_thread(_del)
+        # Upstream's pooled `_call` replaces our per-operation client, and the two
+        # message keys ours deleted are carried onto it rather than dropped.
+        await self._call(
+            lambda r: r.delete(
+                wf_id,
+                f"{wf_id}:signal",
+                wf_id + MESSAGES_SUFFIX,
+                wf_id + MESSAGES_READ_SUFFIX,
+            )
+        )
 
 
 class RhapsodyRedisReporter(WorkflowReporter):
     """Reporter that reads/writes Redis via redis-py (blocking, wrapped in to_thread)."""
 
-    def __init__(self, wf_id: str, host: str, port: int) -> None:
+    def __init__(
+        self, wf_id: str, host: str, port: int, conn: _RedisConnection | None = None
+    ) -> None:
         self._wf_id = wf_id
         self._host = host
         self._port = port
+        self._conn = conn if conn is not None else _RedisConnection(host, port)
 
     async def emit(
         self,
@@ -457,55 +505,43 @@ class RhapsodyRedisReporter(WorkflowReporter):
         metrics: dict | None = None,
         iteration: int = 0,
     ) -> None:
-        import asyncio  # noqa: PLC0415
-        import pickle  # noqa: PLC0415
-        import time as _time  # noqa: PLC0415
-
         payload = {
             "wf_id": self._wf_id,
             "score": score,
             "metrics": metrics or {},
-            "emitted_at": _time.time(),
+            "emitted_at": time.time(),
             "iteration": iteration,
         }
-        host, port, wf_id = self._host, self._port, self._wf_id
-
-        def _write():
-            import redis  # noqa: PLC0415
-
-            redis.Redis(host=host, port=port, protocol=2).set(wf_id, pickle.dumps(payload))
-
-        await asyncio.to_thread(_write)
+        # The same JSON as aucam_client writes; encoded here so a value
+        # that is not JSON fails in the workflow's own emit() call.
+        data = _encode_report(payload)
+        wf_id = self._wf_id
+        await asyncio.to_thread(lambda: self._conn.client().set(wf_id, data))
 
     async def poll(self) -> CampaignDecision | None:
-        import asyncio  # noqa: PLC0415
+        key = f"{self._wf_id}:signal"
 
-        host, port, wf_id = self._host, self._port, self._wf_id
-
-        def _pop():
-            import redis  # noqa: PLC0415
-
-            r = redis.Redis(host=host, port=port, protocol=2)
-            key = f"{wf_id}:signal"
-            raw = r.get(key)
-            if raw:
-                r.delete(key)
-            return raw.decode() if raw else None
+        def _pop() -> bytes | None:
+            # GET and DEL in one transaction: a signal written in between is
+            # not lost.
+            pipe = self._conn.client().pipeline(transaction=True)
+            pipe.get(key)
+            pipe.delete(key)
+            raw, _ = pipe.execute()
+            return raw
 
         raw = await asyncio.to_thread(_pop)
-        return CampaignDecision(raw) if raw else None
+        # UPSTREAM'S `.decode()`: the pooled client returns bytes, so the old
+        # `CampaignDecision(raw)` built a decision from b"..." and never matched.
+        return CampaignDecision(raw.decode()) if raw else None
 
     async def messages(self) -> list[Message]:
-        import asyncio  # noqa: PLC0415
-        import json  # noqa: PLC0415
-
-        host, port = self._host, self._port
         key, read_key = self._wf_id + MESSAGES_SUFFIX, self._wf_id + MESSAGES_READ_SUFFIX
 
+        # The REPORTER has no `_call` (that is the backend's); it has `_conn`, the
+        # same pooled connection, which is what `poll` above uses.
         def _take() -> list[Message]:
-            import redis  # noqa: PLC0415
-
-            r = redis.Redis(host=host, port=port, protocol=2)
+            r = self._conn.client()
             raw, read = r.get(key), r.get(read_key)
             new, cursor = unread(json.loads(raw) if raw else None, int(read or 0))
             if new:

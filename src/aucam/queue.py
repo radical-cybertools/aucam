@@ -103,6 +103,11 @@ class WorkflowQueue:
         self._heap = new_heap
         return True
 
+    def entries(self) -> list[tuple[LaunchRequest, LaunchPriority]]:
+        """Every queued request with the priority it has now (aging included)."""
+        by_rank = {rank: pri for pri, rank in _PRI.items()}
+        return [(req, by_rank[rank]) for rank, _, _, req in self._heap]
+
     def clear(self) -> int:
         """Discard all queued requests. Returns the number removed."""
         n = len(self._heap)

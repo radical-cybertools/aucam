@@ -1,0 +1,24 @@
+{
+ "emit": {
+  "wf_id": "compat.sim.0001",
+  "score": {
+   "loss": 0.25
+  },
+  "metrics": {
+   "cpu_hours": 0.5
+  },
+  "iteration": 3,
+  "emitted_at": 1700000000.0
+ },
+ "done": {
+  "wf_id": "compat.sim.0001",
+  "score": 0.9,
+  "metrics": {
+   "cpu_hours": 0.75
+  },
+  "iteration": 4,
+  "emitted_at": 1700000100.0,
+  "done": true,
+  "returncode": 0
+ }
+}

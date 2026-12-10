@@ -19,7 +19,7 @@ Usage
     # HPC with Dragon and telemetry:
     python run_campaign.py \\
         --spec path/to/spec.yaml \\
-        --global-config campaign_configs/global_hpc.yaml \\
+        --global-config campaign_configs/global.yaml \\
         --engine dragon --verbose \\
         --telemetry-dir /path/to/tel
 
@@ -31,22 +31,30 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import sys
-import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
-from src.aucam import (
+from quality import QualityController, good_design_reward, objective_bars
+
+from aucam import (
     BanditSchedulingPolicy,
     CampaignBudget,
     CampaignManager,
     CampaignSpec,
     WorkflowConfig,
+    format_campaign_summary,
 )
 
 from config import CampaignConfig, GlobalConfig, load_campaign, load_global
-from controller import ImpressController
+from controller import ImpressController, MultiArmController
+from scheduler import RecordingPolicy, make_policy
+
+# Our own logger, not root's: the IMPRESS path under Dragon reconfigures root
+# logging, and root's records go with it (see _setup_logging).
+logger = logging.getLogger("impress_campaign")
 
 # ── Campaign spec ──────────────────────────────────────────────────────────────
 
@@ -60,6 +68,7 @@ def build_spec(
     model: str = "D",
     report_interval_s: float = 30.0,
     guard: bool = True,
+    summary_path: str | None = None,
 ) -> CampaignSpec:
     """Describe one IMPRESS campaign: one workflow type, budget, and controller.
 
@@ -82,7 +91,7 @@ def build_spec(
         reward_fn = impress_reward_fn
     except ImportError:
         # IMPRESS not installed: fall back to manual config (useful for testing)
-        logging.warning(
+        logger.warning(
             "impress_a not importable — falling back to manually configured WorkflowConfig. "
             "Install IMPRESS-A (`pip install -e /path/to/IMPRESS/agent`) for full integration."
         )
@@ -132,12 +141,270 @@ def build_spec(
         workflows=[wf_config],
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
+        summary_path=summary_path,
         checkpoint_dir=ccfg.checkpoint_dir,
+        max_consecutive_failures=ccfg.max_consecutive_failures,
         scheduling_policy=scheduling_policy,
     )
 
 
 # ── Execution ──────────────────────────────────────────────────────────────────
+
+
+def _spending_for(budget) -> dict[str, float]:
+    """The campaign's spending limit: what the config states, or the allocation.
+
+    With `wall_hours` set, the allocation is the budget: each resource's hours
+    are capacity x wall_hours, so a job's own size decides what the campaign
+    may spend.  AuCaM has no wall_hours of its own -- it keeps spending
+    dimensions and `max_wall_time_s` -- so the arithmetic belongs here.  A
+    dimension the config states caps that one tighter and wins.
+    """
+    stated = {
+        dim: float(v) for dim in ("cpu_hours", "gpu_hours") if (v := budget.spending.get(dim))
+    }
+    if not budget.wall_hours:
+        return stated
+    derived = {
+        hours: float(budget.capacity.get(res, 0)) * float(budget.wall_hours)
+        for res, hours in (("cpus", "cpu_hours"), ("gpus", "gpu_hours"))
+        if budget.capacity.get(res)
+    }
+    derived.update(stated)
+    return derived
+
+
+# ── Three workflow types ───────────────────────────────────────────────────────
+
+_WF_SPECS = {
+    "binding_tractable": "mock-binding-tractable.yaml",
+    "binding_borderline": "mock-binding-borderline.yaml",
+    "binding_refractory": "mock-binding-refractory.yaml",
+}
+# Experiment 2: the same three types, allowed to keep improving past a first design.
+_QUALITY_SPECS = {t: f.replace("mock-binding-", "mock-quality-") for t, f in _WF_SPECS.items()}
+
+
+def build_multi_arm_spec(
+    *,
+    name: str,
+    specs_dir: str,
+    ccfg: CampaignConfig,
+    model: str = "D",
+    report_interval_s: float = 1.0,
+    guard: bool = True,
+    telemetry_path: str | None = None,
+    policy_name: str = "bandit",
+    score_floor: float = 0.0,
+    cost_cancel: float = 0.0,
+    quality_bar: float = 0.0,
+    stops: bool = True,
+    no_design: float = 0.018,
+    patience: float = 0.018,
+    summary_path: str | None = None,
+) -> CampaignSpec:
+    """Three IMPRESS workflow types (tractable / borderline / refractory).
+
+    Each is a separate WorkflowConfig backed by its own IMPRESS spec. The
+    scheduling policy learns rewards from the progress scores they report and
+    shifts allocation toward the types that pay — which is why it calls them
+    arms.
+
+    With `quality_bar` set this is experiment 2: the types' quality specs, a
+    QualityController deciding how long each run lives, and a cost-aware bandit
+    rewarded for good designs.
+    """
+    from impress_a.integrations.aucam import reward_fn as impress_reward_fn
+    from impress_a.integrations.aucam import workflow_config as impress_workflow_config
+
+    specs_path = Path(specs_dir)
+    wf_specs = _QUALITY_SPECS if quality_bar else _WF_SPECS
+    wf_configs = []
+    for wf_type, spec_file in wf_specs.items():
+        type_cfg = getattr(ccfg.workflows, wf_type, None)
+        overrides: dict = {}
+        if type_cfg is not None:
+            # A small per-launch reservation (0.5 gpu_hours) instead of the spec's own
+            # 4.0 ceiling, so all three types fit in the campaign budget at once.
+            if gpu_sl := type_cfg.spending_limit.get("gpu_hours"):
+                overrides["spending_limit"] = {"gpu_hours": float(gpu_sl)}
+            if type_cfg.budget_floor:
+                overrides["budget_floor"] = dict(type_cfg.budget_floor)
+            overrides["stale_timeout_s"] = type_cfg.stale_timeout_s
+        # Cost learning off: each type's cycle count is fixed, so a learned cost would
+        # only narrow the limit until launches were dropped for being under the floor.
+        overrides["learn"] = False
+        wf_configs.append(
+            impress_workflow_config(
+                specs_path / spec_file,
+                name=wf_type,
+                model=model,
+                report_interval_s=report_interval_s,
+                guard=guard,
+                **overrides,
+            )
+        )
+
+    if quality_bar:
+        bars = objective_bars(specs_path / next(iter(wf_specs.values())))
+        ctrl = QualityController(
+            workflow_types=list(wf_specs),
+            bars=bars,
+            quality_bar=quality_bar,
+            goal_n=ccfg.controller.goal_n,
+            no_design=no_design,
+            patience=patience,
+            stops=stops,
+            telemetry_path=telemetry_path,
+            in_flight_per_type=ccfg.budget.max_concurrency_per_workflow,
+            budget_warn_fraction=ccfg.controller.budget_warn_fraction,
+        )
+        reward_fn, cost_aware = good_design_reward(bars, quality_bar), True
+    else:
+        ctrl = MultiArmController(
+            workflow_types=list(wf_specs),
+            goal_n=ccfg.controller.goal_n,
+            budget_warn_fraction=ccfg.controller.budget_warn_fraction,
+            telemetry_path=telemetry_path,
+            in_flight_per_type=ccfg.budget.max_concurrency_per_workflow,
+            score_floor=score_floor,
+            cost_cancel={"gpu_hours": cost_cancel} if cost_cancel else None,
+        )
+        reward_fn, cost_aware = impress_reward_fn, False
+
+    spending = _spending_for(ccfg.budget)
+
+    budget = ccfg.budget
+    return CampaignSpec(
+        name=name,
+        budget=CampaignBudget(
+            max_concurrent_workflows=budget.max_concurrent,
+            max_concurrency_per_workflow=budget.max_concurrency_per_workflow,
+            capacity=budget.capacity,
+            # _spending_for: the config's figures, or capacity x wall_hours.
+            spending=spending,
+            on_limit=budget.on_limit,
+            target_utilization=budget.target_utilization,
+            max_waiting_tasks=budget.max_waiting_tasks,
+            overcommit=budget.overcommit,
+        ),
+        controller=ctrl,
+        workflows=wf_configs,
+        policy_interval_s=ccfg.policy_interval_s,
+        shutdown_timeout_s=ccfg.shutdown_timeout_s,
+        checkpoint_dir=ccfg.checkpoint_dir,
+        summary_path=summary_path,
+        # Wrapped so the figures can show WHICH type the scheduler picked and when —
+        # the launch order and the exploration behind it live only in the scheduler.
+        # The baseline policies are wrapped too, or an A/B would compare a recorded
+        # run against an empty one.
+        scheduling_policy=RecordingPolicy(
+            make_policy(policy_name, reward_fn=reward_fn, cost_aware=cost_aware),
+            ctrl.record,
+        ),
+    )
+
+
+def _resolve_spec(spec: str) -> str:
+    """A path to a spec file, or the name of one impress_a ships.
+
+    The specs live in the IMPRESS checkout, so a path to one is long and
+    machine-dependent; a bare `mock-binding-tractable.yaml` is what a reader
+    can type.
+    """
+    if Path(spec).is_file():
+        return spec
+    candidate = Path(_impress_specs_dir()) / Path(spec).name
+    if candidate.is_file():
+        return str(candidate)
+    raise SystemExit(
+        f"no spec at {spec!r}, and IMPRESS has none by that name. "
+        f"It has: {', '.join(sorted(f.name for f in Path(_impress_specs_dir()).glob('*.yaml')))}"
+    )
+
+
+def _impress_specs_dir() -> str:
+    """Where the specs live: `./specs`, else `agent/campaigns/` in IMPRESS.
+
+    The experiments' three difficulty arms are not IMPRESS's own specs, and
+    are not kept here either: `make_specs.py` derives them from IMPRESS's mock
+    spec into `./specs`, which is what this prefers.  Failing that, the
+    IMPRESS checkout -- `--specs-dir` (handled by the caller), `$IMPRESS_DIR`,
+    then the checkout behind an editable `impress_a` install -- since the
+    single-type specs do live there.
+    """
+    local = Path(__file__).parent / "specs"
+    if local.is_dir():
+        return str(local)
+    if impress_dir := os.environ.get("IMPRESS_DIR"):
+        path = Path(impress_dir) / "agent" / "campaigns"
+    else:
+        import impress_a  # noqa: PLC0415 - only to locate an editable checkout
+
+        # <checkout>/agent/src/impress_a/__init__.py -> <checkout>/agent/campaigns
+        path = Path(impress_a.__file__).resolve().parents[2] / "campaigns"
+    if not path.is_dir():
+        raise SystemExit(
+            f"no IMPRESS specs at {path}.\n"
+            "Set IMPRESS_DIR to your IMPRESS checkout, or point --specs-dir at a "
+            "directory holding " + ", ".join(_WF_SPECS.values())
+        )
+    return str(path)
+
+
+def _check_specs(specs_dir: str, wf_specs: dict[str, str]) -> None:
+    """Stop now if a spec is missing, naming every one of them.
+
+    Without this the campaign fails inside the first workflow_config() call,
+    after the engine is up, with one file named -- and an experiment script
+    then runs three more campaigns that fail the same way.
+    """
+    missing = [f for f in wf_specs.values() if not (Path(specs_dir) / f).is_file()]
+    if not missing:
+        return
+    have = sorted(p.name for p in Path(specs_dir).glob("*.y*ml"))
+    raise SystemExit(
+        f"{specs_dir}: no " + ", ".join(missing) + ".\n"
+        "These are the experiment's three difficulty arms. Write them with\n"
+        "    python make_specs.py\n"
+        "which derives them from IMPRESS's own mock spec (it needs IMPRESS_DIR or\n"
+        "--from), or point --specs-dir at a directory that already holds them."
+        + (f"\nWhat is in that directory: {', '.join(have)}" if have else "")
+    )
+
+
+async def _make_backends(gcfg: GlobalConfig, spec_path: str):
+    """The execution backend(s) to build AuCaM's engine over.
+
+    IMPRESS-A runs its tasks on AuCaM's engine and routes them by name, so the
+    engine needs IMPRESS's `compute` and `local` routes (plus `ai` for a locally
+    hosted reasoner): `impress_backends()` builds them from the IMPRESS spec's
+    `backend` and `backend_config`, and returns a list that AsyncFlow (>= 0.7)
+    takes as named routes.  Without it (an IMPRESS-A older than CON-1), one
+    backend chosen by `engine`, as before.
+    """
+    try:
+        from impress_a.integrations.aucam import impress_backends
+    except ImportError:
+        impress_backends = None
+    if impress_backends is not None:
+        backends = await impress_backends(spec_path)
+        logger.info(
+            "Execution backends from the IMPRESS spec (its `backend` setting; "
+            "--engine=%s only picks the launcher): %s",
+            gcfg.engine,
+            ", ".join(getattr(b, "name", type(b).__name__) for b in backends),
+        )
+        return backends
+    if gcfg.engine == "dragon":
+        from rhapsody.backends.execution.dragon import DragonExecutionBackend
+
+        return await DragonExecutionBackend()
+    if gcfg.engine == "concurrent":
+        from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
+
+        return await ConcurrentExecutionBackend()
+    return None
 
 
 async def run(
@@ -146,26 +413,50 @@ async def run(
     spec_path: str,
     args: argparse.Namespace,
 ) -> None:
-    if gcfg.engine == "dragon":
-        from rhapsody.backends.execution.dragon import DragonExecutionBackend
+    if args.multi_arm:
+        import tempfile  # noqa: PLC0415 - only for a multi-arm run
 
-        backend = await DragonExecutionBackend()
-    elif gcfg.engine == "concurrent":
-        from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
-
-        backend = await ConcurrentExecutionBackend()
+        # A fresh provenance root per run: otherwise IMPRESS reloads the
+        # previous run's results.jsonl, finds the objectives already
+        # satisfied, and stops.
+        os.environ["IMPRESS_A_RUN_ROOT"] = tempfile.mkdtemp(prefix="impress_multi_arm_")
+        specs_dir = args.specs_dir or _impress_specs_dir()
+        wf_specs = _QUALITY_SPECS if args.quality_bar else _WF_SPECS
+        _check_specs(specs_dir, wf_specs)
+        # All three types use the same backend; build routes from any spec.
+        spec_path = str(Path(specs_dir) / next(iter(wf_specs.values())))
+        name = "impress-multi-arm"
+        spec = build_multi_arm_spec(
+            name=name,
+            specs_dir=specs_dir,
+            ccfg=ccfg,
+            model=args.model,
+            report_interval_s=args.report_interval_s,
+            guard=not args.no_guard,
+            telemetry_path=args.telemetry_out,
+            policy_name=args.policy,
+            score_floor=args.score_floor,
+            cost_cancel=args.cost_cancel,
+            quality_bar=args.quality_bar,
+            stops=not args.no_stops,
+            no_design=args.no_design,
+            patience=args.patience,
+            summary_path=(args.summary or None),
+        )
     else:
-        backend = None
+        spec_path = _resolve_spec(spec_path)
+        name = f"impress-{Path(spec_path).stem}"
+        spec = build_spec(
+            name=name,
+            spec_path=spec_path,
+            ccfg=ccfg,
+            model=args.model,
+            report_interval_s=args.report_interval_s,
+            guard=not args.no_guard,
+            summary_path=(args.summary or None),
+        )
 
-    name = f"impress-{Path(spec_path).stem}"
-    spec = build_spec(
-        name=name,
-        spec_path=spec_path,
-        ccfg=ccfg,
-        model=args.model,
-        report_interval_s=args.report_interval_s,
-        guard=not args.no_guard,
-    )
+    backend = await _make_backends(gcfg, spec_path)
 
     cm = CampaignManager(
         backend=backend,
@@ -173,70 +464,65 @@ async def run(
         telemetry_checkpoint_dir=gcfg.telemetry.dir or None,
     )
 
-    t0 = time.monotonic()
     try:
         outcome = await cm.run(spec)
     finally:
-        if backend is not None and hasattr(backend, "shutdown"):
-            await backend.shutdown()
-    elapsed = time.monotonic() - t0
-
-    _log_outcome(name, outcome, elapsed)
-
-
-def _log_outcome(name: str, outcome, elapsed: float) -> None:
-    n_ok = outcome.completed.get("impress", 0)
-    n_cancel = outcome.cancelled.get("impress", 0)
-    n_fail = outcome.failed.get("impress", 0)
-    n_run = n_ok + n_cancel + n_fail
-    cancel_rate = n_cancel / max(1, n_run)
-
-    lines = [
-        "",
-        "=" * 72,
-        f"  CAMPAIGN SUMMARY  {name}",
-        "=" * 72,
-        f"  exit            : {outcome.exit_reason}",
-        f"  goal reached    : {outcome.goal_reached}",
-        f"  elapsed         : {elapsed:.1f}s",
-        "",
-        f"  workflows run   : {n_run}",
-        f"    completed     : {n_ok}",
-        f"    cancelled     : {n_cancel}  (cancel rate {100 * cancel_rate:.0f}%)",
-        f"    failed        : {n_fail}",
-        f"    budget_cancels: {outcome.budget_cancels}",
-        f"    resource_cancels: {outcome.resource_cancels}",
-        f"    unfit_dropped : {outcome.unfit_dropped}",
-        f"  controller_errors: {outcome.controller_errors}",
-    ]
-
-    if outcome.spent:
-        lines.append("")
-        lines.append("  spent:")
-        for k, v in sorted(outcome.spent.items()):
-            lines.append(f"    {k:<20}: {v:.6f}")
-
-    if outcome.model_usage:
-        lines.append("")
-        lines.append("  model_usage:")
-        for k, v in sorted(outcome.model_usage.items()):
-            lines.append(f"    {k:<20}: {v}")
-
-    s = (outcome.summary or {}).get("impress", {})
-    if s:
-        lines.append("")
-        lines.append("  impress scores:")
-        lines.append(f"    n               : {s.get('n', 0)}")
-        if s.get("best_progress") is not None:
-            lines.append(f"    best_progress   : {s['best_progress']:.3f}")
-            lines.append(f"    avg_progress    : {s.get('avg_progress', 0):.3f}")
-
-    lines.append("=" * 72)
-    for line in lines:
-        logging.info(line)
+        # AuCaM does not shut down backends it was given.
+        for b in backend if isinstance(backend, list) else [backend]:
+            if b is not None and hasattr(b, "shutdown"):
+                await b.shutdown()
+    _log_outcome(outcome)
 
 
-# ── CLI ────────────────────────────────────────────────────────────────────────
+def _log_outcome(outcome) -> None:
+    """Log the campaign summary: the same text AuCaM writes to --summary.
+
+    One renderer for both, so the console and the file cannot drift apart.
+    The IMPRESS scores come through as the controller's summary, which
+    `ImpressController.get_summary` fills.
+    """
+    logger.info("")
+    for line in format_campaign_summary(outcome).rstrip("\n").split("\n"):
+        logger.info(line)
+
+
+def _setup_logging(level: int, aucam_log: str | None = None) -> None:
+    """Send every log line to stderr, and keep it there.
+
+    stderr is what Slurm writes to the job's output file (delta_sbatch.sh asks
+    for one file, so stdout and stderr land together).  The catch is that the
+    IMPRESS path under Dragon calls ``logging.basicConfig(force=True)`` of its
+    own, which closes root's handlers and takes AuCaM's lines and ours with
+    them -- the run then ends with no record of what the campaign did.  A
+    handler on a named logger is not root's to close, so these three keep
+    their own and stop propagating; root is still configured for everyone
+    else (asyncflow, rhapsody), and loses nothing of ours when it is reset.
+    """
+    fmt = logging.Formatter(
+        "%(asctime)s  %(levelname)-7s  %(name)-30s  %(message)s", datefmt="%H:%M:%S"
+    )
+    # --aucam-log: this campaign's own story, without IMPRESS's or AsyncFlow's
+    # lines, which a long run buries it under.  The experiment scripts keep one
+    # per run beside the telemetry.
+    log_file = None
+    if aucam_log:
+        Path(aucam_log).parent.mkdir(parents=True, exist_ok=True)
+        log_file = logging.FileHandler(aucam_log, mode="w")
+        log_file.setFormatter(fmt)
+    root = logging.StreamHandler(sys.stderr)
+    root.setFormatter(fmt)
+    logging.basicConfig(level=level, handlers=[root], force=True)
+
+    for name in ("aucam", "impress_a", "impress_campaign", "controller", "quality", "scheduler"):
+        own = logging.getLogger(name)
+        own.setLevel(level)
+        if not own.handlers:
+            handler = logging.StreamHandler(sys.stderr)
+            handler.setFormatter(fmt)
+            own.addHandler(handler)
+        if log_file is not None:
+            own.addHandler(log_file)
+        own.propagate = False  # it has its own handler: root would duplicate it
 
 
 def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.ArgumentParser:
@@ -244,7 +530,40 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         description="IMPRESS AuCaM campaign",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("--spec", required=True, help="path to IMPRESS campaign spec YAML")
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--spec",
+        help="one workflow type: a spec file, or the name of one impress_a ships",
+    )
+    mode.add_argument(
+        "--multi-arm",
+        action="store_true",
+        default=False,
+        help="three workflow types steered by the policy: tractable / borderline / refractory",
+    )
+    p.add_argument(
+        "--specs-dir",
+        default=None,
+        help="directory holding the mock-binding-*.yaml specs "
+        "(default: $IMPRESS_DIR/agent/campaigns)",
+    )
+    p.add_argument(
+        "--telemetry-out",
+        default=None,
+        help="write per-event telemetry JSON here (--multi-arm; read by plot_results.py)",
+    )
+    p.add_argument(
+        "--aucam-log",
+        default=None,
+        help="also write AuCaM's and this campaign's log lines, without IMPRESS's "
+        "or AsyncFlow's, to this file",
+    )
+    p.add_argument(
+        "--summary",
+        default=ccfg.summary_path,
+        help="where to write the campaign summary: a directory, a file, or '' to skip "
+        "(a log line can be lost; the file cannot)",
+    )
     p.add_argument("--global-config", default=None)
     p.add_argument("--campaign-config", default=None)
     p.add_argument("-v", "--verbose", action="store_true", default=gcfg.verbose)
@@ -262,8 +581,10 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     p.add_argument(
         "--report-interval-s",
         type=float,
-        default=30.0,
-        help="how often the IMPRESS workflow reports to AuCaM (seconds)",
+        default=None,
+        help="how often each IMPRESS workflow reports to AuCaM, seconds "
+        "(default 30.0; 1.0 with --multi-arm and 0.05 with --quality-bar, "
+        "so every cycle is seen)",
     )
 
     # Controller
@@ -281,8 +602,66 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     )
     p.add_argument("--max-concurrent", type=int, default=ccfg.budget.max_concurrent)
     p.add_argument("--checkpoint-dir", default=ccfg.checkpoint_dir)
+    p.add_argument(
+        "--policy",
+        choices=["bandit", "throughput", "fifo", "even"],
+        default=getattr(gcfg.scheduling, "policy", "bandit"),
+        help="how the queue is ordered and sized (--multi-arm; see scheduler.py)",
+    )
+    p.add_argument(
+        "--policy-interval-s",
+        type=float,
+        default=None,
+        help="seconds between controller decisions (default from campaign.yaml; "
+        "0.1 with --quality-bar, so a run is stopped within a cycle)",
+    )
+    p.add_argument(
+        "--cost-cancel",
+        type=float,
+        default=0.0,
+        help="cancel a run that spends this many gpu_hours without improving",
+    )
+
+    # Experiment 2: N good designs for the fewest GPU-hours
+    p.add_argument(
+        "--quality-bar",
+        type=float,
+        default=0.0,
+        help="experiment 2 (--multi-arm): count designs whose quality reaches this bar "
+        "(0-1; 0 = experiment 1)",
+    )
+    p.add_argument(
+        "--no-stops",
+        action="store_true",
+        default=False,
+        help="experiment 2 baseline: the controller never stops a run",
+    )
+    p.add_argument(
+        "--no-design",
+        type=float,
+        default=0.018,
+        help="experiment 2: stop a run with no design after this many gpu_hours",
+    )
+    p.add_argument(
+        "--patience",
+        type=float,
+        default=0.018,
+        help="experiment 2: stop a run that has not improved for this many gpu_hours",
+    )
 
     # Budget overrides
+    p.add_argument(
+        "--wall-hours",
+        type=float,
+        default=ccfg.budget.wall_hours,
+        help="the allocation's wall time: the budget becomes capacity x wall_hours",
+    )
+    p.add_argument(
+        "--on-limit",
+        choices=["cancel", "finish"],
+        default=ccfg.budget.on_limit,
+        help="at the spending limit: cancel running workflows, or let them finish",
+    )
     p.add_argument(
         "--spending-cpu-hours",
         type=float,
@@ -300,9 +679,20 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
 
 def main() -> None:
     pre = argparse.ArgumentParser(add_help=False)
-    pre.add_argument("--global-config", default="campaign_configs/global.yaml")
-    pre.add_argument("--campaign-config", default="campaign_configs/campaign.yaml")
+    pre.add_argument("--global-config")
+    pre.add_argument("--campaign-config")
     pre_args, _ = pre.parse_known_args()
+    # A config named on the command line must exist.  Falling back to the
+    # built-in defaults (8 CPUs, 2 GPUs, no budget) once ran a Dragon job whose
+    # IMPRESS run never fit and ended in seconds, without saying why.
+    for opt, given in (
+        ("--global-config", pre_args.global_config),
+        ("--campaign-config", pre_args.campaign_config),
+    ):
+        if given is not None and not Path(given).exists():
+            sys.exit(f"run_campaign.py: {opt} {given}: no such file")
+    pre_args.global_config = pre_args.global_config or "campaign_configs/global.yaml"
+    pre_args.campaign_config = pre_args.campaign_config or "campaign_configs/campaign.yaml"
 
     gcfg = (
         load_global(pre_args.global_config)
@@ -323,23 +713,33 @@ def main() -> None:
     if args.telemetry_dir:
         gcfg.telemetry.enabled = True
 
+    quality = args.multi_arm and args.quality_bar > 0
+    if args.report_interval_s is None:
+        # A quality run is steered per cycle, so it has to be seen per cycle.
+        args.report_interval_s = 0.05 if quality else 1.0 if args.multi_arm else 30.0
+    if args.policy_interval_s is not None:
+        ccfg.policy_interval_s = args.policy_interval_s
+    elif quality:
+        ccfg.policy_interval_s = 0.1
+
     ccfg.controller.goal_n = args.goal_n
+    ccfg.summary_path = args.summary
     ccfg.workflows.impress.score_floor = args.score_floor
     ccfg.budget.max_concurrent = args.max_concurrent
     ccfg.checkpoint_dir = args.checkpoint_dir
+    ccfg.budget.wall_hours = args.wall_hours
+    if args.wall_hours:
+        # Asked for on the command line, the allocation IS the budget: drop the
+        # figures campaign.yaml states, which would otherwise cap a dimension
+        # tighter than the allocation (see _spending_for).
+        ccfg.budget.spending = {}
+    ccfg.budget.on_limit = args.on_limit
     if args.spending_cpu_hours is not None:
         ccfg.budget.spending["cpu_hours"] = args.spending_cpu_hours
     if args.spending_gpu_hours is not None:
         ccfg.budget.spending["gpu_hours"] = args.spending_gpu_hours
 
-    log_level = logging.DEBUG if gcfg.verbose else logging.INFO
-    logging.basicConfig(
-        level=log_level,
-        format="%(asctime)s  %(levelname)-7s  %(name)-30s  %(message)s",
-        datefmt="%H:%M:%S",
-    )
-    logging.getLogger("src.aucam").setLevel(log_level)
-    logging.getLogger("impress_a").setLevel(log_level)
+    _setup_logging(logging.DEBUG if gcfg.verbose else logging.INFO, args.aucam_log)
 
     asyncio.run(run(gcfg, ccfg, args.spec, args))
 

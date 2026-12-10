@@ -20,10 +20,9 @@ not a test — but the *selection rule* is the shipped `pareto_front`, not a cop
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
-
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -38,12 +37,12 @@ pytest.importorskip("asteer.labels")
 
 pytest.importorskip("impress_a.core.pareto")
 
+from asteer.grouping import SCAFFOLD_PROPERTY, SEQUENCE_PROPERTY  # noqa: E402
 from impress_a.core.artifacts import (  # noqa: E402
     ArtifactRef,
     Property,
     PropertySource,
 )
-from asteer.grouping import SCAFFOLD_PROPERTY, SEQUENCE_PROPERTY  # noqa: E402
 from impress_a.core.pareto import Objective, pareto_front  # noqa: E402
 from impress_a.core.tree import CampaignTree, DesignNode  # noqa: E402
 from impress_a.core.types import ArtifactType  # noqa: E402

@@ -34,9 +34,9 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignManager,
     CampaignOutcome,
@@ -99,6 +99,7 @@ def build_spec(
     data_backend=None,
     scheduling_policy: SchedulingPolicy | None = None,
     use_cmd_worker: bool = False,
+    summary_path: str | None = None,
 ) -> CampaignSpec:
     """Describe one campaign: 3 workflows, DAG dependencies, controller, and budget.
 
@@ -202,6 +203,7 @@ def build_spec(
         dependencies=dependencies,
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
+        summary_path=summary_path,
         checkpoint_dir=ccfg.checkpoint_dir,
         data_backend=data_backend,
         scheduling_policy=scheduling_policy,
@@ -260,6 +262,7 @@ async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace
         data_backend=data_backend,
         scheduling_policy=policy,
         use_cmd_worker=data_backend is not None,
+        summary_path=(args.summary or None),
     )
 
     t0 = time.monotonic()
@@ -381,6 +384,11 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         help="max concurrent workflows",
     )
     p.add_argument("--checkpoint-dir", default=ccfg.checkpoint_dir)
+    p.add_argument(
+        "--summary",
+        default=ccfg.summary_path,
+        help="where to write the campaign summary: a directory, a file, or '' to skip (a log line can be lost; the file cannot)",
+    )
 
     # Workflow timing
     p.add_argument(
@@ -429,6 +437,7 @@ def main() -> None:
     ccfg.controller.goal_analyses = args.goal_analyses
     ccfg.budget.max_concurrent = args.max_concurrent
     ccfg.checkpoint_dir = args.checkpoint_dir
+    ccfg.summary_path = args.summary
     ccfg.workflows.sim_worker.n_iters = args.n_iters
     ccfg.workflows.sim_worker.iter_sleep_s = args.iter_sleep
     ccfg.workflows.analysis_worker.steps = args.analysis_steps

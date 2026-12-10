@@ -54,3 +54,5 @@ workflows:
 policy_interval_s: 5.0
 shutdown_timeout_s: 60.0
 checkpoint_dir: ~
+summary_path: "."   # the campaign summary is written here as <campaign>_summary.txt (~ = nowhere)
+max_consecutive_failures: 3   # end the campaign after 3 failed runs in a row

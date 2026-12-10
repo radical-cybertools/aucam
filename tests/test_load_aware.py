@@ -9,7 +9,7 @@ import logging
 
 import pytest
 
-from src.aucam import (
+from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
@@ -19,7 +19,7 @@ from src.aucam import (
     WorkflowConfig,
     WorkflowReporter,
 )
-from src.aucam import campaign as campaign_mod
+from aucam import campaign as campaign_mod
 
 RUNNING = {"now": 0, "peak": 0}  # workflows running at once, measured inside them
 
@@ -102,7 +102,7 @@ def _run(ctl, cpus=None, capacity=None, **budget):
 
 def test_without_telemetry_nothing_changes(caplog):
     ctl = Watch(cycles=10)
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         _run(ctl)
     assert all(load is None for load, _ in ctl.seen)
     assert "allowed=" not in caplog.text
@@ -112,7 +112,7 @@ def test_without_telemetry_nothing_changes(caplog):
 def test_many_waiting_tasks_allow_fewer_workflows(monkeypatch, caplog):
     _fake_telemetry(monkeypatch, cpu_percent=30.0, waiting=50)  # > 2 × 4
     ctl = Watch(cycles=30)
-    with caplog.at_level(logging.INFO, logger="src.aucam"):
+    with caplog.at_level(logging.INFO, logger="aucam"):
         _run(ctl)
     allowed = [load["allowed"] for load, _ in ctl.seen]
     assert allowed[0] == 3 and allowed[-1] == 1  # 4 → 3 → 2 → 1

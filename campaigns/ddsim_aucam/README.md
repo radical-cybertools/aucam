@@ -57,6 +57,14 @@ Uses `campaign_hpc.yaml` (`total_num_sim=20`, `num_step=1000`).
 Logs land in `campaigns/ddsim_aucam/logs/ddsim_<jobid>.out`.
 Telemetry lands in `campaigns/ddsim_aucam/aucam-tel-<jobid>/`.
 
+## Output
+
+The campaign writes its summary to a file as well as the log (`summary_path`
+in `campaign_configs/campaign.yaml`, or `--summary`): a directory gets
+`<campaign>_summary.txt` — how the campaign ended, the counts per workflow
+type, what was spent, and the problems worth seeing. On a GPU node that file
+is what a run has left when its log is gone.
+
 ## Configuration
 
 | File | Purpose |
@@ -64,6 +72,10 @@ Telemetry lands in `campaigns/ddsim_aucam/aucam-tel-<jobid>/`.
 | `campaign_configs/global.yaml` | Global defaults; `--verbose` and `--telemetry-dir` override at runtime |
 | `campaign_configs/campaign.yaml` | Small-scale run parameters (local dev) |
 | `campaign_configs/campaign_hpc.yaml` | Full-scale run parameters (SLURM) |
+| `campaign_configs/campaign_overuse.yaml` | One workflow type ignores its spending limit, so AuCaM cancels it at the limit: `--campaign-config campaign_configs/campaign_overuse.yaml` |
+
+A key the campaign does not read is logged as a `[CONFIG] … ignored`
+warning, so a misspelt setting says so instead of silently doing nothing.
 
 Key knobs in `campaign.yaml` / `campaign_hpc.yaml`:
 
