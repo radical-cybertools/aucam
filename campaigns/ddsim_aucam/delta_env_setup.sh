@@ -9,7 +9,7 @@
 # All paths can be overridden by exporting the variable before calling this script.
 #
 # Repos required under WORK_DIR (clone if missing):
-#   DeepDriveSim        — github.com/radical-project/DeepDriveSim
+#   DeepDriveSim        — github.com/radical-collaboration/DeepDriveSim
 #   workflow-mini-apps  — github.com/radical-cybertools/workflow-mini-apps
 
 : "${WORK_DIR:?WORK_DIR must be set}"
@@ -48,7 +48,7 @@ if [ ! -d "${DDSIM_DIR}" ]; then
     exit 1
 fi
 
-CM_DIR="${CM_DIR:-${WORK_DIR}/campaign_manager}"
+CM_DIR="${CM_DIR:-${WORK_DIR}/aucam}"
 MINIAPPS_REQ="${DDSIM_DIR}/workflows/miniapps_workflow/requirements.txt"
 
 echo ""

@@ -14,7 +14,7 @@ One campaign, "explore": two workflow types compete for one workflow slot:
        (prorated cpu_hours), reported back in CampaignOutcome.spent.
 
 Run:
-    cd $WORK_DIR/campaign_manager
+    cd $WORK_DIR/aucam
     python campaigns/hpc_campaign/figures/run_impact.py --json-out /tmp/impact_run.json
     python campaigns/hpc_campaign/figures/gen_impact_fig.py --json-in /tmp/impact_run.json
 """

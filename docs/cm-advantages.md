@@ -111,7 +111,7 @@ each of these.
 ## Running it
 
 ```bash
-cd $WORK_DIR/campaign_manager
+cd $WORK_DIR/aucam
 
 # Run the demo (~45 s)
 python campaigns/hpc_campaign/figures/run_impact.py --json-out /tmp/impact_run.json

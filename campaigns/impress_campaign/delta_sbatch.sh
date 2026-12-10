@@ -9,7 +9,7 @@
 #     export WORK_DIR=<your_work_dir>
 #     export SBATCH_ACCOUNT=<project>-delta-gpu
 #     export IMPRESS_SPEC=<path>/campaigns/delta-small-molecule-smoke.yaml
-#     cd $WORK_DIR/campaign_manager/campaigns/impress_campaign
+#     cd $WORK_DIR/aucam/campaigns/impress_campaign
 #     ./delta_sbatch.sh          # makes logs/ and submits; `sbatch delta_sbatch.sh`
 #                                # works too, but then `mkdir -p logs` first
 #
@@ -18,7 +18,7 @@
 #     export SBATCH_ACCOUNT=<project>-delta-cpu
 #     export IMPRESS_SPEC=<path>/campaigns/mock-small-molecule-binding.yaml
 #     export ENGINE=concurrent
-#     cd $WORK_DIR/campaign_manager/campaigns/impress_campaign
+#     cd $WORK_DIR/aucam/campaigns/impress_campaign
 #     mkdir -p logs
 #     sbatch --partition=cpu --gpus-per-node=0 --mem=16G delta_sbatch.sh
 #
@@ -86,7 +86,7 @@ if [ -z "${IMPRESS_SPEC:-}" ]; then
 fi
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
-CM_DIR="${CM_DIR:-${WORK_DIR}/campaign_manager}"
+CM_DIR="${CM_DIR:-${WORK_DIR}/aucam}"
 CAMPAIGN_DIR="${CM_DIR}/campaigns/impress_campaign"
 # shellcheck source=delta_env_setup.sh
 source "${CAMPAIGN_DIR}/delta_env_setup.sh"
