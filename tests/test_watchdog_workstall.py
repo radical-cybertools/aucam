@@ -293,6 +293,13 @@ def test_the_soft_tier_cannot_come_due_before_its_own_gpu_gate():
     A `WORK_FIRE` under that window is not a tighter detector, it is a number that can only
     fire through the hard tier -- so the idle evidence the soft tier is named for would never
     be the thing that fired it.
+
+    AMENDED 2026-12-10: the gate went 240 -> 120 rows, so WORK_FIRE (12 min) is now well ABOVE
+    it (5 min) rather than just past it, and THIS inequality is no longer the tight one. Which
+    clock binds depends on when each starts, and they do not start together: in job 25153700
+    the work clock was due 7 minutes before the gate opened, because `tasks.jsonl` froze four
+    minutes before the GPUs went idle. Kept because the direction still has to hold -- a gate
+    wider than WORK_FIRE would make the soft tier unreachable through its own evidence.
     """
     due_s = _shipped("_WD_WORK_FIRE") * _shipped("_WD_POLL_S")
     gate_s = _shipped("_WD_GPU_ROWS") / 4 * 10  # 4 GPUs per round, 10 s apart
@@ -332,3 +339,69 @@ def test_the_task_gap_margin_is_not_claimed_by_the_soft_tier_alone():
     text = SBATCH.read_text()
     assert "3.00 min" in text and "13.83 min" in text, (
         "the GPU gate's two measured numbers must stay beside the thresholds they justify")
+
+
+# ── The GPU gate, resized 2026-12-10 from every ASD gpusample.csv on disk ────────────────────
+#
+# Item 183 recurred in job 25153700 and the detector stayed silent, and the reason was NOT
+# WORK_FIRE: the work clock had been due for 7 minutes. `gpubusy=0` needs a FULL `GPU_ROWS`
+# window of samples, and at 240 rows that window only closed ~36 s before the wall. Four jobs
+# of four have now ended in a dead window and `*.stacks` is 0 bytes in every one.
+#
+# These two tests pin the gate between the two measured populations, so it cannot drift back
+# over either edge. Numbers from the four jobs' samplers, 10 s rounds, 4 GPUs per round.
+
+#: Longest all-GPU-idle stretch EXCLUDING each job's trailing dead window -- what the gate must
+#: TOLERATE. 25116081 / 25139314 / 25143064 / 25153700.
+_LEGITIMATE_IDLE_MIN = (3.2, 2.2, 3.0, 2.5)
+#: Each job's trailing dead window -- what the gate must CATCH.
+_DEAD_WINDOW_MIN = (202.7, 9.3, 13.8, 10.8)
+
+
+def _gate_s() -> float:
+    """Seconds of sampler history `gpubusy=0` needs: 4 GPUs per round, 10 s apart."""
+    return _shipped("_WD_GPU_ROWS") / 4 * 10
+
+
+def test_the_gpu_gate_tolerates_the_longest_legitimate_idle_stretch():
+    """A gate at or under a legitimate stretch turns the detector into a false-alarm source.
+
+    The campaign idles every GPU legitimately whenever the design chain is in its CPU-only
+    Rosetta stages (packmin / fastrelax / filter_shape, asteer 111), so this is a real
+    population and not a theoretical one.
+    """
+    worst = max(_LEGITIMATE_IDLE_MIN) * 60
+    assert _gate_s() > worst, (
+        f"the GPU gate opens after {_gate_s()}s but a LEGITIMATE all-idle stretch has been "
+        f"measured at {worst}s ({max(_LEGITIMATE_IDLE_MIN)} min) -- it would false-fire")
+    margin = _gate_s() / worst
+    assert margin >= 1.5, (
+        f"the gate is only {margin:.2f}x the longest legitimate stretch; under 1.5x, re-measure "
+        f"that population before tightening it further (asteer 193)")
+
+
+def test_the_gpu_gate_opens_inside_the_shortest_dead_window_ever_observed():
+    """THE TEST THIS RESIZE EXISTS FOR, and the one 240 failed.
+
+    A gate wider than a dead window cannot fire inside it, so no stack is ever taken -- which
+    is why item 183 has four instances and zero stacks.
+    """
+    shortest = min(_DEAD_WINDOW_MIN) * 60
+    assert _gate_s() < shortest, (
+        f"the GPU gate needs {_gate_s()}s of samples but the SHORTEST dead window on record is "
+        f"{shortest}s ({min(_DEAD_WINDOW_MIN)} min) -- the detector cannot fire inside it and "
+        f"183 gets no stack again")
+    # And with room for the dump itself: the soft tier takes a py-spy/faulthandler sample after
+    # it fires, which is worthless if the wall arrives first.
+    assert shortest - _gate_s() >= 120, (
+        f"only {shortest - _gate_s()}s between the gate opening and the shortest dead window "
+        f"ending; a fire with no time to dump is a detector that reports and proves nothing")
+
+
+def test_the_resize_keeps_its_own_measured_numbers_beside_the_thresholds():
+    """A threshold whose justification is not in the file is a number nobody can re-derive."""
+    text = SBATCH.read_text()
+    for n in ("3.2", "9.3", "1.56"):
+        assert n in text, (
+            f"{n} is missing from delta_sbatch.sh: the gate's measured population bounds and "
+            f"its margin must stay beside the threshold they justify")

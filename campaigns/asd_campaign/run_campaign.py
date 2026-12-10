@@ -392,6 +392,12 @@ def build_spec(
             # at thirty minutes in job `25094107`. A workflow whose wall must not bound it is
             # not a workflow; it is `SurrogateService`.
             max_wall_time_s=own.get("max_wall_time_s"),
+            # Per-type concurrency (W1), and NOT `CampaignBudget.max_concurrency_per_workflow`,
+            # which caps EVERY type at once. Item 192's own wording named the budget key; that
+            # would have serialised `design` too, and design legitimately uses two devices --
+            # its two lineages map to GPU 0 and GPU 1, measured in job 25153700's task records.
+            # Unset here means the campaign-wide cap still applies, which is the old behaviour.
+            max_running=own.get("max_running"),
             # Everything is launched by the controller, with a reason. Nothing is launched at
             # start: the thing that was -- the resident surrogate -- is now started by the
             # driver, before the campaign exists.

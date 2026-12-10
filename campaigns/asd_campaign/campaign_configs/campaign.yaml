@@ -132,6 +132,23 @@ workflows:
     spending_limit: {gpu_hours: 20.0, cpu_hours: 8.0}
     resources: {cpus: 8, gpus: 1}
     max_wall_time_s: 3600
+    # **ONE LABEL AT A TIME, AND IT IS A THROUGHPUT DECISION RATHER THAN A RESTRICTION**
+    # (asteer item 192, the user's decision 2026-12-10). Every `md_label` campaign pins GPU 0,
+    # because the device is `lineage % gpus_per_node` and each inner campaign numbers its
+    # lineages from 0 -- so two concurrent labels TIME-SHARE ONE A100 rather than using two.
+    #
+    # Measured, and the direction is the surprise: two labels sharing GPU 0 cost **654 s per
+    # label** (job 25143064, walls 1287.7 and 1309.1 s almost entirely overlapped), while
+    # serial labels cost **543-604 s** (25143064's 518.8/575.3/718.8 s; 25153700's
+    # 602.0/577.5/449.6 s at `in_flight 1`). So concurrency on one device is **8-21% WORSE**
+    # per label, not better -- item 179 bought concurrency whose throughput gain is NEGATIVE
+    # while 192 stands, which is why 25143064's hour added 2 molecules where the previous hour
+    # added 3.
+    #
+    # This is PER TYPE: `max_concurrency_per_workflow: 2` above is untouched, so `design` still
+    # runs two at once across GPU 0 and GPU 1. Remove this line and the labels collide again.
+    # It becomes unnecessary when item 192's shape A lands and a grant carries device identity.
+    max_running: 1
   # ~~train~~ -- gone with the LigandMPNN round (127, D1). ~~THREE SURROGATE WORKFLOWS take
   # its place, one per model, each resident for the campaign.~~ -- **STRUCK 2026-12-08 BY
   # BACKLOG 175, AND THE STRIKE IS THE WHOLE EPISODE.** A resident workflow is charged the

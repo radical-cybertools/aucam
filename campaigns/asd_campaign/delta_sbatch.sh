@@ -393,14 +393,45 @@ mkdir -p "$(dirname "${WATCHDOG_LOG}")"
 # to be resolved BEFORE any 5 ns leg, and not by moving this number alone.
 #
 # Worst case: <=2 dumps in an hour, <=6 in four hours, and 0 on a healthy run -- healthy
-# needs 12 min of zero task rows while active>0 and every GPU idle for 10 of them, and
-# 15.08 and 3.00 minutes do not coincide.
+# needs 12 min of zero task rows while active>0 and every GPU idle for ~~10~~ 5 of them, and
+# 15.08 and 3.20 minutes do not coincide.
+#
+# ── GPU_ROWS 240 -> 120 ON 2026-12-10, AND THE PARAGRAPH ABOVE ALREADY SAID WHY ─────────────
+# The block above is right that the GPU GATE, not WORK_FIRE, is what a lower number runs into:
+# "below which `gpubusy=0` cannot yet be true, so a lower number cannot fire anyway". Job
+# 25153700 proved it. Its dead window was 10.8 min, the work clock had been due since 14 min
+# before the end (tasks.jsonl froze at 23:49:52) -- and the detector stayed silent because
+# `gpubusy=0` needs a FULL 240-row window, which only completed ~36 s before the wall.
+# `asd_25153700.stacks` is 0 bytes, which is the same gap item 183 was opened with: FOUR jobs
+# of four have now ended in a dead window and not one has produced a stack.
+#
+# 120 rows / 4 GPUs = 30 sampler rounds x 10 s = 5.0 min of history, against 240's 10.0 min.
+#
+# SIZED FROM MEASUREMENT, over every ASD gpusample.csv on disk. Longest all-GPU-idle stretch
+# EXCLUDING each job's trailing dead window -- i.e. the longest stretch the gate must
+# tolerate -- is 3.2 / 2.2 / 3.0 / 2.5 min (25116081 / 25139314 / 25143064 / 25153700). The
+# trailing dead windows are 202.7 / 9.3 / 13.8 / 10.8 min. That is a CLEAN SEPARATION:
+# legitimate <= 3.2 min, dead >= 9.3 min, and 5.0 min sits in the gap at 1.56x the longest
+# legitimate and 0.54x the shortest dead.
+#
+# WHAT IT COSTS, SAID PLAINLY: the gate's margin over a legitimate all-idle stretch thins from
+# 3.3x to 1.56x. That margin is the only thing protecting a legitimate 15.08 min task-row gap
+# (a healthy 1 ns md_label writes nothing for its whole leg) from the 12 min WORK_FIRE, which
+# is BELOW it. A design chain whose CPU-only stages lengthen -- packmin/fastrelax/filter_shape
+# are Rosetta on CPU, measured at ~50 s per lineage on /work/nvme -- is what would eat it.
+# Re-measure the longest legitimate all-idle stretch before lowering this again.
+#
+# WITH 120: 25153700 fires at ~00:08:58, 5.6 min before the wall, with time to take a stack.
+# WORK_FIRE STAYS AT 24 because it was never the binding constraint here -- its clock had been
+# due for 7 min when the gate finally opened.
 _WD_POLL_S=30
 _WD_WORK_FIRE=24
 _WD_WORK_HARD=80
 _WD_WORK_AGAIN=60
 _WD_WORK_MAX=6
-_WD_GPU_ROWS=240
+# was 240 (10.0 min) until 2026-12-10; see the block above. NO trailing comment on this
+# line: tests/test_watchdog_workstall.py's `_shipped()` matches `^VAR=(\d+)$`.
+_WD_GPU_ROWS=120
 # Overridable ONLY off a compute node, so the login-node test can compress time with no way
 # for `WORK_FIRE=3` to leak into a production submission as a dump storm. The header below
 # records whatever was used, because a silent override is a lie about which numbers ran.
