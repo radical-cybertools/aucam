@@ -37,10 +37,18 @@
 # It and itgt are installed from a path rather than pinned to a commit for now;
 # the pin waits on those repos being reachable from CI.
 #
-# WHICH MIDDLEWARE THIS VE RUNS. By default, whatever the editables above
+# WHICH MIDDLEWARE THIS VE RUNS. ~~By default, whatever the editables above
 # resolve, which is the released line (radical.asyncflow 0.7.0, rhapsody-py
-# 0.7.0). Export ASYNCFLOW_REF and/or RHAPSODY_REF to install a git ref over
-# the top instead:
+# 0.7.0).~~ **PINNED TO 0.8.0 ON 2026-12-09** by an explicit install of
+# `radical.asyncflow==${ASYNCFLOW_VERSION}` and
+# `rhapsody-py[dragon,telemetry]==${RHAPSODY_VERSION}` -- see the pin below and
+# asteer backlog 171. "Whatever the editables resolve" meant the version was
+# decided by whoever last built the VE, and the VE in place since 2026-11-24
+# holds two unmerged branches that both call themselves 0.7.0.
+#
+# Export ASYNCFLOW_REF and/or RHAPSODY_REF to install a git ref over the top
+# instead, which is now the ESCAPE HATCH for measuring an unmerged branch
+# rather than the way the VE is normally built:
 #
 #   export ASYNCFLOW_REF=feature/policy-resource   # ResourcePolicy, Pool, NodeShape
 #   export RHAPSODY_REF=feature/dragon-placement   # _placement_policy on the Dragon backend
@@ -136,12 +144,38 @@ export VE CM_DIR IMPRESS_DIR ROME_DIR ASTEER_DIR ITGT_DIR
 # never source this file; this line makes it true before `dragon` starts at all.
 export PYTHONPATH="${ROME_DIR}:${ROME_DIR}/examples/impress/small_molecule_binding${PYTHONPATH:+:${PYTHONPATH}}"
 
-# Empty means "whatever the editables resolve" -- the released line. See the header.
+# A REF is the escape hatch for measuring an unmerged branch, and it stays EMPTY by default:
+# a ref installs over `git+https` (`:415`-`:423`), and recommendation A is to take the
+# RELEASES, not a tag. What is pinned instead is the VERSION, just below.
 ASYNCFLOW_REF="${ASYNCFLOW_REF:-}"
 RHAPSODY_REF="${RHAPSODY_REF:-}"
+# PINNED TO 0.8.0, 2026-12-09 (asteer backlog 171, the user's decision; recommendation A of
+# asteer plans/2026-12-07-dependency-drift-episode.md).
+#
+# UNPINNED WAS THE DEFECT, not the default. `:246`-`:247` exit early when the VE exists, so
+# the VE standing today was built on 2026-11-24 with both REFs set to feature branches and
+# has been skipped ever since: it holds `feature/policy-resource@70d61e73` and
+# `feature/dragon-placement@546402c7`, BOTH DECLARING 0.7.0, the release's own number. With
+# nothing pinned and 0.8.0 on the index, the next rebuild would have taken this move WITHOUT
+# ANYONE DECIDING IT. A version in this file makes a rebuild reproducible and puts the
+# decision in a diff somebody can review.
+#
+# BOTH 0.8.0 ARE PUBLISHED AND THE INDEX IS REACHABLE FROM A LOGIN NODE -- measured
+# 2026-12-09, `pip index versions`, which is the question the evaluation left open as
+# "cannot be [checked] from here". pip also reported `INSTALLED: 0.7.0` for both, which is
+# the branches' lying version string confirming itself.
+#
+# The A/B that justifies the move: jobs `25086905` and `25087798` -- 14/14 in-process checks
+# on BOTH columns, two of four suites identical by name, and the two single-test differences
+# shown by repetition (5/5 against 0/5) to be node variance rather than the release. WHAT IT
+# COSTS is the middleware policy layer, which no release carries and which nothing in the
+# five checkouts uses: `grep` finds no runtime writer of `task["placement"]`.
+ASYNCFLOW_VERSION="${ASYNCFLOW_VERSION:-0.8.0}"
+RHAPSODY_VERSION="${RHAPSODY_VERSION:-0.8.0}"
 ASYNCFLOW_URL="${ASYNCFLOW_URL:-https://github.com/radical-cybertools/radical.asyncflow}"
 RHAPSODY_URL="${RHAPSODY_URL:-https://github.com/radical-cybertools/rhapsody}"
 export ASYNCFLOW_REF RHAPSODY_REF ASYNCFLOW_URL RHAPSODY_URL
+export ASYNCFLOW_VERSION RHAPSODY_VERSION
 
 # AmberTools, for the MD label protocol's build step. Exported rather than
 # merely set: `impress_a.md.system._run_tleap` reads AMBERHOME before falling
@@ -197,8 +231,18 @@ echo "ROME_DIR    : ${ROME_DIR}"
 echo "ASTEER_DIR  : ${ASTEER_DIR}"
 echo "ITGT_DIR    : ${ITGT_DIR}"
 echo "AMBERHOME   : ${AMBERHOME:-<unset: tleap must be on PATH>}"
-echo "ASYNCFLOW   : ${ASYNCFLOW_REF:-<released>}"
-echo "RHAPSODY    : ${RHAPSODY_REF:-<released>}"
+# ~~echo "ASYNCFLOW   : ${ASYNCFLOW_REF:-<released>}"~~
+# ~~echo "RHAPSODY    : ${RHAPSODY_REF:-<released>}"~~
+# DELETED 2026-12-09 (asteer backlog 171's first half). These two lines reported WHAT WAS
+# EXPORTED THIS RUN, not what the VE holds, and said `<released>` while the VE held two
+# feature branches -- job `25086905`'s log prints exactly that, sourcing this file. The
+# truthful lines already exist: `asd_middleware_origin` below reads `direct_url.json`, and
+# `:413`-`:414` here and `delta_sbatch.sh:242`-`:244` call it. So the log was carrying a lie
+# and the truth side by side, and the lie was the one at the top. What a rebuild WOULD
+# install is now the pin above, visible in this file rather than in an exported variable.
+echo "ASYNCFLOW   : ${ASYNCFLOW_REF:-==${ASYNCFLOW_VERSION}} <- what a REBUILD would install,"
+echo "RHAPSODY    : ${RHAPSODY_REF:-==${RHAPSODY_VERSION}} <- NOT what this VE holds; for that"
+echo "              read the 'asyncflow :' / 'rhapsody :' lines, which read direct_url.json"
 
 # What a distribution was installed FROM, not just which version it calls
 # itself. Defined above the sourced-return below so delta_sbatch.sh gets it by
@@ -392,12 +436,27 @@ if [ -n "${ASYNCFLOW_REF}" ]; then
     echo "Installing radical.asyncflow from ${ASYNCFLOW_URL}@${ASYNCFLOW_REF} ..."
     pip install --quiet --force-reinstall --no-deps \
         "radical.asyncflow @ git+${ASYNCFLOW_URL}@${ASYNCFLOW_REF}"
+else
+    echo "Installing radical.asyncflow==${ASYNCFLOW_VERSION} (released) ..."
+    pip install --quiet --force-reinstall --no-deps \
+        "radical.asyncflow==${ASYNCFLOW_VERSION}"
 fi
 if [ -n "${RHAPSODY_REF}" ]; then
     echo "Installing rhapsody-py from ${RHAPSODY_URL}@${RHAPSODY_REF} ..."
     pip install --quiet --force-reinstall --no-deps \
         "rhapsody-py[dragon,telemetry] @ git+${RHAPSODY_URL}@${RHAPSODY_REF}"
+else
+    echo "Installing rhapsody-py[dragon,telemetry]==${RHAPSODY_VERSION} (released) ..."
+    pip install --quiet --force-reinstall --no-deps \
+        "rhapsody-py[dragon,telemetry]==${RHAPSODY_VERSION}"
 fi
+# The `else` arms are new on 2026-12-09 and they are the pin (asteer backlog 171/168). Before
+# them, an empty REF meant the editables' own unpinned `radical.asyncflow` requirement decided
+# the version, so WHOEVER LAST BUILT THE VE decided which middleware this project runs -- and
+# the log said `<released>` either way. `--force-reinstall` is load-bearing in the `else` arms
+# for the same reason the comment above gives for the refs: a VE already holding a BRANCH that
+# calls itself 0.7.0 would otherwise satisfy `==0.7.0` and keep the branch. `--no-deps` keeps
+# the resolver off the network beyond these two names.
 
 if [ "${ROME_FULL:-0}" = "1" ]; then
     echo "Installing ROME with its full dependency set (torch, transformers, trl) ..."
