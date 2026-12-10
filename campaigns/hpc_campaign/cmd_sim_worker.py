@@ -12,14 +12,14 @@ Exit 0 = success, non-zero = failure.
 
 from __future__ import annotations
 
-# Locate the campaign_manager package root so aucam_client is importable.
+# Locate the aucam repo root so aucam_client is importable.
 import os
 import random
 import sys
 import time
 
 _here = os.path.dirname(os.path.abspath(__file__))
-# campaigns/hpc_campaign → campaign_manager/src, where the packages live
+# campaigns/hpc_campaign → aucam/src, where the packages live
 _root = os.path.join(_here, "..", "..", "src")
 sys.path.insert(0, os.path.abspath(_root))
 

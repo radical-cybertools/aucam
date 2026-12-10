@@ -12,7 +12,7 @@
 # Repos required under WORK_DIR (clone if missing):
 #   IMPRESS — github.com/radical-collaboration/IMPRESS, branch feature/aucam_integration
 #             (the AuCaM integration: impress_backends(), the aucam extra)
-#   campaign_manager — this repository
+#   aucam — this repository
 #
 # Tools the real (non-mock) IMPRESS spec runs, NOT installed here; delta_sbatch.sh
 # looks for them in WORK_DIR (export the variable to point elsewhere):
@@ -65,7 +65,7 @@ if [ ! -d "${IMPRESS_DIR}" ]; then
     exit 1
 fi
 
-CM_DIR="${CM_DIR:-${WORK_DIR}/campaign_manager}"
+CM_DIR="${CM_DIR:-${WORK_DIR}/aucam}"
 
 # The versions IMPRESS-A was tested with; newer ones are allowed by both
 # packages' requirements but untested together (rhapsody 0.8 was picked up once).

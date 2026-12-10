@@ -40,8 +40,8 @@ What AuCaM does:
 AuCaM is released from GitHub, not PyPI. To use it:
 
 ```bash
-pip install "aucam @ git+https://github.com/radical-project/campaign_manager.git@v0.1.0"
-pip install "aucam[dragon,telemetry] @ git+https://github.com/radical-project/campaign_manager.git@v0.1.0"
+pip install "aucam @ git+https://github.com/radical-cybertools/aucam.git@v0.1.0"
+pip install "aucam[dragon,telemetry] @ git+https://github.com/radical-cybertools/aucam.git@v0.1.0"
 ```
 
 To work on it, from a checkout:
