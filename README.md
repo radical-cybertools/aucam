@@ -46,7 +46,7 @@ AuCaM owns the middle one.
   hypothesis-generation agent that reads one campaign's outcome and proposes the
   next.
 
-![AuCaM as the middle layer of the agent stack](docs/figures/aucam_diagram.png)
+![AuCaM as the middle layer of the agent stack](docs/figures/aucam-agents-schematic.png)
 
 *The same three loops as a stack: reasoning models hand down a goal and a
 budget, AuCaM runs the campaign inside them, and domain agents and plain
