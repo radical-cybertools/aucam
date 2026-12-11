@@ -289,6 +289,30 @@ class LaunchMixin:
         }
         return alloc
 
+    def _gpu_index_for(self, resources: dict[str, float] | None) -> int | None:
+        """The first device this workflow's tools should use, or None to leave it unpinned.
+
+        The lowest device index no *running* GPU-holding workflow was given. `None` when this
+        workflow asked for no GPU, when the campaign declares no GPU capacity, or when every
+        device is already handed out -- in which case the callee's own round-robin is still a
+        better answer than a collision this function invented.
+
+        **Assignments are held in memory and are therefore LOST ACROSS A CHECKPOINT RESTORE**,
+        after which a relaunched workflow may be given a device a restored one already holds.
+        Said out loud rather than papered over: the failure mode is the time-sharing this
+        exists to avoid, not a crash, and it degrades to exactly today's behaviour. Persisting
+        it belongs with the rest of the instance record, which is a different change.
+        """
+        want = int((resources or {}).get("gpus", 0) or 0)
+        total = int((self.spec.budget.capacity or {}).get("gpus", 0) or 0)
+        if want <= 0 or total <= 0:
+            return None
+        taken = {self._wf_gpu[i] for i in self._active if i in self._wf_gpu}
+        for index in range(total):
+            if index not in taken:
+                return index
+        return None
+
     def _type_caps(self) -> dict[str, int]:
         """Per-type caps of workflow types that set WorkflowConfig.max_running (W1)."""
         return {w.name: w.max_running for w in self.spec.workflows if w.max_running is not None}
@@ -329,7 +353,26 @@ class LaunchMixin:
         )
 
         self._wf_tags[wf_id] = wf_id
-        future = self._make_future(wfc, wf_id, request.context, limit, resources)
+        # **WHICH DEVICE, not just how many** (asteer row 192 shape A). The grant said
+        # `gpus: 1` and nothing said *which*, so the callee picked `lineage % gpus_per_node`
+        # from its own lineage numbering -- and every inner campaign numbers its lineages from
+        # 0, so all seven `md_label` records across three jobs and three nodes read
+        # `cuda_visible_devices: "0"` while the other three devices idled. Measured: two
+        # concurrent labels on device 0 cost **1287.7 / 1309.1 s against 518.8-718.8 s
+        # serial, 2.13x**, and a design tool collided the same way (`boltz_predict` 93.9 and
+        # 97.1 s against 71.3-73.5 s with a device to itself).
+        #
+        # **This is AuCaM's call because AuCaM is the only one that knows what else is
+        # holding a device.** It goes in the CONTEXT and not in `resources`: resource keys are
+        # validated against `RESOURCE_KEYS` and are what the campaign is CHARGED for, and a
+        # device identity is neither a quantity nor a cost.
+        context = request.context
+        device = self._gpu_index_for(resources)
+        if device is not None:
+            context = dict(context or {})
+            context["gpu_index"] = device
+            self._wf_gpu[wf_id] = device
+        future = self._make_future(wfc, wf_id, context, limit, resources)
         inst = _WorkflowInstance(
             wf_id=wf_id,
             workflow_type=request.workflow_type,

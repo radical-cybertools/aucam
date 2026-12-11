@@ -232,6 +232,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # _active_tasks tracks in-flight tasks for live burn-rate logging:
         #   task_uid → {"wf_id", "resources", "start_time"}
         self._wf_tags: dict[str, str] = {}
+        # wf_id -> the device index its tools were told to start from (asteer 192 shape A).
+        # Only workflows that were GRANTED a GPU appear here; released in `_on_done`.
+        self._wf_gpu: dict[str, int] = {}
         self._task_level: set[str] = set()
         self._task_usage: dict[str, dict[str, float]] = {}
         self._active_tasks: dict[str, dict] = {}
