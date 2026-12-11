@@ -947,6 +947,83 @@ def read_label_spreads(label_dir: str) -> dict[str, dict[str, Any]]:
             if isinstance(entry, dict) and "value" in entry}
 
 
+def _md_artifact(label_dir: str) -> Path | None:
+    """The ONE `md_label.json` under `label_dir`, or None with the reason logged.
+
+    Extracted so the leg length and the sampling are read off the **same** artifact by the
+    **same** rules. Two readers with two copies of the discovery is how one of them ends up
+    picking an artifact the other refused, and then a record proves half a protocol.
+
+    **More than one artifact refuses rather than picks**, which is `read_label_spreads`' rule.
+    """
+    if not label_dir:
+        return None
+    try:
+        found = sorted(Path(label_dir).rglob(MD_ARTIFACT))
+    except OSError as exc:
+        log.warning("label: could not search %s for %s: %s", label_dir, MD_ARTIFACT, exc)
+        return None
+    if len(found) != 1:
+        if found:
+            log.warning(
+                "label: %d %s artifacts under %s -- refusing to pick one, so the record will "
+                "say the protocol is unrecorded rather than guess it",
+                len(found), MD_ARTIFACT, label_dir,
+            )
+        return None
+    return found[0]
+
+
+def read_label_sampling(label_dir: str) -> tuple[float | None, int | None]:
+    """`(timestep_fs, frames_per_ns)` off the same artifact, or `(None, None)`.
+
+    **Row 197, 2026-12-10, and it is the leg length's problem one level down.** `ns_per_leg`
+    made the leg LENGTH provable; this makes the SAMPLING provable, and the two are
+    independent: `analysis.rotamer_entropy` is a plug-in Shannon entropy over three bins, so
+    two labels can agree on `apo=1,holo=1:x3` and still not be one corpus because one of them
+    put five times as many frames in the label window. Measured on 23 labels already on disk,
+    the shift is **+0.0024 nats median** between 50 and 100 window frames, 17 of 23 the same
+    sign -- small, but systematic and correlated with WHICH JOB wrote the label.
+
+    **Both `None` or neither.** A record that proves its timestep and not its frame rate would
+    produce a partial signature that compares equal to another partial one, which is exactly
+    the silent pooling this exists to stop -- so `LabelRecord.protocol_signature` returns
+    `None` unless it has all of it, and this returns a pair rather than two separate reads.
+
+    Artifacts written before `md_label.json` carried these fields give `(None, None)`:
+    the nearest thing they hold is the free-text note `"hmr"` per replicate, which is not a
+    timestep and is not checkable.
+    """
+    found = _md_artifact(label_dir)
+    if found is None:
+        return None, None
+    try:
+        payload = json.loads(found.read_text())
+    except (OSError, ValueError) as exc:
+        log.warning("label: could not read %s: %s", found, exc)
+        return None, None
+    raw_dt, raw_f = payload.get("timestep_fs"), payload.get("frames_per_ns")
+    if raw_dt is None or raw_f is None:
+        log.info(
+            "label: %s records timestep_fs=%r frames_per_ns=%r; the record will say the "
+            "sampling is unrecorded rather than assume the current default",
+            found, raw_dt, raw_f,
+        )
+        return None, None
+    try:
+        dt, frames = float(raw_dt), int(raw_f)
+    except (TypeError, ValueError):
+        log.warning("label: %s has a non-numeric timestep or frame rate; unrecorded", found)
+        return None, None
+    if dt <= 0 or frames <= 0:
+        log.warning(
+            "label: %s reports timestep_fs=%r frames_per_ns=%r; a zero or negative reads as a "
+            "measured value and there is no such run, so unrecorded", found, raw_dt, raw_f,
+        )
+        return None, None
+    return dt, frames
+
+
 def read_label_protocol_ns(label_dir: str) -> dict[str, float] | None:
     """The MD leg length per leg, off the same `md_label.json` the spreads come from.
 
@@ -963,39 +1040,27 @@ def read_label_protocol_ns(label_dir: str) -> dict[str, float] | None:
     corpus unnoticed. Same discovery rules as `read_label_spreads`: more than one artifact
     refuses rather than picks.
     """
-    if not label_dir:
+    found = _md_artifact(label_dir)
+    if found is None:
         return None
     try:
-        found = sorted(Path(label_dir).rglob(MD_ARTIFACT))
-    except OSError as exc:
-        log.warning("label: could not search %s for %s: %s", label_dir, MD_ARTIFACT, exc)
-        return None
-    if len(found) != 1:
-        if found:
-            log.warning(
-                "label: %d %s artifacts under %s -- refusing to pick a leg length, so the "
-                "record will say the protocol is unrecorded rather than guess it",
-                len(found), MD_ARTIFACT, label_dir,
-            )
-        return None
-    try:
-        payload = json.loads(found[0].read_text())
+        payload = json.loads(found.read_text())
     except (OSError, ValueError) as exc:
-        log.warning("label: could not read %s: %s", found[0], exc)
+        log.warning("label: could not read %s: %s", found, exc)
         return None
     raw = payload.get("ns_per_leg")
     if not isinstance(raw, dict) or not raw:
-        log.warning("label: %s carries no `ns_per_leg`; the record will say unrecorded", found[0])
+        log.warning("label: %s carries no `ns_per_leg`; the record will say unrecorded", found)
         return None
     out: dict[str, float] = {}
     for leg, ns in raw.items():
         try:
             val = float(ns)
         except (TypeError, ValueError):
-            log.warning("label: %s has a non-numeric ns for leg %r; unrecorded", found[0], leg)
+            log.warning("label: %s has a non-numeric ns for leg %r; unrecorded", found, leg)
             return None
         if val <= 0:
-            log.warning("label: %s reports ns=%r for leg %r; unrecorded", found[0], ns, leg)
+            log.warning("label: %s reports ns=%r for leg %r; unrecorded", found, ns, leg)
             return None
         out[str(leg)] = val
     return out
@@ -1058,6 +1123,8 @@ def write_label_records(
     scaffold: str = "",
     spreads: dict[str, dict[str, Any]] | None = None,
     protocol_ns: dict[str, float] | None = None,
+    timestep_fs: float | None = None,
+    frames_per_ns: int | None = None,
 ) -> list[dict[str, Any]]:
     """Every measured quantity in `best` that has a property to supersede, as `LabelRecord`s.
 
@@ -1181,6 +1248,8 @@ def write_label_records(
             # Backlog 186 step 4: the leg length ON the record, because `protocol` above is a
             # path that cannot tell 1 ns from 5 ns. `None` is "unrecorded", never "assume 1 ns".
             ns_per_leg=protocol_ns,
+            timestep_fs=timestep_fs,
+            frames_per_ns=frames_per_ns,
             metadata={
                 "label_dir": label_dir,
                 "reported_as": metric,
@@ -1342,6 +1411,7 @@ def make_label_block(
         # cycle's log should name rather than an outcome that discards a GPU-hour of MD.
         if label_store:
             try:
+                _label_dir = str(Path(run_root) / spec.campaign_id)
                 extra["labels"] = write_label_records(
                     label_store,
                     dict(digest.best),
@@ -1368,11 +1438,15 @@ def make_label_block(
                     # Read from the label run directory rather than from the digest, because
                     # the sigma never reaches a digest: `as_task_result` reports it beside the
                     # metrics on purpose, and only metrics become node properties.
-                    spreads=read_label_spreads(str(Path(run_root) / spec.campaign_id)),
+                    spreads=read_label_spreads(_label_dir),
                     # Backlog 186 step 4, off the SAME artifact and the same path as the
                     # spreads above -- not off `label_dir`, which is a different directory.
-                    protocol_ns=read_label_protocol_ns(
-                        str(Path(run_root) / spec.campaign_id)),
+                    protocol_ns=read_label_protocol_ns(_label_dir),
+                    # Read as a PAIR off the same artifact: a record that proves its timestep
+                    # and not its frame rate would make a partial signature, and a partial one
+                    # compares equal to another partial one.
+                    **dict(zip(("timestep_fs", "frames_per_ns"),
+                               read_label_sampling(_label_dir))),
                 )
                 log.info("label: wrote %d LabelRecord(s) to %s",
                          len(extra["labels"]), label_store)
