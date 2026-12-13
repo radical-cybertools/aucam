@@ -26,6 +26,7 @@ first.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -84,14 +85,17 @@ with open(log, "a", buffering=1) as fh:
 
 def _watchdog_source(text: str) -> str:
     """The `_watchdog` function and the threshold block above it, from a script's text."""
-    body = re.search(r"^# ── BACKLOG 183.*?^}", text, re.S | re.M)
+    # Through `_watchdog`'s own closing brace, not the first one: the block also holds helpers
+    # it calls (`_pool_col`, asteer row 198).
+    body = re.search(r"^# ── BACKLOG 183.*?^_watchdog\(\) \{.*?^\}", text, re.S | re.M)
     if body is None:  # pre-change script: the function alone, no threshold block
         body = re.search(r"^_watchdog\(\) \{.*?^\}", text, re.S | re.M)
     assert body is not None, "could not find _watchdog in the script"
     return body.group(0)
 
 
-def _run_case(tmp_path, mode, *, active="2", gpu="idle", script=None, seconds=14):
+def _run_case(tmp_path, mode, *, active="2", gpu="idle", script=None, seconds=14,
+              pool_state=None):
     """Run the shipped watchdog against a stand-in driver. Returns the watchdog log."""
     text = script if script is not None else SBATCH.read_text()
     log = tmp_path / "campaign.log"
@@ -119,6 +123,7 @@ def _run_case(tmp_path, mode, *, active="2", gpu="idle", script=None, seconds=14
             STACK_DUMP={stacks}
             GPU_SAMPLE={gpucsv}
             RUN_ROOT={runs}
+            {f"POOL_STATE={pool_state}" if pool_state is not None else ""}
             {_watchdog_source(text)}
             _watchdog &
             WD=$!
@@ -405,3 +410,57 @@ def test_the_resize_keeps_its_own_measured_numbers_beside_the_thresholds():
         assert n in text, (
             f"{n} is missing from delta_sbatch.sh: the gate's measured population bounds and "
             f"its margin must stay beside the threshold they justify")
+
+
+# ── the `local` pool's column (asteer row 198) ──────────────────────────────────────────────
+
+
+def _pool_state(path, **over):
+    """A state file as `impress_a.exec.backend.SaturationPool._write` writes it: flat one-line
+    JSON with `separators=(", ", ": ")`, which is the spelling `_pool_col`'s `sed` reads."""
+    state = {"pool": "local", "pid": 1, "seq": 9, "saturated": True, "workers": 4, "busy": 4,
+             "queued": 3, "peak_queued": 5, "saturations": 1, "oldest": "r0002_l0_s4_preorg_score",
+             "oldest_age_s": 100.0, "oldest_started_at": round(time.time() - 100, 3),
+             "at": round(time.time(), 3), "held_s": 1.0}
+    state.update(over)
+    path.write_text(json.dumps(state, separators=(", ", ": ")) + "\n")
+
+
+def _samples(out):
+    return [l for l in out.splitlines() if not l.startswith("#") and " pool=" in l]
+
+
+def test_a_saturated_pool_is_on_every_sample_with_a_live_age(tmp_path):
+    """The age is computed by the watchdog from an absolute start, so it keeps growing through a
+    wedge in which nothing rewrites the file."""
+    state = tmp_path / "pool.json"
+    _pool_state(state, oldest_age_s=0.0)   # the WRITTEN age is stale on purpose: not the one read
+    out = _run_case(tmp_path, "healthy", pool_state=state, seconds=4)
+    rows = _samples(out)
+    assert rows, out
+    for row in rows:
+        col = re.search(r"pool=(\S+) q=(\S+) oldest=(\S+)@(\d+)s sat=(\S+)$", row)
+        assert col, row
+        assert col.group(1, 2, 3, 5) == ("4/4", "3", "r0002_l0_s4_preorg_score", "1"), row
+        assert int(col.group(4)) >= 100, row
+
+
+def test_a_cleared_pool_and_an_absent_file_keep_the_column_count(tmp_path):
+    state = tmp_path / "pool.json"
+    _pool_state(state, saturated=False, busy=0, queued=0, oldest=None, oldest_age_s=None,
+                oldest_started_at=None)
+    (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
+    cleared = _samples(_run_case(tmp_path / "a", "healthy", pool_state=state, seconds=3))
+    absent = _samples(_run_case(tmp_path / "b", "healthy", seconds=3))
+    assert cleared and all(r.endswith("pool=0/4 q=0 oldest=-@-s sat=0") for r in cleared), cleared
+    assert absent and all(r.endswith("pool=- q=- oldest=- sat=-") for r in absent), absent
+    assert {len(r.split()) for r in cleared} == {len(r.split()) for r in absent}
+
+
+def test_the_job_exports_the_variable_the_pool_reads():
+    """`SaturationPool` reads `ASD_POOL_STATE` (`impress_a.exec.backend.POOL_STATE_ENV`); the
+    driver inherits it from this script, and the watchdog reads the same path."""
+    text = SBATCH.read_text()
+    assert 'export ASD_POOL_STATE="${POOL_STATE}"' in text
+    assert re.search(r'^POOL_STATE="\$\{CAMPAIGN_DIR\}/logs/', text, re.M), \
+        "beside the watchdog, outside the run root (row 166's measurement)"
