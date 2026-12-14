@@ -95,7 +95,7 @@ def _watchdog_source(text: str) -> str:
 
 
 def _run_case(tmp_path, mode, *, active="2", gpu="idle", script=None, seconds=14,
-              pool_state=None):
+              pool_state=None, stream_state=None):
     """Run the shipped watchdog against a stand-in driver. Returns the watchdog log."""
     text = script if script is not None else SBATCH.read_text()
     log = tmp_path / "campaign.log"
@@ -124,6 +124,7 @@ def _run_case(tmp_path, mode, *, active="2", gpu="idle", script=None, seconds=14
             GPU_SAMPLE={gpucsv}
             RUN_ROOT={runs}
             {f"POOL_STATE={pool_state}" if pool_state is not None else ""}
+            {f"STREAM_STATE={stream_state}" if stream_state is not None else ""}
             {_watchdog_source(text)}
             _watchdog &
             WD=$!
@@ -439,7 +440,7 @@ def test_a_saturated_pool_is_on_every_sample_with_a_live_age(tmp_path):
     rows = _samples(out)
     assert rows, out
     for row in rows:
-        col = re.search(r"pool=(\S+) q=(\S+) oldest=(\S+)@(\d+)s sat=(\S+)$", row)
+        col = re.search(r"pool=(\S+) q=(\S+) oldest=(\S+)@(\d+)s sat=(\S+) stream=-$", row)
         assert col, row
         assert col.group(1, 2, 3, 5) == ("4/4", "3", "r0002_l0_s4_preorg_score", "1"), row
         assert int(col.group(4)) >= 100, row
@@ -452,8 +453,8 @@ def test_a_cleared_pool_and_an_absent_file_keep_the_column_count(tmp_path):
     (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
     cleared = _samples(_run_case(tmp_path / "a", "healthy", pool_state=state, seconds=3))
     absent = _samples(_run_case(tmp_path / "b", "healthy", seconds=3))
-    assert cleared and all(r.endswith("pool=0/4 q=0 oldest=-@-s sat=0") for r in cleared), cleared
-    assert absent and all(r.endswith("pool=- q=- oldest=- sat=-") for r in absent), absent
+    assert cleared and all(r.endswith("pool=0/4 q=0 oldest=-@-s sat=0 stream=-") for r in cleared), cleared
+    assert absent and all(r.endswith("pool=- q=- oldest=- sat=- stream=-") for r in absent), absent
     assert {len(r.split()) for r in cleared} == {len(r.split()) for r in absent}
 
 
@@ -465,10 +466,10 @@ def test_sat_reads_the_held_episode_when_the_pool_reports_one(tmp_path):
     (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
     _pool_state(state, saturated=False, busy=4, queued=0, episode_open=True)
     held = _samples(_run_case(tmp_path / "a", "healthy", pool_state=state, seconds=3))
-    assert held and all(r.endswith(" sat=1") for r in held), held
+    assert held and all(r.endswith(" sat=1 stream=-") for r in held), held
     _pool_state(state, saturated=True, episode_open=False)   # the field wins over the fact
     closed = _samples(_run_case(tmp_path / "b", "healthy", pool_state=state, seconds=3))
-    assert closed and all(r.endswith(" sat=0") for r in closed), closed
+    assert closed and all(r.endswith(" sat=0 stream=-") for r in closed), closed
 
 
 def test_the_job_exports_the_variable_the_pool_reads():
@@ -478,3 +479,59 @@ def test_the_job_exports_the_variable_the_pool_reads():
     assert 'export ASD_POOL_STATE="${POOL_STATE}"' in text
     assert re.search(r'^POOL_STATE="\$\{CAMPAIGN_DIR\}/logs/', text, re.M), \
         "beside the watchdog, outside the run root (row 166's measurement)"
+
+
+# ── the stream heartbeat column (asteer Q3b) ──────────────────────────────────────────────
+
+
+def _stream_state(prefix, name, index=0, **over):
+    """A heartbeat as `rome.StreamHeartbeat.write` writes it: flat one-line JSON."""
+    now = time.time()
+    state = {"stream": name, "index": index, "pid": 1, "host": "n", "status": "RUNNING",
+             "step": "sleep", "step_age_s": 0.0, "step_started_at": round(now, 3),
+             "loops": 9, "claimed": 3, "emitted": 3, "reaped": 0, "last_emit_at": None,
+             "failed": None, "stacks": 0, "at": round(now, 3), "interval_s": 5.0}
+    state.update(over)
+    path = f"{prefix}.{name}.{index}.json"
+    with open(path, "w") as fh:
+        fh.write(json.dumps(state, separators=(", ", ": ")) + "\n")
+
+
+def _stream_cols(out):
+    return [re.search(r" (stream=\S+)$", r).group(1) for r in _samples(out)]
+
+
+def test_a_hung_stream_step_is_on_every_sample_with_a_live_age(tmp_path):
+    """The age comes from the absolute step start, so it grows through a hang in which the
+    loop never moves -- and `hb` (the file's own age) says the writer is still alive."""
+    prefix = str(tmp_path / "asd.stream")
+    _stream_state(prefix, "pocket_preorg", step="claim",
+                  step_started_at=round(time.time() - 300, 3))
+    cols = _stream_cols(_run_case(tmp_path, "healthy", stream_state=prefix, seconds=3))
+    assert cols, "no samples"
+    for col in cols:
+        m = re.fullmatch(r"stream=pocket_preorg:RUNNING:claim@(\d+)s:hb(\d+)s", col)
+        assert m and int(m.group(1)) >= 300 and int(m.group(2)) <= 10, col
+
+
+def test_a_failed_stream_and_a_second_one_share_the_column(tmp_path):
+    """One token per stream, comma-joined; a failed loop and a stale writer both show."""
+    prefix = str(tmp_path / "asd.stream")
+    _stream_state(prefix, "lig_anchor")
+    _stream_state(prefix, "pocket_preorg", status="FAILED", step="claim",
+                  failed="KeyError: 'n1'", at=round(time.time() - 120, 3))
+    cols = _stream_cols(_run_case(tmp_path, "healthy", stream_state=prefix, seconds=3))
+    assert cols
+    for col in cols:
+        tokens = col[len("stream="):].split(",")
+        assert len(tokens) == 2, col
+        failed = next(t for t in tokens if t.startswith("pocket_preorg:"))
+        assert failed.startswith("pocket_preorg:FAILED:claim@"), col
+        assert int(re.search(r":hb(\d+)s$", failed).group(1)) >= 120, col
+
+
+def test_the_job_exports_the_variable_the_stream_config_reads():
+    """`streams.STREAM_STATE_ENV` is read by the DRIVER, which inherits it from this script."""
+    text = SBATCH.read_text()
+    assert 'export ASD_STREAM_STATE="${STREAM_STATE}"' in text
+    assert re.search(r'^STREAM_STATE="\$\{CAMPAIGN_DIR\}/logs/', text, re.M)
