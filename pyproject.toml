@@ -94,6 +94,17 @@ target-version = "py311"
 select = ["E", "F", "W", "B", "I", "N", "UP"]
 ignore = ["UP007", "UP045", "E501"]
 
+[tool.ruff.lint.isort]
+# Stated rather than detected: ruff's detection of these changed between
+# versions. The campaign runners import their sibling modules (config.py,
+# controller.py, ...) by plain name.
+# `["src"]` until the 2026-12-09 merge onto upstream devel, which moved to a true
+# src layout: the packages are imported as `aucam` / `aucam_client`, and `src` is
+# no longer an import name at all, so naming it here grouped nothing.
+known-first-party = ["aucam", "aucam_client"]
+known-local-folder = ["config", "controller", "records", "reporting", "scheduler",
+                      "workflows"]
+
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"

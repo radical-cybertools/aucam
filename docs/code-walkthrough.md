@@ -29,7 +29,7 @@ planned work in [known gaps](known-gaps.md), and budget internals in
 | `src/aucam/spec.py` | `CampaignSpec`, `CampaignBudget`, `WorkflowConfig`, `WorkflowDependency` |
 | `src/aucam/types.py` | `WorkflowResult`, `LaunchRequest`, `Allocation`, `AllocationRecord`, `CampaignOutcome`, snapshots and enums |
 | `src/aucam/summary.py` | `format_campaign_summary`: the end-of-campaign summary as text, which `CampaignSpec.summary_path` writes to a file |
-| `src/aucam/reporter.py` | `WorkflowReport`, `WorkflowReporter` (interface), `LocalDictReporter` |
+| `src/aucam/reporter.py` | `WorkflowReport`, `WorkflowReporter` (interface), `LocalDictReporter`, `Message` |
 | `src/aucam/data_backend.py` | `DataBackend` protocol; `LocalDictBackend`, `RadexDragonBackend`, `RhapsodyRedisBackend` and their reporters |
 | `src/aucam/checkpoint.py` | `CampaignCheckpoint` and its JSON read/write |
 | `src/aucam/profiler.py` | `BlockProfiler`, `TaskProfiler`: optional CPU/memory sampling inside workflows |
@@ -65,7 +65,9 @@ run()
 ```
 
 - **`_policy_loop()`** wakes every `policy_interval_s` or when a workflow
-  finishes and calls `_run_policy_cycle()`:
+  finishes and calls `_run_policy_cycle()` (an exception there is logged and
+  the cycle skipped; `max_consecutive_errors` failed cycles in a row end the
+  campaign with `controller_failed`):
   `_collect_live_reports()` → `_collect_telemetry()` → `controller.observe()`
   → `_decide()` (the controller's `decide()` or awaited `decide_async()`, or
   the built-in rules if it raises or exceeds `decide_timeout_s`) → `_apply_auto_cancels()` (stale
@@ -129,6 +131,12 @@ command-line workflows use `aucam_client` with Redis or Dragon. Each policy
 cycle `_collect_live_reports()` reads `get_report()` for every running workflow;
 PAUSE / RESUME, and CANCEL for a graceful cancel (`_cancel()`, with a timer that
 cancels the block when the grace period ends), go out with `write_signal()`.
+`PolicyResult.messages` go out with `send_message()` (`_send_messages()`): one
+`<wf_id>:messages` list per workflow, written only by AuCaM, and a
+`<wf_id>:messages_read` cursor written only by the workflow, so neither side
+needs a lock; AuCaM drops read messages on its next send. Sticky values
+(`_sticky`, per type) go into `context["messages"]` / `CM_MESSAGES` at launch
+(`_make_future()`, `_cmd_env()`) and into the checkpoint.
 
 ---
 

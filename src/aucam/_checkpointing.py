@@ -81,6 +81,7 @@ class CheckpointMixin:
             allocations=[dataclasses.asdict(r) for r in self._allocations],
             pending_credit=dict(self._pending_credit),
             goals=[dataclasses.asdict(g) for g in self._goals],
+            sticky_messages={t: dict(v) for t, v in self._sticky.items()},
             metric_range={k: list(v) for k, v in self._metric_range.items()},
             metric_range_by_type={
                 t: {k: list(v) for k, v in ranges.items()}
@@ -122,10 +123,20 @@ class CheckpointMixin:
             self._ckpt_written = seq
 
     def _restore_learned(self, ckpt: CampaignCheckpoint) -> None:
-        """Only what was learned: per-type costs and resource use, and the
-        scheduling policy's state (B3) — for a new run after a finished one."""
+        """Only what was learned: per-type costs and resource use, the sticky
+        message values, and the scheduling policy's state (B3) — for a new run
+        after a finished one."""
         self._type_cost_stats = {k: dict(v) for k, v in ckpt.type_cost_stats.items()}
         self._type_resource_stats = {k: dict(v) for k, v in ckpt.type_resource_stats.items()}
+        # OURS, and placed here deliberately at the 2026-12-09 merge. A sticky
+        # message announces a PROMOTED MODEL as (model_id, version) and never a
+        # path, so it is knowledge about the last run, not queue or counter
+        # state -- which makes `learn_from_last_run` exactly the right gate for
+        # it. Before the merge a finished run's sticky values came back
+        # UNCONDITIONALLY, because `_restore_from_checkpoint` ran either way;
+        # upstream now starts a finished run fresh, so without this line a
+        # related next run would lose the promotion it was told about.
+        self._sticky = {t: dict(v) for t, v in (ckpt.sticky_messages or {}).items()}
         if ckpt.policy_state is not None and hasattr(self._policy, "restore"):
             try:
                 self._policy.restore(ckpt.policy_state)
@@ -181,6 +192,8 @@ class CheckpointMixin:
         # scheduling policy and the controller learned (R1).
         if ckpt.goals is not None:
             self._goals = [Goal(**known_fields(Goal, g, "goal")) for g in ckpt.goals]
+        # Sticky message values, so workflows launched after the restart get them.
+        self._sticky = {t: dict(v) for t, v in (ckpt.sticky_messages or {}).items()}
         self._metric_range = self._restore_ranges(ckpt.metric_range, "metric_range")
         self._metric_range_by_type = {}
         for wf_type, ranges in (ckpt.metric_range_by_type or {}).items():

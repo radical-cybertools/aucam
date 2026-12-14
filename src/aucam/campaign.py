@@ -154,6 +154,13 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._unfit_logged: set[int] = set()  # id() of queued requests logged as not fitting
         self._controller_errors = 0  # cycles where decide()/observe() failed or timed out
         self._cycle_errors = 0  # policy cycles that raised and were skipped
+        # Policy cycles failed in a row (CampaignSpec.max_consecutive_errors);
+        # _cycle_failed marks the current one (decide/observe raised). NOTE this is
+        # OURS and counts CYCLES; upstream's `_consecutive_failures` below counts
+        # WORKFLOWS (max_consecutive_failures). One word apart, two different guards:
+        # ours watches the controller, upstream's watches the workload. Keep both.
+        self._consecutive_errors = 0
+        self._cycle_failed = False
         self._hook_errors: dict[str, int] = {}  # user hooks that raised, by hook
         self._finish_errors = 0  # workflows whose finish raised and were settled
         self._unknown_dropped = 0  # launch requests for unknown workflow types
@@ -177,6 +184,13 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._last_obs: dict = {}
         self._model_usage: dict[str, float] = {}
         self._policy_cancels = 0  # CANCEL from controller (not auto-cancel)
+        # Messages to running workflows (PolicyResult.messages): how many were
+        # delivered, the last seq per workflow, and each type's sticky values
+        # ({type: {name: payload}}), given to workflows launched later.
+        self._messages_sent = 0
+        self._msg_seq: dict[str, int] = {}
+        self._sticky: dict[str, dict[str, Any]] = {}
+        self._msg_unsupported_logged = False
         self._auto_cancelled: set[str] = set()  # wf_ids auto-cancelled this policy cycle
         self._policy_cycles = 0
         self._exit_reason = "unknown"
@@ -218,6 +232,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # _active_tasks tracks in-flight tasks for live burn-rate logging:
         #   task_uid → {"wf_id", "resources", "start_time"}
         self._wf_tags: dict[str, str] = {}
+        # wf_id -> the device index its tools were told to start from (asteer 192 shape A).
+        # Only workflows that were GRANTED a GPU appear here; released in `_on_done`.
+        self._wf_gpu: dict[str, int] = {}
         self._task_level: set[str] = set()
         self._task_usage: dict[str, dict[str, float]] = {}
         self._active_tasks: dict[str, dict] = {}
@@ -618,19 +635,46 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 pass
             if self._done:
                 break
+            self._cycle_failed = False
             try:
                 await self._run_policy_cycle()
             except asyncio.CancelledError:
+                # UPSTREAM'S, and we lacked it: without this the bare `except
+                # Exception` below swallows a cancelled campaign and counts it as a
+                # cycle error, so a shutdown would look like a controller fault.
                 raise
-            except Exception:
-                # One bad cycle (a malformed report, a bug) must not end the
-                # campaign: skip the rest of it and try again next interval.
+            except Exception as exc:
+                # One failed cycle must not end a long campaign: log it, skip the
+                # rest of this cycle, and try again at the next one.
                 self._cycle_errors += 1
+                self._cycle_failed = True
+                # Carries BOTH phrasings on purpose. "policy cycle failed (N so far)"
+                # is upstream's and `tests/test_report_validation.py` asserts it, so
+                # keeping it means that test needs no fork-local edit and will not
+                # re-conflict at the next merge; the exception's type and message are
+                # ours and are what made this line worth reading.
                 logger.error(
-                    "[CM] policy cycle failed (%d so far) — skipped",
+                    "[POLICY-%s] policy cycle failed (%d so far): %s: %s"
+                    " — skipping the rest of this cycle",
+                    self.name,
                     self._cycle_errors,
-                    exc_info=self._cycle_errors <= 3,  # traceback for the first few
+                    type(exc).__name__,
+                    exc,
+                    exc_info=self._consecutive_errors == 0,  # traceback once per streak
                 )
+            if self._done:
+                break
+            self._consecutive_errors = self._consecutive_errors + 1 if self._cycle_failed else 0
+            limit = self.spec.max_consecutive_errors
+            if limit is not None and self._consecutive_errors >= limit:
+                logger.error(
+                    "[POLICY-%s] %d policy cycles in a row failed (max_consecutive_errors)"
+                    " — ending the campaign",
+                    self.name,
+                    self._consecutive_errors,
+                )
+                await self._shutdown(reason="controller_failed")
+                break
 
     async def _collect_live_reports(self) -> dict:
         reports = {}
@@ -775,6 +819,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             return ctrl.observe(**kwargs)
         except Exception as exc:
             self._controller_errors += 1
+            self._cycle_failed = True
             logger.warning(
                 "[POLICY-%s] observe() raised %s: %s — using the built-in observe this cycle",
                 self.name,
@@ -843,6 +888,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             except Exception as exc:
                 why = "error"
                 self._controller_errors += 1
+                self._cycle_failed = True
                 logger.warning(
                     "[POLICY-%s] decide() raised %s: %s — using the built-in rules this cycle",
                     self.name,
@@ -990,6 +1036,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                     if decision == CampaignDecision.PAUSE and wfc.pause_timeout_s is not None:
                         asyncio.ensure_future(self._check_pause_ack(inst, wfc.pause_timeout_s))
 
+        if result.messages:
+            await self._send_messages(result.messages)
+
         if result.cancel_queued:
             for wf_type, count in result.cancel_queued.items():
                 removed = self._queue.remove_by_type(wf_type, count)
@@ -1050,6 +1099,74 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         if self._goals and self._check_goals(obs):
             logger.info(f"[CM] {self.name}: all goals satisfied")
             await self._shutdown(reason="goals_satisfied")
+
+    # ── Messages to running workflows ────────────────────────────────────────
+
+    async def _send_messages(self, messages: list) -> None:
+        """Deliver PolicyResult.messages: to one workflow id, or to every running
+        workflow of a type; keep sticky values for the type's later launches."""
+        types = {w.name for w in self.spec.workflows}
+        backend = self.spec.data_backend
+        for msg in messages:
+            if msg.to in self._active:
+                targets = [self._active[msg.to]]
+                if msg.sticky:
+                    logger.warning(
+                        "[MSG] %s to %s: sticky needs a workflow type, not an id - sent once",
+                        msg.name,
+                        msg.to,
+                    )
+            elif msg.to in types:
+                targets = [i for i in self._active.values() if i.workflow_type == msg.to]
+                if msg.sticky:
+                    self._sticky.setdefault(msg.to, {})[msg.name] = msg.payload
+            else:
+                logger.warning(
+                    "[MSG] %s: %r is neither a running workflow nor a workflow type - dropped",
+                    msg.name,
+                    msg.to,
+                )
+                continue
+            targets = [i for i in targets if not i.future.done()]
+            if targets and not hasattr(backend, "send_message"):
+                if not self._msg_unsupported_logged:
+                    logger.warning(
+                        "[MSG] %s has no send_message(); messages reach only "
+                        "workflows launched later (sticky values)",
+                        type(backend).__name__,
+                    )
+                    self._msg_unsupported_logged = True
+                continue
+            for inst in targets:
+                seq = self._msg_seq.get(inst.wf_id, 0) + 1
+                try:
+                    await backend.send_message(
+                        inst.wf_id,
+                        {
+                            "seq": seq,
+                            "name": msg.name,
+                            "payload": msg.payload,
+                            "sent_at": time.time(),
+                        },
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "[MSG] %s to %s failed: %s: %s",
+                        msg.name,
+                        inst.wf_id,
+                        type(exc).__name__,
+                        exc,
+                    )
+                    continue
+                self._msg_seq[inst.wf_id] = seq
+                self._messages_sent += 1
+            logger.info(
+                "[MSG] %s -> %s: %d running workflow(s)%s",
+                msg.name,
+                msg.to,
+                len(targets),
+                " (sticky)" if msg.sticky and msg.to in types else "",
+            )
 
     # ── L1: load-aware launching ─────────────────────────────────────────────
 
@@ -1400,6 +1517,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             f"cycles={self._policy_cycles} "
             f"controller_errors={self._controller_errors} "
             f"cycle_errors={self._cycle_errors} "
+            f"messages={self._messages_sent} "
             f"hook_errors={sum(self._hook_errors.values())} "
             f"finish_errors={self._finish_errors} "
             f"unknown_dropped={self._unknown_dropped} "
@@ -1535,6 +1653,16 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     def resource_cancels(self) -> int:
         """Runs AuCaM cancelled for using more resources at once than they were given."""
         return self._resource_cancels
+
+    @property
+    def messages_sent(self) -> int:
+        """Messages delivered to running workflows (PolicyResult.messages)."""
+        return self._messages_sent
+
+    @property
+    def cycle_errors(self) -> int:
+        """Policy cycles that raised outside the controller's decide() / observe()."""
+        return self._cycle_errors
 
     @property
     def controller_errors(self) -> int:

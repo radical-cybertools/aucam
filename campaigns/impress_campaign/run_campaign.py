@@ -37,10 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
-from config import CampaignConfig, GlobalConfig, load_campaign, load_global
-from controller import ImpressController, MultiArmController
 from quality import QualityController, good_design_reward, objective_bars
-from scheduler import RecordingPolicy, make_policy
 
 from aucam import (
     BanditSchedulingPolicy,
@@ -50,6 +47,10 @@ from aucam import (
     WorkflowConfig,
     format_campaign_summary,
 )
+
+from config import CampaignConfig, GlobalConfig, load_campaign, load_global
+from controller import ImpressController, MultiArmController
+from scheduler import RecordingPolicy, make_policy
 
 # Our own logger, not root's: the IMPRESS path under Dragon reconfigures root
 # logging, and root's records go with it (see _setup_logging).

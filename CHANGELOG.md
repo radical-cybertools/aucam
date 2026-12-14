@@ -18,6 +18,43 @@
   campaign summary's by-type line says so — `3 ok (2 finished early)` — so a
   campaign that stops runs on quality rather than on failure reads correctly.
 
+#### From the `asd_campaign` fork, merged 2026-12-09
+
+Every one of these is new and has a default, and each field is **last** in its
+dataclass, so no positional caller breaks.
+
+- `WorkflowMessage` and `Message`, and `PolicyResult.messages`: a controller can
+  send data to workflows that are already running — a newly promoted model, a
+  changed parameter — instead of only to ones it launches next. A message goes
+  to one workflow id or to every running workflow of a type; `sticky=True` also
+  keeps the value for that type's later launches. A workflow reads what arrived
+  since its last call with `reporter.messages()`, finds sticky values at launch
+  in `context["messages"]` or the `CM_MESSAGES` environment variable, and a
+  command-line program uses the new `aucam-report messages` subcommand. Nothing
+  is sent to a workflow that never asks.
+- `CampaignCheckpoint.sticky_messages`: those sticky values, so they survive a
+  restart. **A crash resume restores them whole**; after a run that FINISHED they
+  come back only under `CampaignSpec.learn_from_last_run`, because a sticky value
+  names a promoted model rather than queue state, which is knowledge about the
+  last run.
+- `CampaignSpec.max_consecutive_errors` (default 5) and
+  `CampaignOutcome.cycle_errors`: end the campaign with exit reason
+  `controller_failed` after this many policy **cycles** in a row failed. **This is
+  not `max_consecutive_failures`**, which counts **workflows**: one watches the
+  controller, the other watches the workload, and a campaign can want both.
+- `CampaignOutcome.messages_sent`: how many messages reached a running workflow.
+- The log line for a failed policy cycle now names the exception's type and
+  message as well as the count: `policy cycle failed (2 so far): RuntimeError:
+  boom — skipping the rest of this cycle`.
+
+### Fixed
+
+- A cancelled campaign is no longer counted as a failed policy cycle. The
+  fork's policy loop caught `Exception` around the cycle without re-raising
+  `asyncio.CancelledError` first, so a normal shutdown could be logged as a
+  cycle error — and, with `max_consecutive_errors` set, could end the campaign
+  with `controller_failed` instead of `signal`.
+
 ## 0.1.0 — 2026-12-02
 
 No public names, parameters or fields were removed or renamed; everything new

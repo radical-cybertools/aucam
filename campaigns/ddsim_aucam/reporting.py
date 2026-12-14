@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from config import CampaignConfig
-
 from aucam import CampaignOutcome, SchedulingPolicy, WorkflowResult
+
+from config import CampaignConfig
 
 
 class _ResultsWriter:

@@ -397,8 +397,23 @@ class CampaignSpec(BaseModel):
     # A directory (existing, or a path ending in a separator) gets
     # "<campaign>_summary.txt" inside it; any other path is used as the file.
     summary_path: str | None = None
+    # OURS, and last on purpose (CONTRIBUTING.md: a new field goes last with a
+    # default, or the snapshot reports `CHANGED field_order`). NOTE this counts
+    # policy CYCLES; upstream's `max_consecutive_failures` above counts WORKFLOWS.
+    # End the campaign (exit reason "controller_failed") after this many policy
+    # cycles in a row failed: the controller's decide() or observe() raised, or
+    # the cycle itself raised.  A decide() that only timed out does not count.
+    # None: never end it for this.
+    max_consecutive_errors: int | None = 5
 
     model_config = {"arbitrary_types_allowed": True}
+
+    @field_validator("max_consecutive_errors")
+    @classmethod
+    def _check_max_consecutive_errors(cls, v):
+        if v is not None and v < 1:
+            raise ValueError("max_consecutive_errors must be >= 1 (or None)")
+        return v
 
     @field_validator("summary_path")
     @classmethod

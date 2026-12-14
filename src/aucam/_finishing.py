@@ -114,6 +114,10 @@ class FinishMixin:
         _finish_workflow; anything else that raises is caught here and the
         workflow is settled so it never stays active or holds its limit.
         """
+        # The device this workflow held is free again (asteer 192 shape A). Released here
+        # rather than in the accounting, because a workflow that failed held its device
+        # just as much as one that succeeded.
+        self._wf_gpu.pop(_inst.wf_id, None)
         progress: dict[str, Any] = {}
         try:
             self._finish_workflow(fut, _inst, progress)

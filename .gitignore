@@ -36,6 +36,18 @@ campaigns/*/*.png
 campaigns/*/slurm.yaml
 tests/*.json
 
+# Per-task scratch. IMPRESS gives every task its own working directory under the campaign
+# that owns it -- `work/<stage>_r####_l#_s#_<tool>/` -- and the tools write their real output
+# there: boltz's `out/`, RFd3's backbones, LigandMPNN's sequences. It is relative to THIS
+# CHECKOUT, not to the run root, which is why `find` under `asd-runs/<jobid>/` turns up no
+# boltz directory at all (asteer item 150).
+#
+# It was untracked and unignored, so one `git add -A` staged 468 files and 25 MB of it,
+# carrying absolute `/work/nvme/<project>/<user>` paths toward a repo whose remote is public.
+# The pre-commit scan caught it, which is the backstop and not the plan -- the same reasoning
+# as `/logs/` below, and the same trap one directory over.
+campaigns/*/work/
+
 # SLURM logs
 slurm-*.out
 
@@ -46,6 +58,12 @@ logs/
 # Campaign summaries (summary_path defaults to the working directory)
 *_summary.txt
 slurm-*.err
+# ...and where this project's own `--output` puts them. `campaigns/*/logs/` below already
+# covers the per-campaign directory; the Delta scripts write `asd_<jobid>.{out,err}` to a
+# repo-root `logs/` instead, which was untracked and unignored, so `git status` was never
+# clean and every commit here had to stage file by file. Job logs quote paths, account
+# names and node names, so this is not only tidiness: three of the five remotes are public.
+/logs/
 
 # OS / local tooling
 .DS_Store

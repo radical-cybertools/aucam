@@ -4,6 +4,12 @@ Guidance for Claude Code in this repository.
 
 ## Read first
 
+- **Working on `campaigns/asd_campaign/` (the Autoagent-Steered Diffusion campaign,
+  `delta_sbatch.sh`, `acquisition.py`)? The plan and the queue are not in this repo.** They live
+  in the sibling `autoagent_steered_diffusion` checkout (`asteer`) at **`plans/BACKLOG.md`** —
+  start at its `#start-here` queue, and at **`#on-delta`** if this session is on Delta. That
+  tracker is the only place the five repos' work is ordered; this repo's branch for it is
+  `asd_campaign`. Record results against its rows rather than only here.
 - `docs/architecture-overview.md` — what AuCaM does and the
   **design decisions** behind it. Don't change a decision listed there without
   asking.
@@ -39,9 +45,9 @@ Guidance for Claude Code in this repository.
   an intended change. Checkpoints and reports written by earlier versions must
   keep loading (`tests/test_compat.py`).
 - Terms: CampaignManager (CM), `run(spec)` → `CampaignOutcome`,
-  CampaignBudget, `declared_spending`,
+  CampaignBudget, `spending_limit`,
   CampaignController, PolicyResult, WorkflowQueue, SchedulingPolicy,
-  WorkflowReporter, DataBackend.
+  WorkflowReporter, DataBackend, WorkflowMessage.
 
 ## Traps
 
@@ -52,8 +58,10 @@ Guidance for Claude Code in this repository.
   function declares parameters with exactly these names.
 - `_on_done` (in `_launch`) is a synchronous done-callback: it cannot await.
 - Command-line workflows can report only with the Redis or Dragon backend.
-- The built-in `goal_type`/`goal_n` goal ends a campaign with
-  `controller_terminate`; `goals_satisfied` is for `Goal` objects.
+- A campaign whose controller's goal is reached (`goal_type`/`goal_n`, or
+  `is_goal_reached()`) or whose `Goal` objects are all satisfied ends with
+  `goals_satisfied`; `controller_terminate` is a `terminate=True` with the goal
+  not reached.
 - `max_queue_depth` only warns.
 
 ## Commands

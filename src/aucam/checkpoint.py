@@ -151,6 +151,11 @@ class CampaignCheckpoint:
     # Last, so existing positional construction keeps working.
     finished: bool = False
     exit_reason: str | None = None
+    # OURS, and last for the same reason upstream put `finished`/`exit_reason` last:
+    # a field inserted mid-struct reports `CHANGED field_order` and breaks every
+    # caller constructing this positionally (CONTRIBUTING.md).
+    # Sticky message values per workflow type ({type: {name: payload}}).
+    sticky_messages: dict[str, dict] = field(default_factory=dict)
 
 
 # ── Serialization ─────────────────────────────────────────────────────────────
@@ -211,6 +216,7 @@ def _from_json(d: dict[str, Any]) -> CampaignCheckpoint:
         allocations=d.get("allocations", []),
         pending_credit=d.get("pending_credit", {}),
         goals=d.get("goals"),
+        sticky_messages=d.get("sticky_messages", {}),
         metric_range=d.get("metric_range"),
         metric_range_by_type=d.get("metric_range_by_type"),
         goal_hits=d.get("goal_hits"),

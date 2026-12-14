@@ -50,8 +50,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
-from scheduler import make_policy
-
 from aucam import (
     BanditSchedulingPolicy,
     CampaignBudget,
@@ -70,6 +68,8 @@ from aucam import (
     WorkflowReporter,
     WorkflowResult,
 )
+
+from scheduler import make_policy
 
 # ── Workflows ──────────────────────────────────────────────────────────────────
 #

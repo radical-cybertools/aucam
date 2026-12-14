@@ -17,9 +17,10 @@ import math
 from pathlib import Path
 
 import yaml
-from controller import MultiArmController
 
 from aucam import CampaignController, CampaignDecision, PolicyResult, WorkflowResult
+
+from controller import MultiArmController
 
 logger = logging.getLogger(__name__)
 

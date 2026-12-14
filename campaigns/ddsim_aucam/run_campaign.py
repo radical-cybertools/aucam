@@ -36,6 +36,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
+from aucam import (
+    CampaignBudget,
+    CampaignManager,
+    CampaignSpec,
+    SchedulingPolicy,
+    WorkflowConfig,
+    WorkflowResult,
+)
+
 import workflows as _wf_mod
 from config import (
     CampaignConfig,
@@ -45,15 +54,6 @@ from config import (
 )
 from controller import MiniAppsController
 from reporting import _log_comparison, _print_policy_summary, _ResultsWriter
-
-from aucam import (
-    CampaignBudget,
-    CampaignManager,
-    CampaignSpec,
-    SchedulingPolicy,
-    WorkflowConfig,
-    WorkflowResult,
-)
 
 # ── Campaign spec ──────────────────────────────────────────────────────────────
 
