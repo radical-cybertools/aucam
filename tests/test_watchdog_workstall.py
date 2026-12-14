@@ -457,6 +457,20 @@ def test_a_cleared_pool_and_an_absent_file_keep_the_column_count(tmp_path):
     assert {len(r.split()) for r in cleared} == {len(r.split()) for r in absent}
 
 
+def test_sat_reads_the_held_episode_when_the_pool_reports_one(tmp_path):
+    """IMPRESS Q3a: inside a hand-off at the threshold the FACT is false while the EPISODE is
+    still open. The column shows the episode, so it does not flicker between samples the way job
+    `25249809`'s did; a file from a pool that predates the field still reads its fact."""
+    state = tmp_path / "pool.json"
+    (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
+    _pool_state(state, saturated=False, busy=4, queued=0, episode_open=True)
+    held = _samples(_run_case(tmp_path / "a", "healthy", pool_state=state, seconds=3))
+    assert held and all(r.endswith(" sat=1") for r in held), held
+    _pool_state(state, saturated=True, episode_open=False)   # the field wins over the fact
+    closed = _samples(_run_case(tmp_path / "b", "healthy", pool_state=state, seconds=3))
+    assert closed and all(r.endswith(" sat=0") for r in closed), closed
+
+
 def test_the_job_exports_the_variable_the_pool_reads():
     """`SaturationPool` reads `ASD_POOL_STATE` (`impress_a.exec.backend.POOL_STATE_ENV`); the
     driver inherits it from this script, and the watchdog reads the same path."""

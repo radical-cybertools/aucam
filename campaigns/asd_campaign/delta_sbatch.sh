@@ -468,7 +468,17 @@ _pool_col() {
     old="$(printf '%s' "${s}" | sed -n 's/.*"oldest": "\([^"]*\)".*/\1/p')"
     old="${old//[^A-Za-z0-9_.:-]/_}"   # one token, whatever a task was called
     since="$(printf '%s' "${s}" | sed -n 's/.*"oldest_started_at": \([0-9]*\).*/\1/p')"
-    case "${s}" in (*'"saturated": true'*) sat=1 ;; (*'"saturated": false'*) sat=0 ;; (*) sat="-" ;; esac
+    # `sat` is the held EPISODE when the pool reports one (IMPRESS Q3a: it stays open through a
+    # hand-off at the threshold, so this column does not flicker between samples), else the
+    # instantaneous fact from a pool that predates it. A wedge holds both, so a dead window
+    # reads sat=1 either way.
+    case "${s}" in
+        (*'"episode_open": true'*) sat=1 ;;
+        (*'"episode_open": false'*) sat=0 ;;
+        (*'"saturated": true'*) sat=1 ;;
+        (*'"saturated": false'*) sat=0 ;;
+        (*) sat="-" ;;
+    esac
     case "${since}" in (''|*[!0-9]*) ;; (*) age="$(( $(date +%s) - since ))" ;; esac
     echo "pool=${busy:--}/${wk:--} q=${q:--} oldest=${old:--}@${age}s sat=${sat}"
 }
