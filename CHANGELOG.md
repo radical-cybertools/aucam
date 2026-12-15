@@ -18,6 +18,19 @@
   campaign summary's by-type line says so — `3 ok (2 finished early)` — so a
   campaign that stops runs on quality rather than on failure reads correctly.
 
+### Fixed
+
+- `CampaignManager.run()` on a host's main thread no longer loses handlers the
+  host set with `signal.signal()`: SIGHUP, SIGTERM and SIGINT are as they were
+  when it returns. Only handlers set on the event loop used to be put back;
+  the others were left at the system default, so a SIGTERM after a campaign
+  killed the host without its cleanup.
+- `CampaignManager(install_signal_handlers=False)` now also leaves the host's
+  handlers in force *during* the run. AsyncFlow's engine took the signals
+  over, so a SIGTERM shut the engine down under the campaign, which ended as
+  `campaign_idle`, and the host was never told. A host that passes `False` and
+  has no handler gets the system default, as for any other code.
+
 ## 0.1.0 — 2026-12-02
 
 No public names, parameters or fields were removed or renamed; everything new
