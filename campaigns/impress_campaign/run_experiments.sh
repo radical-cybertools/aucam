@@ -54,7 +54,15 @@ POLICY_INTERVAL="${POLICY_INTERVAL:-0.2}"
 # The surrogate's run-to-run spread. At 3 the arms are step functions and
 # `marginal` clears every time; at 6 it clears about 3 times in 5, which is what
 # gives the scheduler something to weigh rather than merely exclude.
-export IMPRESS_A_MOCK_SPREAD="${IMPRESS_A_MOCK_SPREAD:-10}"
+# 6, not 10: at 10 `dead_end` starts clearing its bars (27% in one run) and the
+# three types stop meaning what they are named. At 6: high_yield 100%,
+# marginal ~50-70%, dead_end 0%.
+export IMPRESS_A_MOCK_SPREAD="${IMPRESS_A_MOCK_SPREAD:-6}"
+
+# NOTE: no --seed. It pins ONE tool seed into every workflow's spec, which
+# overrides the per-workflow replica seed and makes every instance of a type a
+# bit-identical clone -- `marginal` then yields 100% or 0% and never in
+# between. Repeats differ without it.
 
 # Archive any previous sweep: plot_results.py averages by filename, so runs
 # left over from older settings would quietly change the result.
@@ -88,7 +96,7 @@ run() {  # run RUNG REPEAT
     local rung=$1 i=$2
     local tag="${rung}-r${i}"
     printf '%s  %-14s ' "$(date +%T)" "$tag"
-    if "$PY" run_campaign.py "${args[@]}" --ladder "$rung" --seed "$i" \
+    if "$PY" run_campaign.py "${args[@]}" --ladder "$rung" \
         --results-out "results/$tag.json" > "logs/$tag.log" 2>&1; then
         "$PY" - "results/$tag.json" <<'EOF'
 import json, sys

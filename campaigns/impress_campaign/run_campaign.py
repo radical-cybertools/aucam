@@ -830,8 +830,11 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         "--seed",
         type=int,
         default=None,
-        help="draw this campaign's mock metrics from this seed; without it every "
-             "repeat returns identical numbers and repeats measure nothing",
+        help="pin the mock's draws to this seed. WARNING: it writes one seed into "
+             "every workflow's spec, which overrides the per-workflow replica seed "
+             "and makes every instance of a type identical -- `marginal` then "
+             "yields 100%% or 0%% and never in between. Leave it off for an "
+             "experiment; use it only to reproduce one exact campaign",
     )
     p.add_argument(
         "--results-out",
