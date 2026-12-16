@@ -46,12 +46,13 @@ sbatch delta_sbatch.sh
 
 ## The two experiments
 
-The campaign above answers "does it run". These answer "what did AuCaM
-contribute", from a run's own telemetry rather than from an assertion. On the
-mock tools they are quick -- four campaigns each: about 90 seconds for
-experiment 1 at `GOAL_N=30` and about four minutes for experiment 2 (macOS,
-2026-12-03) -- and each writes its figures beside the telemetry they came
-from.
+The quick-start run above answers "does it run". These two answer "do AuCaM's
+mechanisms do what they claim, and which of them is doing the work" -- measured
+from each run's own telemetry, against workflow types whose payoffs the specs
+set deliberately so there is something to learn. On the mock tools both are
+quick: four campaigns each, about 90 seconds for experiment 1 at `GOAL_N=30`
+and about four minutes for experiment 2 (macOS, 2026-12-03). Each writes its
+figures next to the telemetry they were drawn from.
 
 ```bash
 pip install matplotlib               # the figures need it; the campaigns do not
