@@ -570,9 +570,9 @@ ranking, or after errors, the `fallback` policy decides (default: a bandit).
   `$OPENAI_API_KEY`). `client=` replaces the built-in HTTP client, e.g. with a
   stub in tests.
 - **`ADRController(policy)`** makes the campaign's decisions with a radical.adr
-  `Policy` (`pip install -e ".[adr]"`, which installs radical.adr from
-  GitHub): every cycle AuCaM awaits
-  `policy.decide(obs)` and applies the Decision — spawn → launch request
+  `Policy` (installed with
+  `pip install git+https://github.com/radical-cybertools/radical.adr.git`):
+  every cycle AuCaM awaits `policy.decide(obs)` and applies the Decision — spawn → launch request
   (`task_name` is the workflow type, `task_kwargs` its context), cancel →
   CANCEL, goals, stop → end the campaign. Its `launch` / `rules` only decide
   in cycles where the ADR policy fails or times out.
