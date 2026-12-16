@@ -90,12 +90,24 @@ NO_GOAL = 10**9
 #: 1 is perfect).  A CALIBRATION, not a reading of any spec -- see README.
 DEFAULT_QUALITY_BAR = 0.30
 
+#: `per_wf` keeps the config's fixed per-workflow spending limit.  It is True
+#: everywhere, and that is deliberate: AuCaM RESERVES a workflow's limit against
+#: the campaign budget, so "no per-workflow limit" cannot be expressed -- handing
+#: a run the whole allocation lets only one run be in flight at a time, and the
+#: campaign ends after one workflow.  The baseline's honest encoding is instead a
+#: single generous limit that never binds (0.5 gpu-h against a typical run cost
+#: of 0.06), under which each run does reach its own convergence.
+#:
+#: So "the controller decides what each run may spend" is NOT yet a rung. Every
+#: arm uses the same fixed limit, and `overrides["learn"] = False` turns off the
+#: cost learning that would let AuCaM size them per type. Making that a rung
+#: means turning learning on for the top rung and leaving it off below.
 LADDER: dict[str, dict] = {
-    "none":   dict(policy="even",   prune=False, cost_aware=False, goal=False),
-    "goal":   dict(policy="even",   prune=False, cost_aware=False, goal=True),
-    "prune":  dict(policy="even",   prune=True,  cost_aware=False, goal=True),
-    "steer":  dict(policy="bandit", prune=True,  cost_aware=False, goal=True),
-    "budget": dict(policy="bandit", prune=True,  cost_aware=True,  goal=True),
+    "none":   dict(policy="even",   prune=False, cost_aware=False, goal=False, per_wf=True),
+    "goal":   dict(policy="even",   prune=False, cost_aware=False, goal=True,  per_wf=True),
+    "prune":  dict(policy="even",   prune=True,  cost_aware=False, goal=True,  per_wf=True),
+    "steer":  dict(policy="bandit", prune=True,  cost_aware=False, goal=True,  per_wf=True),
+    "budget": dict(policy="bandit", prune=True,  cost_aware=True,  goal=True,  per_wf=True),
 }
 
 
@@ -265,6 +277,7 @@ def build_multi_arm_spec(
     quality_bar: float = 0.0,
     stops: bool = True,
     cost_aware: bool | None = None,
+    per_wf_budget: bool = True,
     no_design: float = 0.018,
     patience: float = 0.018,
     summary_path: str | None = None,
@@ -283,13 +296,21 @@ def build_multi_arm_spec(
     from impress_a.integrations.aucam import reward_fn as impress_reward_fn
     from impress_a.integrations.aucam import workflow_config as impress_workflow_config
 
+    # What the campaign may spend in total.  The baseline gets the whole of it
+    # per workflow: "no per-workflow budget" means a run may spend the
+    # allocation if its own convergence needs it, not that it inherits the
+    # spec's 4.0 ceiling -- which exceeds the allocation, so AuCaM would
+    # refuse to start it at all.
+    campaign_spending = _spending_for(ccfg.budget)
     specs_path = Path(specs_dir)
     wf_specs = _QUALITY_SPECS if quality_bar else _WF_SPECS
     wf_configs = []
     for wf_type, spec_file in wf_specs.items():
         type_cfg = getattr(ccfg.workflows, wf_type, None)
         overrides: dict = {}
-        if type_cfg is not None:
+        if not per_wf_budget:
+            overrides["spending_limit"] = dict(campaign_spending)
+        elif type_cfg is not None:
             # A small per-launch reservation (0.5 gpu_hours) instead of the spec's own
             # 4.0 ceiling, so all three types fit in the campaign budget at once.
             if gpu_sl := type_cfg.spending_limit.get("gpu_hours"):
@@ -504,6 +525,10 @@ async def run(
             # the comparison was meaningless.
             args.quality_bar = args.quality_bar or DEFAULT_QUALITY_BAR
             args.no_stops = not rung["prune"]
+            if args.budget_gpu_hours:
+                # The allocation, identical for every arm.  It is what stops
+                # the baseline, which has no campaign goal of its own.
+                ccfg.budget.spending["gpu_hours"] = args.budget_gpu_hours
             if not rung["goal"]:
                 # The CONTROLLER reads ccfg.controller.goal_n, and main() has
                 # already copied args.goal_n into it by the time we get here.
@@ -534,6 +559,7 @@ async def run(
             quality_bar=args.quality_bar,
             stops=not args.no_stops,
             cost_aware=rung["cost_aware"] if rung else None,
+            per_wf_budget=rung["per_wf"] if rung else True,
             no_design=args.no_design,
             patience=args.patience,
             summary_path=(args.summary or None),
@@ -732,6 +758,13 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     )
 
     # Controller
+    p.add_argument(
+        "--budget-gpu-hours",
+        type=float,
+        default=None,
+        help="the allocation every arm gets. The baseline has no campaign goal, "
+             "so this is the only thing that stops it",
+    )
     p.add_argument(
         "--seed",
         type=int,
