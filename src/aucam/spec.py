@@ -131,7 +131,7 @@ class WorkflowConfig(BaseModel):
     # resources as given — and AuCaM does not learn or raise it.  A LaunchRequest can still set an
     # amount for one workflow.
     learn: bool = True
-    # Graceful cancel (P1): seconds this workflow gets to save its state and
+    # Graceful cancel: seconds this workflow gets to save its state and
     # exit after AuCaM sends it CANCEL (reporter.poll() returns
     # CampaignDecision.CANCEL; a command-line program reads it with
     # aucam-report signal); after that, or with 0, AuCaM cancels it at once.
@@ -139,7 +139,7 @@ class WorkflowConfig(BaseModel):
     # workflows that check for CANCEL — others keep running (and holding
     # budget) until it ends.
     cancel_grace_s: float | None = None
-    # PAUSE timeout (P1): cancel the workflow if it has not picked up a PAUSE
+    # PAUSE timeout: cancel the workflow if it has not picked up a PAUSE
     # signal (reporter.poll()) within this many seconds.  None: no check.
     pause_timeout_s: float | None = None
     # Set True only for workflows that handle PAUSE/RESUME: Python workflows via
@@ -147,7 +147,7 @@ class WorkflowConfig(BaseModel):
     # aucam_client.Reporter.poll_signal() (needs a remote DataBackend).
     supports_pause: bool = False
     launch_on_start: bool = True
-    # Most workflows of this type running at once (W1); None:
+    # Most workflows of this type running at once; None:
     # CampaignBudget.max_concurrency_per_workflow.  max_concurrent_workflows
     # still caps the whole campaign.
     max_running: int | None = None
@@ -168,7 +168,7 @@ class WorkflowConfig(BaseModel):
     on_completion: Callable[[WorkflowResult], None] | None = None
     # Auto-cancel a workflow that was launched but never started within this
     # many seconds (None: never).  A workflow whose task sits in the
-    # backend's queue is charged from its launch (B7), so it does hit
+    # backend's queue is charged from its launch, so it does hit
     # max_wall_time_s and its spending limit in the end -- but only after
     # burning them; this ends it as soon as the wait is plainly too long,
     # and says so.  Only command-line workflows can be in that state; a
@@ -195,8 +195,8 @@ class WorkflowConfig(BaseModel):
             raise ValueError(
                 "declared_spending was removed: set spending_limit (the starting "
                 "limit per workflow) and resources; AuCaM charges unmeasured "
-                "workflows resources × run time.  See the developer guide, "
-                "'Changes from earlier versions'."
+                "workflows resources × run time.  See "
+                "https://radical-cybertools.github.io/aucam/budget/."
             )
         return data
 
@@ -245,7 +245,7 @@ class WorkflowConfig(BaseModel):
 
     # A limit of 0 or less would cancel every workflow of the type at the
     # first policy cycle, and a NaN would silently switch the check off
-    # (every comparison with it is false), so neither is accepted (M7).
+    # (every comparison with it is false), so neither is accepted.
     @field_validator("max_wall_time_s")
     @classmethod
     def _check_max_wall_time(cls, v):
@@ -290,12 +290,12 @@ class CampaignBudget:
     capacity: dict[str, float]
     spending: dict[str, float] = field(default_factory=dict)
     # What happens when actual spending (charged + what running workflows have
-    # used so far) goes past the spending limit (B6): "cancel" — cancel the
+    # used so far) goes past the spending limit: "cancel" — cancel the
     # running workflows (gracefully, if their type has a cancel_grace_s),
     # charge what they used and end with spending_limit; "finish" — let them
     # finish (the campaign can end above its limit).
     on_limit: str = "cancel"
-    # Load-aware launching (L1).  With RHAPSODY / AsyncFlow telemetry, how many
+    # Load-aware launching.  With RHAPSODY / AsyncFlow telemetry, how many
     # workflows may run follows how busy the allocation's nodes are and how
     # many tasks wait to run; max_concurrent_workflows stays the upper limit.
     # Without telemetry nothing changes.
@@ -352,10 +352,10 @@ class CampaignSpec(BaseModel):
     shutdown_timeout_s: float = 120.0
     # Finished successful workflows of a type needed before AuCaM uses their
     # mean spending (learned cost) and peak resource use instead of the type's
-    # starting values (B3).
+    # starting values.
     min_cost_samples: int = 3
-    # Default WorkflowConfig.cancel_grace_s for workflow types that set none
-    # (P1).  0: cancel at once.
+    # Default WorkflowConfig.cancel_grace_s for workflow types that set none.
+    # 0: cancel at once.
     cancel_grace_s: float = 0.0
     # Longest the controller's decide() may take.  None (default): decide() runs
     # in the event loop with no limit.  A number: decide() runs in a thread, and
@@ -379,7 +379,7 @@ class CampaignSpec(BaseModel):
     idle_exit_s: float | Literal["auto"] | None = "auto"
     # When the last run with this name and checkpoint_dir finished on its own
     # (goals, terminate, idle, spending limit), whether this run is related to
-    # it (R3).  False (default): a new, independent run — e.g. one whose spec
+    # it.  False (default): a new, independent run — e.g. one whose spec
     # the caller already built from the last run's outcome.  True: start with
     # what the last run learned (per-type costs and resource use, the
     # scheduling policy's state); queue, counters, spending and goals start

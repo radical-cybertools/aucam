@@ -1,6 +1,6 @@
 """Finishing workflows: results, hooks, allocation history, dependencies.
 
-A mixin of _CampaignInstance (campaign.py), split out of it (M1); its
+A mixin of _CampaignInstance (campaign.py), split out of it; its
 methods use the instance state that _CampaignInstance.__init__ sets up.
 """
 
@@ -110,7 +110,7 @@ class FinishMixin:
         """Account for a finished workflow: status, spending, result, hooks.
 
         A done-callback: an exception would only be logged by asyncio and skip
-        every step after it (C3).  User hooks are guarded one by one in
+        every step after it.  User hooks are guarded one by one in
         _finish_workflow; anything else that raises is caught here and the
         workflow is settled so it never stays active or holds its limit.
         """
@@ -174,7 +174,7 @@ class FinishMixin:
         """The body of _on_done; records in ``progress`` how far it got."""
         wfc = self._wf_config(_inst.workflow_type)
         wall = _inst.launch_seconds()
-        run_s = _inst.run_seconds()  # charged: time it ran (B7)
+        run_s = _inst.run_seconds()  # charged: time it ran
         if _inst.cancel_handle is not None:
             _inst.cancel_handle.cancel()
         if fut.cancelled() and _inst.cancel_mode is None:
@@ -192,7 +192,7 @@ class FinishMixin:
                 )
         elif fut.cancelled() or _inst.cancel_mode == "graceful":
             # A workflow that exits on its own after CANCEL still counts as
-            # cancelled (P1); WorkflowResult.cancel says how it ended.
+            # cancelled; WorkflowResult.cancel says how it ended.
             rc, status = -1, WorkflowStatus.CANCELLED
             self._cancelled += 1
             # Count the reason here, where the cancellation actually happened:
@@ -302,7 +302,7 @@ class FinishMixin:
         self._slot_event.set()
 
         # Replace the in-flight estimate with the workflow's actual spending.
-        # Dimensions a workflow may report besides CPU/GPU hours (B0): its own
+        # Dimensions a workflow may report besides CPU/GPU hours: its own
         # limit's and the campaign's.
         extra_keys = set(_inst.spending_limit) | set(self._allocator.limits(self.name))
         contribution, resource_profile = self._compute_workflow_spent(
@@ -333,7 +333,7 @@ class FinishMixin:
         # Workflows charged task by task from AsyncFlow events
         # (_on_task_event) are not charged again here for CPU/GPU hours
         # (their events still in flight are recorded when they arrive);
-        # their other dimensions (e.g. llm_tokens) come from their reports (B0).
+        # their other dimensions (e.g. llm_tokens) come from their reports.
         task_level = _inst.wf_id in self._task_level
         other = {k: v for k, v in contribution.items() if k not in ("cpu_hours", "gpu_hours")}
         if not task_level:
@@ -360,7 +360,7 @@ class FinishMixin:
             else:
                 spend_method = "none"
                 spend_source = "not_measured"
-        # Update the per-type cost model (B3) only from runs that ran to
+        # Update the per-type cost model only from runs that ran to
         # completion on their own: a run that was cancelled, failed, or stopped
         # by FINISH is partial and would bias the mean.  The FINISH case needs
         # excluding explicitly -- the controller stopped it early, but it

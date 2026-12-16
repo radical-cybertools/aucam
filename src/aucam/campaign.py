@@ -92,7 +92,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._allocator = allocator
         self._flow = flow
         # What start_telemetry returned, and the directory AuCaM asked it to
-        # write its JSONL into: both given, not read back out of it (M2).
+        # write its JSONL into: both given, not read back out of it.
         self._telemetry = telemetry
         self._telemetry_dir = telemetry_dir
         self._policy: SchedulingPolicy = (
@@ -163,13 +163,13 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._ckpt_seq = 0
         self._ckpt_written = 0
         self._ckpt_lock = threading.Lock()
-        # L1: how many workflows may run now (<= max_concurrent_workflows), the
+        # How many workflows may run now (<= max_concurrent_workflows), the
         # smoothed node utilization, and whether there is room to overcommit.
         self._allowed = spec.budget.max_concurrent_workflows
         self._util: float | None = None
         self._room = False
         self._load: dict | None = None
-        # S1: a scheduling policy's background refresh(), and model usage.
+        # A scheduling policy's background refresh(), and model usage.
         self._has_refresh = type(self._policy).refresh is not SchedulingPolicy.refresh
         self._refresh_task: asyncio.Task | None = None
         self._refresh_status: str | None = None  # ok / busy / timeout / error, for the log
@@ -185,10 +185,10 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._history: list[WorkflowResult] = []
         self._history_max: int = 50
 
-        # Per-type observed cost stats for learned in-flight estimates (B3).
+        # Per-type observed cost stats for learned in-flight estimates.
         # {workflow_type: {dim: {"n": int, "mean": float}}}
         self._type_cost_stats: dict[str, dict[str, dict]] = {}
-        # Per-type outcomes and total spending, all finished workflows (B1).
+        # Per-type outcomes and total spending, all finished workflows.
         # {workflow_type: {"completed", "cancelled", "failed": int,
         #                  "spent": {dim: float}, "score_sum": float, "score_n": int}}
         self._type_totals: dict[str, dict] = {}
@@ -201,10 +201,10 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._alloc_by_id: dict[str, AllocationRecord] = {}
         self._pending_credit: dict[str, float] = {}
         self._type_raised_res: dict[str, dict[str, float]] = {}
-        # Per-type peak CPUs / GPUs in use at once, successful workflows (U2):
+        # Per-type peak CPUs / GPUs in use at once, successful workflows:
         # {workflow_type: {key: {"n": int, "mean": float}}}
         self._type_resource_stats: dict[str, dict[str, dict]] = {}
-        # (monotonic time, spent) at recent policy cycles, for the spending rate (B1).
+        # (monotonic time, spent) at recent policy cycles, for the spending rate.
         self._spent_samples: deque[tuple[float, dict[str, float]]] = deque(maxlen=20)
 
         # Last telemetry snapshot — updated each policy cycle, used by _drain_queue.
@@ -226,7 +226,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # telemetry is on (_tracking_tasks).
         self._task_states: dict[str, tuple[str, str]] = {}
         self._tracking_tasks = False
-        # Cost estimate set at launch (its limit, B3), per running
+        # Cost estimate set at launch (its limit), per running
         # workflow.  The in-flight estimate is always derived from it.
         self._estimates: dict[str, dict[str, float]] = {}
         # Exit code of each finished command-line workflow's program.
@@ -248,7 +248,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         if not any(w.name == wf_type for w in self.spec.workflows):
             # Not a type of this campaign (a typo, an AI policy's guess): it
             # could never run, and held it would keep the campaign from
-            # going idle (C4).
+            # going idle.
             self._unknown_dropped += 1
             if wf_type not in self._unknown_types:
                 self._unknown_types.add(wf_type)
@@ -301,7 +301,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     def _budget_view(self) -> dict:
         """The ledger view plus burn-down, passed to the controller as ``obs["budget"]``.
 
-        Adds to each limited dimension in ``burn`` (B1):
+        Adds to each limited dimension in ``burn``:
           rate_per_hour  — spending charged per hour over the last (up to 20)
                            policy cycles; 0 in the first cycle;
           projected      — spent + in-flight + the estimated cost of queued requests;
@@ -339,7 +339,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         return view
 
     def _by_type(self) -> dict[str, dict]:
-        """Per workflow type: finished-workflow counts, spending and mean score (B1)."""
+        """Per workflow type: finished-workflow counts, spending and mean score."""
         by_type: dict[str, dict] = {}
         for wt, t in self._type_totals.items():
             n = t["completed"] + t["cancelled"] + t["failed"]
@@ -467,7 +467,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         def _try(req: LaunchRequest) -> str:
             """Launch one request if it fits: "full", "skip", "launched", "unfit" or "dropped".
 
-            B2: a request starts only if spent + in-flight + its cost fits the
+            A request starts only if spent + in-flight + its cost fits the
             campaign's limit in every dimension; one that does not fit stays
             queued, and a cheaper request may start instead.
             """
@@ -761,7 +761,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             wf_node=wf_node,
         )
 
-    # ── R1: adopting workflows that outlived a restart ───────────────────────
+    # ── Adopting workflows that outlived a restart ───────────────────────
 
     @property
     def goals(self) -> list[Goal]:
@@ -787,7 +787,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     async def _decide(self, obs: dict) -> tuple[PolicyResult, str]:
         """Call the controller's decide(); on an error or timeout use the built-in rules.
 
-        C1: an exception in decide() must not end the policy loop.  With
+        An exception in decide() must not end the policy loop.  With
         ``spec.decide_timeout_s`` set, decide() runs in a thread; if it is not done
         in time, this cycle uses the built-in rules (the controller's own
         ``launch`` / ``LaunchRule`` / ``CancelRule`` and goal, as the base
@@ -808,7 +808,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             self._slow_decide = None
             try:
                 if type(ctrl).decide_async is not CampaignController.decide_async:
-                    # S1: an async decide (e.g. one that awaits a model or ADR).
+                    # An async decide (e.g. one that awaits a model or ADR).
                     task = asyncio.ensure_future(ctrl.decide_async(obs))
                     task.add_done_callback(_retrieve)
                     if timeout is None:
@@ -885,7 +885,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             # which workflow type each live report belongs to.
             wf_types={wf_id: inst.workflow_type for wf_id, inst in self._active.items()},
             # learned_cost: workflow_type → mean spending of its successful
-            # workflows, per dimension, once 3 have finished (B3).
+            # workflows, per dimension, once 3 have finished.
             learned_cost={
                 wt: {k: s["mean"] for k, s in st.items() if s["n"] >= self.spec.min_cost_samples}
                 for wt, st in self._type_cost_stats.items()
@@ -898,7 +898,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             # None without telemetry.
             tasks=tasks,
             # load: node utilization, tasks waiting and how many workflows may
-            # run now (L1); None without telemetry.
+            # run now; None without telemetry.
             load=self._load,
         )
         result, decided_by = await self._decide(obs)
@@ -943,7 +943,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 spent.get("gpu_hours", 0.0),
                 in_flight.get("cpu_hours", 0.0),
                 in_flight.get("gpu_hours", 0.0),
-                "".join(  # other dimensions (B0), e.g. llm_tokens
+                "".join(  # other dimensions, e.g. llm_tokens
                     f"  spent_{k}={spent.get(k, 0.0):.4g}  in_flight_{k}={in_flight.get(k, 0.0):.4g}"
                     for k in sorted((set(spent) | set(in_flight)) - {"cpu_hours", "gpu_hours"})
                 ),
@@ -1051,7 +1051,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             logger.info(f"[CM] {self.name}: all goals satisfied")
             await self._shutdown(reason="goals_satisfied")
 
-    # ── L1: load-aware launching ─────────────────────────────────────────────
+    # ── Load-aware launching ─────────────────────────────────────────────
 
     def _update_load(self, telemetry: Any, tasks: dict | None) -> None:
         """Set how many workflows may run now from node utilization and waiting tasks.
@@ -1105,7 +1105,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 "n/a" if backlog is None else backlog,
             )
 
-    # ── S1: background refresh() and model usage ────────────────────────────
+    # ── Background refresh() and model usage ────────────────────────────
 
     def _scheduling_context(self, max_concurrent: int) -> SchedulingContext:
         return SchedulingContext(
@@ -1160,7 +1160,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._slot_event.set()  # let the scheduler use the new result
 
     def _collect_usage(self, obj: Any) -> None:
-        """Add the model usage obj reports (take_usage()); charge it if opted in (S1)."""
+        """Add the model usage obj reports (take_usage()); charge it if opted in."""
         try:
             usage = {k: float(v) for k, v in (obj.take_usage() or {}).items() if v}
         except Exception:
@@ -1185,7 +1185,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
     @property
     def model_usage(self) -> dict[str, float]:
-        """Model usage reported by the policy and controller (S1)."""
+        """Model usage reported by the policy and controller."""
         return dict(self._model_usage)
 
     def _record_metrics(self, _inst: _WorkflowInstance) -> None:
@@ -1344,7 +1344,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         logger.info(f"[CM] {self.name}: graceful shutdown ({len(self._active)} active instances)")
 
         # Cancel every running workflow: gracefully where its type has a grace
-        # period (P1), at once otherwise.
+        # period, at once otherwise.
         for inst in list(self._active.values()):
             if not inst.future.done() and inst.cancel_mode is None:
                 await self._cancel(inst)
@@ -1382,7 +1382,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # Final checkpoint — written synchronously so it's always on disk before
         # the summary log (which is the last thing the caller sees).  Marked
         # finished when the campaign ended on its own, so the next run with
-        # this name starts fresh (R3).
+        # this name starts fresh.
         self._save_checkpoint(finished=self._exit_reason in FINISHED_EXIT_REASONS)
 
         logger.info(
@@ -1429,7 +1429,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             if ckpt is not None and ckpt.finished:
                 # A new run: fresh queue, counters, spending and goals; what
                 # the last run learned only if the spec says the runs are
-                # related (R3).
+                # related.
                 learned = self.spec.learn_from_last_run
                 if learned:
                     self._restore_learned(ckpt)

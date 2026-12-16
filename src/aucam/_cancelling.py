@@ -1,6 +1,6 @@
 """Cancelling and pausing workflows, and the automatic cancel rules.
 
-A mixin of _CampaignInstance (campaign.py), split out of it (M1); its
+A mixin of _CampaignInstance (campaign.py), split out of it; its
 methods use the instance state that _CampaignInstance.__init__ sets up.
 """
 
@@ -30,7 +30,7 @@ def _finished_itself(inst: _WorkflowInstance) -> bool:
 
     A workflow AuCaM has already asked to stop never reaches here -- both
     callers are past a ``cancel_mode is not None`` check -- so a workflow
-    that stops because it was asked to still counts as cancelled (P1),
+    that stops because it was asked to still counts as cancelled,
     whatever it reports on its way out.
     """
     report = inst.last_report
@@ -41,12 +41,12 @@ class CancelMixin:
     """Cancelling and pausing workflows, and the automatic cancel rules."""
 
     def _grace(self, inst: _WorkflowInstance) -> float:
-        """The workflow type's grace period for a graceful cancel (P1)."""
+        """The workflow type's grace period for a graceful cancel."""
         g = self._wf_config(inst.workflow_type).cancel_grace_s
         return float(self.spec.cancel_grace_s if g is None else g)
 
     async def _cancel(self, inst: _WorkflowInstance) -> None:
-        """Cancel a running workflow (P1).
+        """Cancel a running workflow.
 
         With a grace period (WorkflowConfig.cancel_grace_s / CampaignSpec.
         cancel_grace_s) and a DataBackend: send it CANCEL, and cancel the block
@@ -104,7 +104,7 @@ class CancelMixin:
         inst.future.cancel()
 
     async def _check_pause_ack(self, inst: _WorkflowInstance, timeout: float) -> None:
-        """Cancel a workflow that has not picked up its PAUSE signal in time (P1)."""
+        """Cancel a workflow that has not picked up its PAUSE signal in time."""
         await asyncio.sleep(timeout)
         if self._done or inst.future.done() or inst.cancel_mode is not None:
             return
@@ -125,7 +125,7 @@ class CancelMixin:
             self._force_cancel(inst)
 
     def _campaign_limit_hit(self, now: float) -> bool:
-        """B6: has actual spending gone past the campaign's limit?
+        """Has actual spending gone past the campaign's limit?
 
         Actual = charged + what running workflows have used so far (not their
         in-flight estimates).  With CampaignBudget.on_limit == "cancel", the
@@ -191,7 +191,7 @@ class CancelMixin:
                     continue
 
             # Never started — its task is still waiting in the backend.
-            # It is being charged from its launch (B7), so max_wall_time_s
+            # It is being charged from its launch, so max_wall_time_s
             # and its spending limit would end it eventually; this ends it
             # as soon as the wait itself is too long, and names the reason.
             if wfc.max_start_wait_s is not None and not inst.run_start_known:
@@ -207,7 +207,7 @@ class CancelMixin:
                     inst.cancel_counted = inst.cancel_counted or "stale"
                     continue
 
-            # Wall-time limit — the time it ran, not since it was launched (B7).
+            # Wall-time limit — the time it ran, not since it was launched.
             if wfc.max_wall_time_s is not None:
                 ran = inst.run_seconds()
                 if ran > wfc.max_wall_time_s:

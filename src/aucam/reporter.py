@@ -33,7 +33,7 @@ class WorkflowReport:
     iteration: int = 0
     # Final report of a command-line program (aucam-report done): it has
     # finished with this exit code.  Lets a restarted AuCaM finish a workflow
-    # it adopted (R1), whose task it no longer has a handle to.
+    # it adopted, whose task it no longer has a handle to.
     done: bool = False
     returncode: int | None = None
 

@@ -26,7 +26,7 @@ CHECKPOINT_VERSION = 1
 
 # Exit reasons of a campaign that ended on its own.  Its final checkpoint is
 # marked finished, and the next run with the same name starts fresh instead of
-# restoring it (R3).  "signal" and "external" (killed, crashed, cancelled by
+# restoring it.  "signal" and "external" (killed, crashed, cancelled by
 # the caller) leave it resumable.
 FINISHED_EXIT_REASONS = frozenset(
     {"goals_satisfied", "controller_terminate", "campaign_idle", "spending_limit"}
@@ -34,7 +34,7 @@ FINISHED_EXIT_REASONS = frozenset(
 
 
 def known_fields(cls: type, data: dict[str, Any], what: str = "") -> dict[str, Any]:
-    """``data`` without keys ``cls`` (a dataclass) has no field for (M6).
+    """``data`` without keys ``cls`` (a dataclass) has no field for.
 
     A checkpoint from another AuCaM version can carry fields this one does
     not know; they are dropped with a warning instead of failing ``cls(**data)``.
@@ -54,9 +54,9 @@ class ActiveWorkflowRecord:
     workflow_type: str
     started_at: float
     # The request it was launched from, so a re-run keeps its own limit,
-    # resources and ranges (R2).
+    # resources and ranges.
     request: QueuedRequestRecord | None = None
-    # Its allocation, and its spending so far (R1): charged on restart if the
+    # Its allocation, and its spending so far: charged on restart if the
     # workflow cannot be adopted, so lost work is not lost spending.
     spending_limit: dict[str, float] = field(default_factory=dict)
     resources: dict[str, float] = field(default_factory=dict)
@@ -99,9 +99,9 @@ class CampaignCheckpoint:
     # queued requests so enqueue() admits them immediately on recovery.
     dep_satisfied: list[str] = field(default_factory=list)
     # (source wf_id, target type) pairs that already triggered their target —
-    # so a completion is not counted twice after a restart (R2).
+    # so a completion is not counted twice after a restart.
     dep_triggered: list[list[str]] = field(default_factory=list)
-    # Requests held until their dependency unlocks (R2).
+    # Requests held until their dependency unlocks.
     dep_pending: list[QueuedRequestRecord] = field(default_factory=list)
 
     # Lifetime spending
@@ -121,7 +121,7 @@ class CampaignCheckpoint:
     policy_cancels: int = 0
     policy_cycles: int = 0
 
-    # What was learned about each workflow type (B3): mean spending and peak
+    # What was learned about each workflow type: mean spending and peak
     # resource use of successful workflows ({type: {dim: {"n", "mean"}}}), and
     # per-type outcome totals (obs["budget"]["by_type"]).
     type_cost_stats: dict[str, dict] = field(default_factory=dict)
@@ -135,7 +135,7 @@ class CampaignCheckpoint:
     allocations: list[dict] = field(default_factory=list)
     pending_credit: dict[str, float] = field(default_factory=dict)
 
-    # R1: the campaign's goals as they are now (including changes the
+    # The campaign's goals as they are now (including changes the
     # controller made while it ran), and the scheduling policy's and the
     # controller's own state (state() / restore(); JSON-serializable).
     goals: list[dict] | None = None
@@ -231,7 +231,7 @@ def serialize_checkpoint(ckpt: CampaignCheckpoint) -> str:
 
     Call it where the state lives (the event loop) and hand only the text to
     another thread: serializing there would walk dicts the loop keeps
-    changing (R4).
+    changing.
     """
     return json.dumps(_to_json(ckpt), indent=2)
 

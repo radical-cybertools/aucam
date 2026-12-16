@@ -202,8 +202,10 @@ class CampaignController:
         Declarative rule set applied by `decide()`.  `launch` is a shorthand
         that appends a `LaunchRule` for each named workflow type.
 
-    Public counters (updated by `on_complete`, readable by any caller)
-    ------------------------------------------------------------------
+    Public counters
+    ---------------
+    Updated by `on_complete`, readable by any caller:
+
     completed : {workflow_type: count}   returncode == 0
     cancelled : {workflow_type: count}   returncode == -1
     failed    : {workflow_type: count}   any other returncode
@@ -261,7 +263,7 @@ class CampaignController:
                 c[result.workflow_type] = c.get(result.workflow_type, 0) + 1
 
     def state(self) -> Any:
-        """The controller's own state, saved in the campaign checkpoint (R1).
+        """The controller's own state, saved in the campaign checkpoint.
 
         Default: the completed / cancelled / failed counters, so goal_n keeps
         counting after a restart.  Override to add your own (call super() and
@@ -294,7 +296,7 @@ class CampaignController:
         return {}
 
     async def decide_async(self, obs: dict) -> PolicyResult:
-        """Optional async decide(), for controllers that await a model or ADR (S1).
+        """Optional async decide(), for controllers that await a model or ADR.
 
         If a subclass overrides it, AuCaM awaits it instead of calling decide(),
         with spec.decide_timeout_s as for decide(); on an error or timeout that

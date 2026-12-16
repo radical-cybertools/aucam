@@ -134,7 +134,7 @@ class CampaignManager:
             telemetry = None
             if self._enable_telemetry:
                 # start_telemetry returns the manager: keep it, rather than
-                # reading the engine's private attribute for it (M2).
+                # reading the engine's private attribute for it.
                 telemetry = await flow.start_telemetry(
                     checkpoint_path=self._telemetry_checkpoint_dir,
                     resource_poll_interval=1.0,

@@ -1,4 +1,4 @@
-"""What AuCaM needs from AsyncFlow's telemetry, in one place (M2).
+"""What AuCaM needs from AsyncFlow's telemetry, in one place.
 
 Everything here goes through public API except reading the raw event log,
 for which radical.asyncflow and rhapsody offer no accessor: ``TelemetryReader``
