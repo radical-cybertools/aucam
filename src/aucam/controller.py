@@ -172,6 +172,11 @@ class PolicyResult:
     cancel_queued: dict[str, int] | None = None
     goals: list[Goal] = field(default_factory=list)
     remove_goals: list[str] = field(default_factory=list)
+    #: Why a workflow in ``decisions`` is being stopped, by workflow id.  It
+    #: reaches the log, ``WorkflowResult.reason`` and the campaign summary, so
+    #: a run that ended early says why without the controller keeping its own
+    #: record.
+    reasons: dict[str, str] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -222,6 +227,8 @@ class CampaignController:
 
         # Public lifecycle counters — readable from run_campaign.py summaries
         self.completed: dict[str, int] = {}
+        #: Of the completions, those ended with FINISH (see CampaignDecision).
+        self.finished: dict[str, int] = {}
         self.cancelled: dict[str, int] = {}
         self.failed: dict[str, int] = {}
 
@@ -240,6 +247,10 @@ class CampaignController:
             c = iv.get("completed")
             if isinstance(c, dict):
                 c[result.workflow_type] = c.get(result.workflow_type, 0) + 1
+            if getattr(result, "finished", False):
+                f = iv.get("finished")
+                if isinstance(f, dict):
+                    f[result.workflow_type] = f.get(result.workflow_type, 0) + 1
         elif result.returncode == -1:
             c = iv.get("cancelled")
             if isinstance(c, dict):

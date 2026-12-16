@@ -14,7 +14,7 @@ Figures for the AuCaM docs, from real (short, synthetic) AuCaM runs.
              spends past the limit.  → docs/figures/aucam_run_limit.png
 
 Run (about 1 minute, needs matplotlib):
-    cd $WORK_DIR/campaign_manager
+    cd $WORK_DIR/aucam
     python campaigns/hpc_campaign/figures/doc_figures.py              # run all, write JSON + PNGs
     python campaigns/hpc_campaign/figures/doc_figures.py --plot-only  # redraw from the JSON
     python campaigns/hpc_campaign/figures/doc_figures.py --only runlimit  # one experiment

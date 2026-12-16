@@ -5,7 +5,7 @@
 # Usage:
 #   export WORK_DIR=$WORK_DIR
 #   export SBATCH_ACCOUNT=<project>-delta-cpu
-#   mkdir -p $WORK_DIR/campaign_manager/campaigns/hpc_campaign/logs
+#   mkdir -p $WORK_DIR/aucam/campaigns/hpc_campaign/logs
 #   sbatch campaigns/hpc_campaign/delta_sbatch.sh
 #
 # Optional env overrides:
@@ -57,7 +57,7 @@ if [ -z "${WORK_DIR:-}" ]; then
 fi
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
-CM_DIR="${CM_DIR:-${WORK_DIR}/campaign_manager}"
+CM_DIR="${CM_DIR:-${WORK_DIR}/aucam}"
 CAMPAIGN_DIR="${CM_DIR}/campaigns/hpc_campaign"
 # shellcheck source=delta_env_setup.sh
 source "${CAMPAIGN_DIR}/delta_env_setup.sh"

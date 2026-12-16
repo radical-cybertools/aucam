@@ -10,20 +10,6 @@
 
 controller:
   goal_n: 6                 # end anyway once this many learners have finished
-  # Cancel a learner that has spent this much since its surrogate last
-  # improved (only with --stall-cancel).  A learner spends about
-  # 0.0055 cpu-h an iteration, so this is three and a half iterations with no
-  # new best; min_delta is in score units (-log10 mse), where 0.02 is a 5%
-  # reduction in MSE.
-  cancel_without_improvement: {cpu_hours: 0.02}
-  cancel_min_delta: 0.02
-  # The peer-relative cancel rule, which is what --cancel turns on.  Stop a
-  # learner whose surrogate is this many times worse than the best any learner
-  # had reached by the same iteration, once peer_min of them have been there.
-  # The strategies are 1.1x apart at iteration 2 and 2.0x by iteration 4, so
-  # 1.8 waits out the early scatter and then acts.
-  peer_factor: 1.8
-  peer_min: 3
 
 budget:
   # Deliberately less capacity than the queue wants: the LaunchRules keep
@@ -60,10 +46,16 @@ rose:
   # iteration 5 to 7, which is mid-run, reached on every run, and still twenty
   # times above the 2.5e-5 noise floor.
   mse_threshold: 0.0005
-  # ROSE's own stop criterion, below what any strategy reaches, so a learner
-  # keeps working until AuCaM stops it.  Set equal to mse_threshold, every
-  # learner converges and there is nothing for a campaign manager to cut short.
-  criterion_threshold: 0.00005
+  # ROSE's own stop criterion, set to the SAME value as mse_threshold.
+  #
+  # This is the experiment's whole premise: ROSE already stops a learner whose
+  # surrogate is good enough, so a comparison that leaves this out of reach is
+  # not measuring a campaign manager, it is measuring a stopping threshold —
+  # something ROSE has had all along.  With it on, every learner that converges
+  # stops itself, and what is left for AuCaM is only what ROSE's criterion
+  # structurally cannot do: stop the OTHER learners once the campaign has what
+  # it needed, and give up on one that is never going to get there.
+  criterion_threshold: 0.0005
   # Far enough that a learner has a visible dead tail for the cancel rule to
   # find, short enough that the strategies have not all converged on the floor
   # — past about 12 the three of them bunch up and no bar separates them.
@@ -83,12 +75,24 @@ rose:
   # was sitting on it by iteration 12, and no bar could tell them apart.  At
   # 0.005 the floor is 2.5e-5 and they finish a factor of three apart.
   noise: 0.005
-  algorithms: [uncertainty, random]
-  # One strategy per learner type, so the types differ in cost and quality and
-  # the scheduling policy has something to choose between.  uncertainty
-  # reaches about 0.0005 on this problem where coverage plateaus near 0.001.
+  algorithms: [coverage, uncertainty]
+  # One strategy per learner type.  A user running ROSE does not know which
+  # acquisition suits their response surface, so they run a field of them —
+  # blind sampling included, since it is the control every active-learning
+  # study carries.  Measured over 40 seeds at these settings, against the
+  # 0.0005 threshold in 12 iterations:
+  #
+  #   uncertainty  reaches it in 40/40 runs, first at iteration 6.6
+  #   coverage     reaches it in 38/40 runs, first at iteration 9.8
+  #   random       reaches it in 19/40 runs — the rest never get there
+  #
+  # So the field contains learners that converge quickly, slowly, and not at
+  # all, which is the honest situation and the only one where a campaign
+  # manager has anything to decide.  `random` on the cheap 1-cpu type: it is
+  # the one ROSE's criterion can never stop, because that criterion only ever
+  # fires on success.
   strategies:
-    sequential_al: coverage
+    sequential_al: random
     parallel_al: uncertainty
   python: ""                # empty → the interpreter running the campaign
   run_dir: ""               # empty → campaigns/rose_campaign/runs

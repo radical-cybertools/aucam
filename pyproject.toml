@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aucam"
-version = "0.1.0"
+version = "0.2.0"
 description = "AuCaM — Autonomous Campaign Manager for concurrent HPC scientific workflows"
 
 authors = [
@@ -46,13 +46,6 @@ dragon = [
 # AsyncFlow / Rhapsody telemetry (OpenTelemetry + GPU metrics)
 telemetry = [
     "rhapsody-py[telemetry]>=0.2.0",
-]
-
-# ADR bridge (ADRController, ADRSchedulingPolicy) for radical.adr policies.
-# radical.adr is not on PyPI: installed from its GitHub repository.
-adr = [
-    "radical.adr @ git+https://github.com/radical-cybertools/radical.adr.git",
-    "pydantic>=2",
 ]
 
 # Plotting — doc figures and capability demo visualization

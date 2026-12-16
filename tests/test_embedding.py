@@ -4,6 +4,7 @@ are met by the metrics successful workflows report (also after a restart)."""
 from __future__ import annotations
 
 import asyncio
+import os
 import signal
 
 import pytest
@@ -45,8 +46,9 @@ def _spec(ctl, block, **kw) -> CampaignSpec:
     )
 
 
-def _run(spec):
-    return asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+def _run(spec, cm=None):
+    cm = cm or CampaignManager()
+    return asyncio.run(asyncio.wait_for(cm.run(spec), timeout=30.0))
 
 
 async def sleeper(reporter) -> None:
@@ -167,6 +169,74 @@ def test_host_signal_handler_is_put_back_by_default() -> None:
     assert out.exit_reason == "signal"
     assert still_installed
     assert callback is host
+
+
+@pytest.fixture
+def process_handlers():
+    """Handlers a host set with signal.signal(), as radical-orbit-endpoint.py
+    does: asyncio knows nothing about them."""
+    got: list[int] = []
+
+    def host(signum, frame) -> None:
+        got.append(signum)
+
+    signals = (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)
+    previous = {sig: signal.signal(sig, host) for sig in signals}
+    yield got, host, signals
+    for sig, handler in previous.items():
+        signal.signal(sig, handler)
+
+
+@pytest.mark.parametrize("install", [True, False])
+def test_process_signal_handlers_are_put_back(process_handlers, install) -> None:
+    _, host, signals = process_handlers
+    out = _run(
+        _spec(CampaignController(), no_metrics), CampaignManager(install_signal_handlers=install)
+    )
+    assert out.completed == {"w": 1}
+    assert [signal.getsignal(sig) for sig in signals] == [host] * len(signals)
+
+
+async def signals_then_finishes(reporter) -> None:
+    for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+        os.kill(os.getpid(), sig)
+        await asyncio.sleep(0.1)
+    await reporter.emit(score=1.0)
+
+
+def test_signal_during_a_run_reaches_the_host(process_handlers) -> None:
+    """With install_signal_handlers=False the host decides what a signal means:
+    AsyncFlow's engine must not shut down under the campaign."""
+    got, _, signals = process_handlers
+    out = _run(
+        _spec(CampaignController(), signals_then_finishes),
+        CampaignManager(install_signal_handlers=False),
+    )
+    assert got == list(signals)
+    assert out.completed == {"w": 1}
+
+
+def test_sigterm_stops_the_campaign_by_default(process_handlers) -> None:
+    got, host, _ = process_handlers
+
+    async def sends_sigterm(reporter) -> None:
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(30)
+
+    out = _run(_spec(CampaignController(), sends_sigterm))
+    assert out.exit_reason == "signal"
+    assert got == []  # AuCaM had it for the run
+    assert signal.getsignal(signal.SIGTERM) is host
+
+
+def test_default_disposition_is_put_back() -> None:
+    """A host without handlers of its own gets the system defaults back."""
+    previous = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    try:
+        _run(_spec(CampaignController(), no_metrics))
+        assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 # ── what a goal reads: per-workflow best, source, workflow types, count ─────

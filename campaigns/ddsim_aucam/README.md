@@ -8,8 +8,8 @@ Two repos must exist side-by-side under `$WORK_DIR`:
 
 ```
 $WORK_DIR/
-  campaign_manager/       # this repo
-  DeepDriveSim/           # github.com/radical-project/DeepDriveSim
+  aucam/                  # this repo
+  DeepDriveSim/           # github.com/radical-collaboration/DeepDriveSim
   workflow-mini-apps/     # github.com/radical-cybertools/workflow-mini-apps
 ```
 

@@ -179,7 +179,18 @@ class FinishMixin:
             _inst.cancel_handle.cancel()
         if fut.cancelled() and _inst.cancel_mode is None:
             _inst.cancel_mode = "forced"  # cancelled outside _cancel (e.g. the engine)
-        if fut.cancelled() or _inst.cancel_mode == "graceful":
+        if _inst.finish:
+            # Ended with FINISH: the controller judged it done, so it counts as
+            # a completion however it was stopped, and no cancel counter moves.
+            rc, status = 0, WorkflowStatus.COMPLETED
+            self._completed += 1
+            if not fut.cancelled() and fut.exception() is not None:
+                logger.warning(
+                    "[WORKFLOW-%s] raised while exiting after FINISH: %r",
+                    _inst.wf_id,
+                    fut.exception(),
+                )
+        elif fut.cancelled() or _inst.cancel_mode == "graceful":
             # A workflow that exits on its own after CANCEL still counts as
             # cancelled (P1); WorkflowResult.cancel says how it ended.
             rc, status = -1, WorkflowStatus.CANCELLED
@@ -241,6 +252,8 @@ class FinishMixin:
         logger.info(
             f"[WORKFLOW-{_inst.wf_id}] {status.value} wall={wall:.1f}s rc={rc}"
             + (f" cancel={_inst.cancel_mode}" if rc == -1 else "")
+            + (" finished" if _inst.finish else "")
+            + (f" reason={_inst.reason!r}" if _inst.reason else "")
         )
 
         _status_to_event = {
@@ -388,6 +401,8 @@ class FinishMixin:
             resources=dict(_inst.resources),
             over_resources=_inst.over_resources,
             cancel=_inst.cancel_mode if rc == -1 else None,
+            finished=_inst.finish,
+            reason=_inst.reason,
         )
         progress["result"] = result
         if rc == 0:

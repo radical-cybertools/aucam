@@ -1024,6 +1024,7 @@
   "kind": "class",
   "members": {
    "CANCEL": "'CANCEL'",
+   "FINISH": "'FINISH'",
    "NOOP": "'NOOP'",
    "PAUSE": "'PAUSE'",
    "RESUME": "'RESUME'"
@@ -1119,7 +1120,8 @@
    "goals",
    "report_issues",
    "goals_without_data",
-   "failure_examples"
+   "failure_examples",
+   "finished"
   ],
   "fields": {
    "budget_cancels": "0",
@@ -1131,6 +1133,7 @@
    "exit_reason": "'unknown'",
    "failed": "<required>",
    "failure_examples": "<factory>",
+   "finished": "<factory>",
    "goal_reached": "<required>",
    "goals": "<factory>",
    "goals_without_data": "<factory>",
@@ -1943,13 +1946,15 @@
    "terminate",
    "cancel_queued",
    "goals",
-   "remove_goals"
+   "remove_goals",
+   "reasons"
   ],
   "fields": {
    "cancel_queued": "None",
    "decisions": "<factory>",
    "goals": "<factory>",
    "launch_requests": "<factory>",
+   "reasons": "<factory>",
    "remove_goals": "<factory>",
    "terminate": "False"
   },
@@ -3159,14 +3164,18 @@
    "over_budget",
    "resources",
    "over_resources",
-   "cancel"
+   "cancel",
+   "finished",
+   "reason"
   ],
   "fields": {
    "cancel": "None",
    "final_metrics": "<factory>",
    "final_score": "None",
+   "finished": "False",
    "over_budget": "False",
    "over_resources": "False",
+   "reason": "None",
    "resource_profile": "<factory>",
    "resources": "<factory>",
    "returncode": "<required>",

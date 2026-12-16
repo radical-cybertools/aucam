@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import signal
+import threading
 import time
 from contextlib import suppress
 from pathlib import Path
@@ -18,6 +19,12 @@ from .summary import format_campaign_summary
 from .types import CampaignOutcome
 
 logger = logging.getLogger(__name__)
+
+# The signals AsyncFlow's WorkflowEngine takes over when it starts on the main
+# thread, with no way to ask it not to.  Windows has no SIGHUP.
+_ENGINE_SIGNALS = tuple(
+    getattr(signal, name) for name in ("SIGHUP", "SIGTERM", "SIGINT") if hasattr(signal, name)
+)
 
 
 def _registered_handler(loop: asyncio.AbstractEventLoop, sig: signal.Signals):
@@ -74,8 +81,9 @@ class CampaignManager:
 
     By default ``run()`` handles SIGTERM / SIGINT itself.  A host that embeds
     AuCaM and owns its own shutdown passes ``install_signal_handlers=False``
-    and calls :meth:`stop` instead.  Either way ``run()`` puts back the
-    handlers the host had for those signals when it returns.
+    and calls :meth:`stop` instead: its handlers then stay in force during the
+    run.  Either way the host has its own handlers back when ``run()`` returns,
+    whether it set them on the event loop or with ``signal.signal()``.
     """
 
     def __init__(
@@ -117,6 +125,10 @@ class CampaignManager:
 
         backend = self._backend if self._backend is not None else await ConcurrentExecutionBackend()
         flow = await WorkflowEngine.create(backend=backend)
+        if not self._install_handlers:
+            # The engine has just replaced them: a signal would shut it down
+            # under the campaign, and the host would never hear of it.
+            self._restore_signal_handlers(host_handlers)
         logger.info("[CM] WorkflowEngine ready")
         try:
             telemetry = None
@@ -209,6 +221,7 @@ class CampaignManager:
             completed=counts("completed"),
             cancelled=counts("cancelled"),
             failed=counts("failed"),
+            finished=counts("finished"),
             elapsed_s=elapsed_s,
             goal_reached=inst.exit_reason == "goals_satisfied" or goal_check,
             exit_reason=inst.exit_reason,
@@ -225,33 +238,40 @@ class CampaignManager:
             goals=list(getattr(inst, "goals", [])),
         )
 
-    def _snapshot_signal_handlers(self) -> dict[signal.Signals, tuple | None]:
-        """What is registered for SIGTERM / SIGINT as run() begins, so that
-        run() can put it back: both AsyncFlow's engine and AuCaM itself
-        replace these, and the host's own handling would otherwise be lost
-        for good by having called run() at all.
-        """
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return {}
-        return {sig: _registered_handler(loop, sig) for sig in (signal.SIGTERM, signal.SIGINT)}
+    @staticmethod
+    def _snapshot_signal_handlers() -> dict[signal.Signals, tuple[tuple | None, Any]]:
+        """Who handles each signal as run() begins: the callback on the event
+        loop (``loop.add_signal_handler``), if any, and the process's handler
+        (``signal.signal``).  Both AsyncFlow's engine and AuCaM itself replace
+        these, and the host's own handling would otherwise be lost for good by
+        having called run() at all.
 
-    def _restore_signal_handlers(self, snapshot: dict[signal.Signals, tuple | None]) -> None:
-        """Put back what _snapshot_signal_handlers saw, removing the handler in
-        place of one the host did not have (by then it is a shut-down engine's).
+        Empty off the main thread, where neither of them installs any.
         """
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        for sig, previous in snapshot.items():
+        if threading.current_thread() is not threading.main_thread():
+            return {}
+        loop = asyncio.get_running_loop()
+        return {
+            sig: (_registered_handler(loop, sig), signal.getsignal(sig)) for sig in _ENGINE_SIGNALS
+        }
+
+    @staticmethod
+    def _restore_signal_handlers(
+        snapshot: dict[signal.Signals, tuple[tuple | None, Any]],
+    ) -> None:
+        """Put back what _snapshot_signal_handlers saw."""
+        loop = asyncio.get_running_loop()
+        for sig, (on_loop, process_handler) in snapshot.items():
             with suppress(NotImplementedError, OSError, RuntimeError, ValueError):
-                if previous is None:
-                    loop.remove_signal_handler(sig)
-                else:
-                    callback, args = previous
+                if on_loop is not None:
+                    callback, args = on_loop
                     loop.add_signal_handler(sig, callback, *args)
+                    continue
+                # Removing the loop's handler resets the process's to the
+                # system default, so the host's goes back after it.
+                loop.remove_signal_handler(sig)
+                if process_handler is not None:  # None: not set from Python
+                    signal.signal(sig, process_handler)
 
     def _install_signal_handlers(self) -> list[signal.Signals]:
         """On SIGTERM / SIGINT, stop the campaign gracefully."""

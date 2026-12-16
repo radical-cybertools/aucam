@@ -19,6 +19,10 @@ class WorkflowStatus(StrEnum):
 
 class CampaignDecision(StrEnum):
     CANCEL = "CANCEL"
+    # End a running workflow because it is done -- its result is good enough,
+    # and more time would not improve it.  Stopped exactly like CANCEL, but
+    # counted as completed (returncode 0, WorkflowResult.finished).
+    FINISH = "FINISH"
     PAUSE = "PAUSE"
     RESUME = "RESUME"
     NOOP = "NOOP"
@@ -65,6 +69,11 @@ class WorkflowResult:
     # exited on its own within its grace period; "forced" — AuCaM cancelled it
     # (no grace period, or it did not exit in time).  None if not cancelled.
     cancel: str | None = None
+    # The controller ended it with FINISH: stopped early because it was done.
+    # Counted as completed (returncode 0).
+    finished: bool = False
+    # Why the controller ended it (PolicyResult.reasons), for FINISH or CANCEL.
+    reason: str | None = None
 
 
 @dataclass
@@ -255,3 +264,5 @@ class CampaignOutcome:
     goals_without_data: dict[str, str] = field(default_factory=dict)
     # Workflow type -> the first failure's error, one line.
     failure_examples: dict[str, str] = field(default_factory=dict)
+    # Of the completions, those the controller ended with FINISH, per type.
+    finished: dict[str, int] = field(default_factory=dict)

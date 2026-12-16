@@ -76,7 +76,7 @@ campaign. The key steps:
 
 ```bash
 # 1 — set WORK_DIR; three sibling repos must exist under it:
-#     campaign_manager/  DeepDriveSim/  workflow-mini-apps/
+#     aucam/  DeepDriveSim/  workflow-mini-apps/
 export WORK_DIR=/work/nvme/bdyk/<project>/<username>
 
 # 2 — create the VE once (≈ 5 min; builds mpi4py from source)

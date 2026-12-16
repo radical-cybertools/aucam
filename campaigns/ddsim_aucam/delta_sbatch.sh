@@ -5,7 +5,7 @@
 # Usage:
 #   export WORK_DIR=<your_work_dir>
 #   export SBATCH_ACCOUNT=<project>-delta-gpu   # or -delta-cpu for Dragon/CPU
-#   mkdir -p $WORK_DIR/campaign_manager/campaigns/ddsim_aucam/logs
+#   mkdir -p $WORK_DIR/aucam/campaigns/ddsim_aucam/logs
 #   sbatch campaigns/ddsim_aucam/delta_sbatch.sh
 #
 # ENGINE=dragon (default) uses CPU partition; ENGINE=concurrent uses GPU.
@@ -47,7 +47,7 @@ if [ -z "${WORK_DIR:-}" ]; then
 fi
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
-CM_DIR="${CM_DIR:-${WORK_DIR}/campaign_manager}"
+CM_DIR="${CM_DIR:-${WORK_DIR}/aucam}"
 CAMPAIGN_DIR="${CM_DIR}/campaigns/ddsim_aucam"
 # shellcheck source=delta_env_setup.sh
 source "${CAMPAIGN_DIR}/delta_env_setup.sh"

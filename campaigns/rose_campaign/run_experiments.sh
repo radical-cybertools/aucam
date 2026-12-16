@@ -4,13 +4,16 @@
 #   ./run_experiments.sh              # 3 repeats of each
 #   REPEATS=5 ./run_experiments.sh    # more
 #
-# What is a campaign goal worth?  AuCaM stops as soon as a surrogate is good
-# enough; the comparison is the two ways you would run the same learners
-# without a campaign manager:
+# What does AuCaM add to ROSE that ROSE cannot already do for itself?
 #
-#   goal          stop when the science is in
-#   single-batch  one learner of each kind, take the best
-#   unbounded     keep launching until the allocation is gone
+# The baseline is ROSE at FULL capability: its own stop criterion switched on
+# at the same threshold the campaign is aiming for (campaign.yaml sets
+# criterion_threshold = mse_threshold), so every learner that converges stops
+# itself with no campaign manager involved.  Anything AuCaM saves on top of
+# that is a real saving.
+#
+#   rose      ROSE alone — one learner of each kind, each stopping itself
+#   goal      + AuCaM ends the campaign once the science is in
 #
 # Compared on cpu-hours spent *and* on the surrogate they came back with,
 # since spending less only counts if the goal was still reached.  Repeats
@@ -49,9 +52,8 @@ run() {  # run NAME REPEAT [extra args...]
 }
 
 for i in $(seq 1 "$REPEATS"); do
-    run goal      "$i"
-    run single-batch "$i" --mode none
-    run unbounded "$i" --mode budget
+    run rose "$i" --mode none
+    run goal "$i"
 done
 
 python plot_results.py

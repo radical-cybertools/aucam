@@ -24,7 +24,7 @@ if [ -d "${VE}" ]; then
     exit 0
 fi
 
-CM_DIR="${CM_DIR:-${WORK_DIR}/campaign_manager}"
+CM_DIR="${CM_DIR:-${WORK_DIR}/aucam}"
 RADEX_REPO="${RADEX_REPO:-${WORK_DIR}/radex}"
 
 echo ""
