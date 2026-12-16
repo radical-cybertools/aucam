@@ -2011,8 +2011,27 @@ class SurrogateService:
         design launch at a time, that the handle it holds has no task behind it. `poll_once`
         unbinds when every replica has ended, so after that this is the honest answer and the
         controller can end the campaign on it.
+
+        **It answers for a TRAINED id too, and that is not a convenience** (S1b, measured by
+        job `25392277`). The controller asks `scorer_available(scorer_model)`, and
+        `scorer_model` is read off the DESIGN SPEC, which names `pocket_preorg` -- the model
+        the chain scores against. Since R2b nothing is bound under that id, so this returned
+        False, `_scorer_is_gone` correctly concluded the arm had lost its scorer, and the
+        campaign ended on **cycle one** with both streams healthy. The guard was right; the
+        question was stale.
+
+        **EVERY served id, not any.** A design round's `preorg_score` asks for all of them and
+        refuses if one is missing, so a model half-bound is a model that cannot finish a round
+        -- which is exactly the state item 175 exists to end a campaign on.
         """
-        return model_id in self._bound
+        if model_id in self._bound:
+            return True
+        from asteer.promotion import promotable_ids  # noqa: PLC0415
+
+        served = promotable_ids(model_id)
+        if served == (model_id,):
+            return False
+        return all(sid in self._bound for sid in served)
 
     # -- the poll ----------------------------------------------------------
 

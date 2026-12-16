@@ -337,3 +337,51 @@ def test_a_per_model_config_value_is_read_for_the_property_then_for_its_model(tm
     assert service._per_model(cfg, "pocket_preorg", "pocket_preorg.ligand_rmsf", 99) == 5
     assert service._per_model(cfg, "pocket_preorg", "pocket_preorg.preorg_rmsd", 99) == 20
     assert service._per_model({}, "pocket_preorg", "pocket_preorg.preorg_rmsd", 99) == 99
+
+
+def test_the_scorer_the_design_spec_names_is_answerable_though_nothing_binds_it(
+        tmp_path, monkeypatch):
+    """**The defect job `25392277` found, and it ended a leg on cycle one** (S1b).
+
+    `AsdController._scorer_is_gone` asks `scorer_available(scorer_model)`, and `scorer_model`
+    is read off the DESIGN SPEC -- which names `pocket_preorg`, the model the chain scores
+    against. Since R2b nothing is bound under that id, so the honest-sounding answer was
+    False, item 175's guard concluded the arm had lost its scorer, and the campaign ended
+    immediately **with both streams healthy and both priors promoted**.
+
+    The guard was right and the question was stale, which is why the fix is here and not
+    there: a model is several bindings now, and `serving` is what knows that.
+    """
+    _stub_rome(monkeypatch, _FakeManager())
+    service = _service(tmp_path)
+
+    async def go():
+        await service.start(object())
+        assert service.serving(MODEL_B_TRAINED), (
+            "the id the design spec names must answer, or a campaign ends on cycle one"
+        )
+        for sid in __import__("asteer.promotion", fromlist=["x"]).promotable_ids(
+                MODEL_B_TRAINED):
+            assert service.serving(sid)
+        await service.stop()
+        assert not service.serving(MODEL_B_TRAINED)
+
+    asyncio.run(go())
+
+
+def test_a_half_bound_model_is_not_answerable(tmp_path, monkeypatch):
+    """**EVERY served id, not any.** A design round asks for all of them and refuses if one is
+    missing, so a model half-bound cannot finish a round -- the state item 175 ends a campaign
+    on, and the one case where returning True would spend an allocation discovering it."""
+    from asteer.promotion import promotable_ids
+
+    _stub_rome(monkeypatch, _FakeManager())
+    service = _service(tmp_path)
+
+    async def go():
+        await service.start(object())
+        service._bound.discard(promotable_ids(MODEL_B_TRAINED)[0])
+        assert not service.serving(MODEL_B_TRAINED)
+        await service.stop()
+
+    asyncio.run(go())
