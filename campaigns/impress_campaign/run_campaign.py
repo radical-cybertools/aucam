@@ -505,6 +505,12 @@ async def run(
             args.quality_bar = args.quality_bar or DEFAULT_QUALITY_BAR
             args.no_stops = not rung["prune"]
             if not rung["goal"]:
+                # The CONTROLLER reads ccfg.controller.goal_n, and main() has
+                # already copied args.goal_n into it by the time we get here.
+                # Setting args.goal_n alone silently did nothing, which made
+                # `none` run with the sweep's --goal-n and come out identical
+                # to `goal`.
+                ccfg.controller.goal_n = NO_GOAL
                 args.goal_n = NO_GOAL
         wf_specs = _QUALITY_SPECS if (rung or args.quality_bar) else _WF_SPECS
         _check_specs(specs_dir, wf_specs)
