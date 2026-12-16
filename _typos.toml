@@ -1,0 +1,7 @@
+[default.extend-words]
+HPE = "HPE"
+PN = "PN"                # PNGs
+arange = "arange"        # numpy.arange
+ba = "ba"                # a variable in docs/figures/src/architecture.py
+concurent = "concurent"  # a misspelling that config.py describes on purpose
+mis = "mis"              # mis-charge

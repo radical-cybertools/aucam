@@ -18,6 +18,9 @@ pyvenv.cfg
 htmlcov/
 .tox/
 
+# Documentation site
+site/
+
 # AsyncFlow / RHAPSODY / Dragon runtime output
 asyncflow.session*/
 runinfo/
