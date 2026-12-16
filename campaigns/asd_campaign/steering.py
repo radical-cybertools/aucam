@@ -218,13 +218,34 @@ class SteeringController(AsdController):
     def _promotable(self) -> tuple[str, ...]:
         """Which models this controller may promote.
 
-        `surrogates` when it is set -- one resident workflow per entry, so one promotable model
-        per entry -- and otherwise the single `model_id`, which is what EIII.2 shipped with and
-        what every test that predates three workflows still passes.
+        `surrogates` when it is set -- and otherwise the single `model_id`, which is what
+        EIII.2 shipped with and what every test that predates three workflows still passes.
+
+        **Each entry is EXPANDED through `promotable_ids`, and that is the whole point of the
+        two tables** (S1b; measured by job `25392451`, which judged `pocket_preorg` and nothing
+        else). `surrogates` is the TRAINING unit -- one resident workflow per entry, one round
+        per entry -- and since R2b Model B trains once and publishes one version per property.
+        A promotion decision is made against a MANIFEST, and the manifests live under the
+        per-property ids, so iterating the training unit asks the registry about an id nothing
+        publishes: the leg logged `insufficient_evidence (no_published_version)` for
+        `pocket_preorg` while two per-property versions sat there unjudged.
+
+        **This is why `surrogates` must NOT simply be given the per-property ids instead**: it
+        would declare TWO training rounds for a model that trains once. The expansion belongs
+        here, where "what may be promoted" is the question, and nowhere else.
+
+        An unsplit model expands to itself, so Models A and C are untouched.
         """
-        if getattr(self.p, "surrogates", ()):
-            return tuple(self.p.surrogates)
-        return (self.p.model_id,) if self.p.model_id else ()
+        from asteer.promotion import promotable_ids  # noqa: PLC0415
+
+        declared = (tuple(self.p.surrogates) if getattr(self.p, "surrogates", ())
+                    else ((self.p.model_id,) if self.p.model_id else ()))
+        out: list[str] = []
+        for trained in declared:
+            for served in promotable_ids(trained):
+                if served not in out:
+                    out.append(served)
+        return tuple(out)
 
     def _registry_state(self, model_id: str | None = None) -> tuple[Any, ...]:
         """What the registry says right now about one model, as a comparable key.
