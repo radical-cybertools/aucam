@@ -107,8 +107,11 @@ LADDER: dict[str, dict] = {
     "goal":   dict(policy="even",   prune=False, cost_aware=False, goal=True,  per_wf=True),
     "prune":  dict(policy="even",   prune=True,  cost_aware=False, goal=True,  per_wf=True),
     "steer":  dict(policy="bandit", prune=True,  cost_aware=False, goal=True,  per_wf=True),
-    "budget": dict(policy="bandit", prune=True,  cost_aware=True,  goal=True,  per_wf=True),
+    "budget": dict(policy="bandit", prune=True,  cost_aware=True,  goal=True,  per_wf=True,
+                   learn=True),
 }
+for _rung in LADDER.values():
+    _rung.setdefault("learn", False)
 
 
 def _seeded_specs(specs_dir: str, wf_specs: dict[str, str], seed: int) -> str:
@@ -278,6 +281,8 @@ def build_multi_arm_spec(
     stops: bool = True,
     cost_aware: bool | None = None,
     per_wf_budget: bool = True,
+    learn: bool = False,
+    wf_gpu_limit: float | None = None,
     no_design: float = 0.018,
     patience: float = 0.018,
     summary_path: str | None = None,
@@ -320,7 +325,13 @@ def build_multi_arm_spec(
             overrides["stale_timeout_s"] = type_cfg.stale_timeout_s
         # Cost learning off: each type's cycle count is fixed, so a learned cost would
         # only narrow the limit until launches were dropped for being under the floor.
-        overrides["learn"] = False
+        # Cost learning: AuCaM learns what a type actually costs and sizes its
+        # limit from that, instead of every type sharing one fixed figure.
+        # This is "give more budget to the workflows that pay", and it is the
+        # top rung's capability -- off everywhere below it.
+        overrides["learn"] = learn
+        if wf_gpu_limit:
+            overrides["spending_limit"] = {"gpu_hours": float(wf_gpu_limit)}
         wf_configs.append(
             impress_workflow_config(
                 specs_path / spec_file,
@@ -560,6 +571,8 @@ async def run(
             stops=not args.no_stops,
             cost_aware=rung["cost_aware"] if rung else None,
             per_wf_budget=rung["per_wf"] if rung else True,
+            learn=rung["learn"] if rung else False,
+            wf_gpu_limit=args.wf_gpu_limit,
             no_design=args.no_design,
             patience=args.patience,
             summary_path=(args.summary or None),
@@ -758,6 +771,14 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     )
 
     # Controller
+    p.add_argument(
+        "--wf-gpu-limit",
+        type=float,
+        default=None,
+        help="per-workflow gpu_hours limit, for every type. The config ships 0.5 "
+             "against a typical run cost of 0.06, so it never binds and no "
+             "allocation decision has a consequence; set it near the cliff",
+    )
     p.add_argument(
         "--budget-gpu-hours",
         type=float,

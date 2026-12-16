@@ -38,6 +38,12 @@ PY="${PY:-python}"
 # arm costs 0.66 gpu-h against the baseline's 1.74.
 GOAL_N="${GOAL_N:-8}"
 
+# The allocation every arm gets. The baseline has no campaign goal, so this is
+# the only thing that stops it.
+BUDGET="${BUDGET:-2.0}"
+# Per-workflow limit. Leave empty for the config's 0.5, which never binds.
+WF_LIMIT="${WF_LIMIT:-}"
+
 # Archive any previous sweep: plot_results.py averages by filename, so runs
 # left over from older settings would quietly change the result.
 # KEEP_RESULTS=1 adds to the existing sweep instead.
@@ -48,14 +54,15 @@ if [ -z "${KEEP_RESULTS:-}" ] && compgen -G "results/*.json" > /dev/null; then
     echo "archived the previous sweep to $archive"
 fi
 
-args=(--multi-arm --goal-n "$GOAL_N")
+args=(--multi-arm --goal-n "$GOAL_N" --budget-gpu-hours "$BUDGET")
+[ -n "$WF_LIMIT" ] && args+=(--wf-gpu-limit "$WF_LIMIT")
 [ -n "$SPECS_DIR" ] && args+=(--specs-dir "$SPECS_DIR")
 
 run() {  # run RUNG REPEAT
     local rung=$1 i=$2
     local tag="${rung}-r${i}"
     printf '%s  %-14s ' "$(date +%T)" "$tag"
-    if "$PY" run_campaign.py "${args[@]}" --ladder "$rung" \
+    if "$PY" run_campaign.py "${args[@]}" --ladder "$rung" --seed "$i" \
         --results-out "results/$tag.json" > "logs/$tag.log" 2>&1; then
         "$PY" - "results/$tag.json" <<'EOF'
 import json, sys
