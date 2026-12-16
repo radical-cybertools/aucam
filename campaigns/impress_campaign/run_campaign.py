@@ -35,6 +35,7 @@ import logging
 import os
 import pathlib
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -96,6 +97,31 @@ LADDER: dict[str, dict] = {
     "steer":  dict(policy="bandit", prune=True,  cost_aware=False, goal=True),
     "budget": dict(policy="bandit", prune=True,  cost_aware=True,  goal=True),
 }
+
+
+def _seeded_specs(specs_dir: str, wf_specs: dict[str, str], seed: int) -> str:
+    """Copies of the arms' specs with `seed` set, in a temp dir.
+
+    The mock tools take a seed -- "per-lineage draw; replicas are only
+    independent if this is honoured" -- and default it to null, which is why
+    every repeat of a campaign returned identical numbers.  Setting it per
+    repeat is what makes repeats mean anything, and it changes no behaviour
+    IMPRESS does not already have: nothing here edits the IMPRESS checkout.
+    """
+    import yaml
+
+    out = pathlib.Path(tempfile.mkdtemp(prefix=f"impress_seed{seed}_"))
+    for wf_type, filename in wf_specs.items():
+        spec = yaml.safe_load((pathlib.Path(specs_dir) / filename).read_text())
+        params = spec.setdefault("params", {})
+        # One draw per tool per arm: the same seed everywhere would correlate
+        # the arms, which is the opposite of what a repeat is for.
+        for offset, tool in enumerate(sorted(params)):
+            if isinstance(params[tool], dict):
+                params[tool]["seed"] = (seed * 1000 + offset * 17) % 2147483647
+        spec["campaign_id"] = f"{spec.get('campaign_id', wf_type)}-s{seed}"
+        (out / filename).write_text(yaml.safe_dump(spec, sort_keys=False))
+    return str(out)
 
 
 def build_spec(
@@ -482,6 +508,9 @@ async def run(
                 args.goal_n = NO_GOAL
         wf_specs = _QUALITY_SPECS if (rung or args.quality_bar) else _WF_SPECS
         _check_specs(specs_dir, wf_specs)
+        if args.seed is not None:
+            specs_dir = _seeded_specs(specs_dir, wf_specs, args.seed)
+            logger.info("[SEED] %d: specs in %s", args.seed, specs_dir)
         # All three types use the same backend; build routes from any spec.
         spec_path = str(Path(specs_dir) / next(iter(wf_specs.values())))
         name = "impress-multi-arm"
@@ -697,6 +726,13 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     )
 
     # Controller
+    p.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="draw this campaign's mock metrics from this seed; without it every "
+             "repeat returns identical numbers and repeats measure nothing",
+    )
     p.add_argument(
         "--results-out",
         default=None,
