@@ -1262,3 +1262,48 @@ def test_an_unreadable_registry_does_not_fail_the_round(tmp_path, caplog):
 
     assert latest == 0
     assert manager.ns == {}
+
+
+def test_a_design_waits_for_every_served_stream_not_the_trained_id(monkeypatch):
+    """**The hour job `25392451` spent, and the sixth place naming the model** (S1b).
+
+    `_await_stream` asked `stream_for(MODEL_B)` -- the TRAINED id. Since R2b nothing binds
+    under it, so all 29 design launches refused after 120 s and the campaign produced nothing
+    for a whole allocation, with both per-property streams RUNNING and heartbeating the entire
+    time. It is the same stale question `serving()` was asked, one layer up, which is exactly
+    where `_scorer_is_gone`'s own docstring says this test is made.
+
+    A design must wait for EVERY served id, because `preorg_score` asks for every one of them.
+    """
+    import asyncio
+
+    from asteer.promotion import promotable_ids
+
+    from impress_a.tools import asteer_design_agents as design_client
+
+    bound: set[str] = set()
+
+    def _stream_for(model_id):
+        if model_id not in bound:
+            raise design_client.StreamUnavailable(model_id)
+        return object()
+
+    monkeypatch.setattr(design_client, "stream_for", _stream_for)
+    spec = SimpleNamespace(stages=[asd_workflows.PREORG_STAGE])
+
+    # The trained id alone is NOT enough -- that is the defect.
+    bound.add(design_client.MODEL_B)
+    with pytest.raises(RuntimeError) as exc:
+        asyncio.run(asd_workflows._await_stream(spec, 0.0))
+    assert "pocket_preorg.preorg_rmsd" in str(exc.value)
+
+    # One served id short is still not enough: a half-bound model cannot finish a round.
+    served = promotable_ids(design_client.MODEL_B)
+    bound.add(served[0])
+    with pytest.raises(RuntimeError) as exc:
+        asyncio.run(asd_workflows._await_stream(spec, 0.0))
+    assert served[1] in str(exc.value)
+
+    # Every served id bound: the design proceeds.
+    bound.update(served)
+    asyncio.run(asd_workflows._await_stream(spec, 0.0))

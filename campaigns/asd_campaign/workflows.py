@@ -582,25 +582,38 @@ async def _await_stream(spec: Any, timeout_s: float) -> None:
         return
     from impress_a.tools import asteer_design_agents as design_client  # noqa: PLC0415
 
+    # **EVERY served id, because `preorg_score` asks for every one of them** (S1b, and the
+    # hour job `25392451` spent proving it). This waited on `MODEL_B` -- the TRAINED id -- and
+    # since R2b nothing binds under it, so all 29 design launches refused after 120 s and the
+    # campaign produced nothing for a whole allocation with both streams healthy and heart-
+    # beating the entire time. The same stale question `serving()` was asked; this is the
+    # layer the module docstring already said makes it too.
+    from asteer.promotion import promotable_ids  # noqa: PLC0415
+
+    wanted = promotable_ids(design_client.MODEL_B)
     deadline = time.monotonic() + max(0.0, float(timeout_s))
     waited = False
     while True:
-        try:
-            design_client.stream_for(design_client.MODEL_B)
+        missing = []
+        for model_id in wanted:
+            try:
+                design_client.stream_for(model_id)
+            except design_client.StreamUnavailable:
+                missing.append(model_id)
+        if not missing:
             if waited:
-                log.info("design: %s stream bound after waiting", design_client.MODEL_B)
+                log.info("design: %s stream(s) bound after waiting", ", ".join(wanted))
             return
-        except design_client.StreamUnavailable:
-            if time.monotonic() >= deadline:
-                raise RuntimeError(
-                    f"no stream bound for {design_client.MODEL_B!r} after "
-                    f"{float(timeout_s):.0f}s, and this campaign's stages include "
-                    f"{PREORG_STAGE!r}. The surrogate workflow binds it when its ROME "
-                    "manager starts; if that workflow is resident and running, read its "
-                    "stream status in the campaign log (asteer items 148, 149)."
-                ) from None
-            waited = True
-            await asyncio.sleep(1.0)
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"no stream bound for {missing!r} (of {list(wanted)!r}) after "
+                f"{float(timeout_s):.0f}s, and this campaign's stages include "
+                f"{PREORG_STAGE!r}. The surrogate workflow binds it when its ROME "
+                "manager starts; if that workflow is resident and running, read its "
+                "stream status in the campaign log (asteer items 148, 149)."
+            )
+        waited = True
+        await asyncio.sleep(1.0)
 
 
 def make_design_block(

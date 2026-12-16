@@ -40,7 +40,15 @@ asteer_registry = pytest.importorskip("asteer.registry")
 ModelManifest = asteer_contracts.ModelManifest
 ModelRegistry = asteer_registry.ModelRegistry
 
-MODEL = "pocket_preorg"
+#: **The id a promotion is judged under since R2b** (S1b). This was `pocket_preorg`, the
+#: TRAINED id, and the controller now expands that to the per-property ids it publishes under
+#: -- so a registry primed under the trained id holds a version nothing will ever judge, and
+#: every outcome here read `insufficient_evidence`. That is production's behaviour, measured by
+#: job `25392451`; these tests are about the handler's OUTCOMES, so they name an id that
+#: actually carries a manifest. The expansion itself is tested in `test_steering_seam.py`.
+from asteer.promotion import promotable_ids as _promotable_ids  # noqa: E402
+
+MODEL = _promotable_ids("pocket_preorg")[0]
 
 
 def _manifest(version: int = 1, **over) -> ModelManifest:
@@ -239,7 +247,7 @@ def test_the_promoting_message_carries_a_model_id_and_a_version_and_nothing_else
 
     assert len(res.messages) == 1
     msg = res.messages[0]
-    assert msg.name == steering.model_message_name(MODEL) == "model.pocket_preorg"
+    assert msg.name == steering.model_message_name(MODEL) == f"model.{MODEL}"
     assert msg.sticky is True
     assert set(msg.payload) == {"model_id", "version"}
     assert msg.payload == {"model_id": MODEL, "version": 1}
