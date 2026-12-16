@@ -56,3 +56,62 @@ measurements -- the base spec says so itself.
    result about that capability, not a calibration failure to be tuned away.
 4. The mock's numbers are behaviours, not measurements. Magnitudes require the
    Delta arms.
+
+
+---
+
+# Revision, 2026-12-15: the ladder rebuilt
+
+Everything above about a borderline arm and a mock too deterministic to
+calibrate was reasoning from a misconfiguration of our own.
+
+**`target_front: 99`.** No run can satisfy 99, so every run burned
+`max_cycles` whether it was succeeding or not. Every type then cost the same
+(0.060), outcomes looked like a step function, and no scheduler had anything to
+tell apart. With `target_front: 3` a run that will succeed stops at about 4
+cycles and one that will not is stopped by IMPRESS itself.
+
+**`policy_interval_s: 5.0` against 1.4-second workflows.** The controller woke
+between runs and never saw one in flight, so `QualityController.decide` had no
+live report to read and issued zero FINISH and zero CANCEL. Every number for
+`prune`, `steer` and `budget` was measured with AuCaM's per-cycle decisions
+switched off.
+
+**`stagnation_limit` is IMPRESS's own pruning.** At its default of 4 a dead-end
+run is stopped after 4 stagnant cycles, costing about what a success costs. It
+stays at 4 in every arm. Raising it would make dead ends expensive and flatter
+AuCaM's prune rung for free.
+
+## The experiment now
+
+Fixed budget, scored on output. Every arm gets the same gpu-hours and the
+campaign is asked for as many designs over the bars as it can get. Same input,
+compare outputs -- an arm cannot look good by delivering less, which is the
+objection that sank the previous framing.
+
+Three types, by what a campaign gets back:
+
+| type | difficulty | behaviour |
+|---|---|---|
+| `high_yield` | 0.25 | clears its bars and stops, ~4 cycles |
+| `marginal` | 0.50 | clears sometimes; the type the scheduler must weigh |
+| `dead_end` | 0.75 | never clears; IMPRESS stops each run itself |
+
+## Predictions
+
+The ladder is drawn along one line: **what needs a view across runs.**
+
+| rung | cross-run? | prediction |
+|---|---|---|
+| `none` | — | prunes its own dead ends competently |
+| `+prune` | no -- duplicates `stagnation_limit` | **little or nothing** |
+| `+steer` | yes -- no single run knows its type never pays | the real gain |
+| `+allocate` | yes | a gain only if the types differ in cost |
+
+`prune` is predicted flat and will be reported flat if it is. A ladder where
+every rung wins reads as marketing.
+
+`goal` is withdrawn as a rung: under a fixed budget, stopping early is a loss.
+Its earlier 2.6x was an artifact -- `none` ran at `goal_n=20` and `goal` at
+`goal_n=8`, which compared asking for 20 designs with asking for 8. Normalised
+to cost per design it was 0.0799 against 0.0758, a 5% difference.

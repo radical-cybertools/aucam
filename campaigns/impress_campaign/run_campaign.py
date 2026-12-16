@@ -90,25 +90,37 @@ NO_GOAL = 10**9
 #: 1 is perfect).  A CALIBRATION, not a reading of any spec -- see README.
 DEFAULT_QUALITY_BAR = 0.30
 
-#: `per_wf` keeps the config's fixed per-workflow spending limit.  It is True
-#: everywhere, and that is deliberate: AuCaM RESERVES a workflow's limit against
-#: the campaign budget, so "no per-workflow limit" cannot be expressed -- handing
-#: a run the whole allocation lets only one run be in flight at a time, and the
-#: campaign ends after one workflow.  The baseline's honest encoding is instead a
-#: single generous limit that never binds (0.5 gpu-h against a typical run cost
-#: of 0.06), under which each run does reach its own convergence.
+#: The ladder, organised by WHAT NEEDS A VIEW ACROSS RUNS.
 #:
-#: So "the controller decides what each run may spend" is NOT yet a rung. Every
-#: arm uses the same fixed limit, and `overrides["learn"] = False` turns off the
-#: cost learning that would let AuCaM size them per type. Making that a rung
-#: means turning learning on for the top rung and leaving it off below.
+#: IMPRESS already prunes for itself: `stagnation_limit` stops a run whose front
+#: has not moved, and at its default of 4 a dead_end run costs about what a
+#: success costs. What IMPRESS cannot do is notice that a whole TYPE never pays,
+#: because nothing in one run's front says anything about another's. That is the
+#: line this ladder is drawn along.
+#:
+#:   none      IMPRESS alone, its own stagnation_limit untouched. Anything a
+#:             higher rung saves is saved on top of a framework already
+#:             cancelling its own dead ends.
+#:   prune     + AuCaM also cancels a run whose quality has been flat. Largely
+#:             DUPLICATES stagnation_limit, and is predicted to add little --
+#:             reported flat if it is flat.
+#:   steer     + the bandit stops launching a type that does not pay. Needs the
+#:             cross-run view; IMPRESS has no equivalent.
+#:   allocate  + budget and concurrency sized from each type's measured yield
+#:             and cost. Cross-run as well.
+#:
+#: `goal` is gone: under a fixed budget the campaign spends its allocation and
+#: is scored on what it returns, so stopping early is a loss rather than a
+#: capability.
 LADDER: dict[str, dict] = {
-    "none":   dict(policy="even",   prune=False, cost_aware=False, goal=False, per_wf=True),
-    "goal":   dict(policy="even",   prune=False, cost_aware=False, goal=True,  per_wf=True),
-    "prune":  dict(policy="even",   prune=True,  cost_aware=False, goal=True,  per_wf=True),
-    "steer":  dict(policy="bandit", prune=True,  cost_aware=False, goal=True,  per_wf=True),
-    "budget": dict(policy="bandit", prune=True,  cost_aware=True,  goal=True,  per_wf=True,
-                   learn=True),
+    "none":     dict(policy="even",   prune=False, cost_aware=False, goal=False,
+                     per_wf=True, learn=False),
+    "prune":    dict(policy="even",   prune=True,  cost_aware=False, goal=False,
+                     per_wf=True, learn=False),
+    "steer":    dict(policy="bandit", prune=True,  cost_aware=False, goal=False,
+                     per_wf=True, learn=False),
+    "allocate": dict(policy="bandit", prune=True,  cost_aware=True,  goal=False,
+                     per_wf=True, learn=True),
 }
 for _rung in LADDER.values():
     _rung.setdefault("learn", False)
@@ -256,13 +268,23 @@ def _spending_for(budget) -> dict[str, float]:
 
 # ── Three workflow types ───────────────────────────────────────────────────────
 
+#: The three workflow types, by what a campaign gets back from them.
+#:
+#: They are not "fast / medium / slow": measured against the chain, difficulty
+#: separates a target that YIELDS from one that does not, far more sharply than
+#: it separates how long yielding takes. With a finite `target_front` a run
+#: that is going to succeed stops at about 4 cycles, and one that is not is
+#: stopped by IMPRESS's own `stagnation_limit` at about the same point.
+#:
+#:   high_yield   clears its bars and stops, ~4 cycles
+#:   marginal     clears sometimes; the type the scheduler has to weigh
+#:   dead_end     never clears; IMPRESS gives up on each run by itself
 _WF_SPECS = {
-    "binding_tractable": "mock-binding-tractable.yaml",
-    "binding_borderline": "mock-binding-borderline.yaml",
-    "binding_refractory": "mock-binding-refractory.yaml",
+    "high_yield": "mock-yield-high.yaml",
+    "marginal": "mock-yield-marginal.yaml",
+    "dead_end": "mock-yield-dead.yaml",
 }
-# Experiment 2: the same three types, allowed to keep improving past a first design.
-_QUALITY_SPECS = {t: f.replace("mock-binding-", "mock-quality-") for t, f in _WF_SPECS.items()}
+_QUALITY_SPECS = _WF_SPECS
 
 
 def build_multi_arm_spec(

@@ -12,11 +12,10 @@
 # campaign manager is involved in the `none` arm beyond launching the runs.
 # Anything a higher rung saves on top of that is a real saving.
 #
-#   none      IMPRESS-A alone
-#   goal      + a goal the campaign owns, not any single run
-#   prune     + a per-cycle verdict on each running design (FINISH / CANCEL)
-#   steer     + the bandit chooses which type to launch
-#   budget    + that choice is budget-aware (reward per gpu-hour)
+#   none      IMPRESS-A alone, its own stagnation_limit untouched
+#   prune     + AuCaM also cancels flat runs (duplicates stagnation; may be flat)
+#   steer     + the bandit stops launching a type that does not pay
+#   allocate  + budget and concurrency sized from each type's measured yield
 #
 # EVERY rung runs the SAME specs and scores designs the SAME way.  Only whether
 # the controller acts on that score changes.  Compared on gpu-hours spent *and*
@@ -30,7 +29,9 @@ REPEATS="${REPEATS:-3}"
 SPECS_DIR="${SPECS_DIR:-}"
 PY="${PY:-python}"
 
-# How many good designs the campaign is asked for.  THIS NUMBER DECIDES WHETHER
+# UNUSED: the campaign is scored on what it returns for a fixed budget, not on
+# reaching a target, so there is no goal to set. Kept only because
+# run_campaign.py still accepts it.  THIS NUMBER DECIDES WHETHER
 # THE EXPERIMENT MEASURES ANYTHING.  campaign.yaml ships goal_n: 20 and the
 # campaign produces exactly 20 good designs, so the goal is only reached once
 # all the work is done and `+goal` is identical to `none` by construction.  Any
@@ -84,7 +85,7 @@ EOF
 }
 
 for i in $(seq 1 "$REPEATS"); do
-    for rung in none goal prune steer budget; do
+    for rung in none prune steer allocate; do
         run "$rung" "$i"
     done
 done
