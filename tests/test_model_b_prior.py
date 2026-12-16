@@ -36,7 +36,13 @@ from tests.test_surrogate_workflows import (  # noqa: F401 -- the stubs are the 
     needs_rome,
 )
 
-MODEL_B = "pocket_preorg"
+# **The SERVED id, not the trained one, and the distinction is R2b's** (S1b). Model B trains
+# once under `pocket_preorg` and publishes one version per property, each with its own promoted
+# pointer; the design client asks for the per-property ids and nothing asks for the trained one.
+# These tests are about the seeding MECHANISM, so they exercise it where it now runs. The
+# trained id keeps its v1-v5 as evidence (decision ii) and seeding it is refused by name.
+MODEL_B = "pocket_preorg.ligand_rmsf"
+MODEL_B_TRAINED = "pocket_preorg"
 
 
 def _registry(tmp_path: Path):
@@ -108,8 +114,22 @@ def test_a_promoted_fitted_version_is_not_displaced_by_a_prior(tmp_path):
 def test_a_prior_is_refused_by_name_for_a_model_that_blocks_nothing(tmp_path):
     """Only Model B is the design chain's last stage. A campaign asking for a prior on A or C
     is a config error, and a silent no-op there would read as a prior that exists."""
-    with pytest.raises(ValueError, match="only 'pocket_preorg'"):
+    with pytest.raises(ValueError, match="pocket_preorg"):
         asd_workflows.seed_prior_version("aff_delta", str(tmp_path / "registry"))
+
+
+def test_a_per_property_id_nothing_declares_is_refused_too(tmp_path):
+    """**The refusal was rewritten for R2b's split, not dropped** (S1-4).
+
+    It used to read `model_id != "pocket_preorg"`, which after the split would have refused
+    the very ids the campaign must now seed. Widening it to the declared expansion keeps it
+    doing its job -- catching a campaign that asks for a prior nothing can provide -- and the
+    new case it must catch is a per-property id `asteer.promotion` does not declare, which
+    would otherwise be seeded here and refused later by the gate as `model_unknown`.
+    """
+    with pytest.raises(ValueError, match="pocket_preorg.ligand_rmsf"):
+        asd_workflows.seed_prior_version(
+            "pocket_preorg.rotamer_entropy", str(tmp_path / "registry"))
 
 
 # ---------------------------------------------------------------------------
@@ -166,7 +186,11 @@ def test_the_config_opts_model_b_in_and_says_why(tmp_path):
     for name in ("campaign.yaml", "campaign_shakedown.yaml"):
         text = (configs / name).read_text()
         cfg = yaml.safe_load(text)
-        assert cfg["surrogates"]["seed_prior"] == {MODEL_B: True}, name
+        # **Keyed on the TRAINED id, and unchanged by R2b** (S1b). The service reads this
+        # for the served id first and then for the model that trains it, so one opt-in still
+        # seeds every property. Requiring the per-property ids here would have made the split
+        # a config migration for every campaign that already ships one.
+        assert cfg["surrogates"]["seed_prior"] == {MODEL_B_TRAINED: True}, name
         assert "min_holdout_n" in text, f"{name} does not say what retires the prior"
 
 
@@ -201,7 +225,15 @@ def test_a_seeded_prior_is_served_as_a_real_response_through_the_whole_seam(tmp_
         request_id="r-1", model_id=MODEL_B, features={"nothing": "a prior reads no features"},
         node_id="n000001"))
     assert (response.model_id, response.version) == (MODEL_B, 0), "CON-5"
-    assert response.values == pytest.approx(PRIOR_VALUES)
+    # **A per-property prior serves its own property and that property's z-score**, not the
+    # four-key payload the merged version served: `induced_fit_risk` is computed at the MERGE
+    # since R2b commit 2, because no single version holds both properties any more.
+    from asteer.risk import z_key  # noqa: PLC0415
+
+    prop = MODEL_B.split(".", 1)[1]
+    assert set(response.values) == {prop, z_key(prop)}
+    assert response.values[prop] == pytest.approx(PRIOR_VALUES[prop])
+    assert response.values[z_key(prop)] == 0.0, "a prior IS the corpus mean, so its z is zero"
     assert response.sigmas == {}, "an uncalibrated B reports no sigma (preorg_score's spec)"
 
 
@@ -219,3 +251,89 @@ def test_an_unseeded_registry_still_refuses_so_the_prior_is_what_changed(tmp_pat
                                    build=preorg_predictor)
     assert isinstance(served, streams.Unavailable)
     assert "no promoted version" in served.reason
+
+
+# ---------------------------------------------------------------------------
+# S1b: the split reaches the campaign -- [210]
+# ---------------------------------------------------------------------------
+
+
+def test_the_service_seeds_a_prior_for_every_id_the_design_client_will_ask_for(
+        tmp_path, monkeypatch):
+    """**S1-1, and it is the edge [210] was hiding in.**
+
+    R2b made `PreorgScoreAgent` ask `pocket_preorg.<property>` per property, while the service
+    looped the TRAINED id and seeded one prior under `pocket_preorg`. So every id the client
+    asked for had no promoted pointer, `streams.load_promoted` refused, `preorg_score` raised,
+    and the campaign re-entered the cold-start deadlock this whole file exists to break --
+    with both halves correct and tested in their own repos.
+
+    **Asserted as the two sets being EQUAL**, not as "two priors were seeded": a count would
+    pass if the service seeded two ids the client never asks for. This is item 149's lesson
+    written as a test rather than recalled.
+    """
+    from asteer.promotion import promotable_ids
+
+    seen: list[str] = []
+    monkeypatch.setattr(asd_workflows, "seed_prior_version",
+                        lambda m, r: seen.append(m))
+    _stub_rome(monkeypatch, _FakeManager())
+    asyncio.run(_polled(_service(tmp_path, seed_prior={"pocket_preorg": True}), times=1))
+
+    assert set(seen) == set(promotable_ids("pocket_preorg"))
+    assert len(seen) == len(set(seen)), "a prior seeded twice for one id"
+
+
+def test_what_the_design_client_asks_for_is_what_the_campaign_seeds(tmp_path, monkeypatch):
+    """The same edge, tied to the CLIENT rather than to the contract both sides read.
+
+    Skipped where `impress_a` is absent, because then this asserts nothing about the pairing.
+    """
+    design_client = pytest.importorskip("impress_a.tools.asteer_design_agents")
+
+    asked = {f"pocket_preorg.{p}" for p in design_client.PreorgScoreAgent.PROPERTIES}
+    seen: list[str] = []
+    monkeypatch.setattr(asd_workflows, "seed_prior_version",
+                        lambda m, r: seen.append(m))
+    _stub_rome(monkeypatch, _FakeManager())
+    asyncio.run(_polled(_service(tmp_path, seed_prior={"pocket_preorg": True}), times=1))
+    assert set(seen) == asked
+
+
+def test_model_b_is_served_under_two_ids_and_trained_as_exactly_one(tmp_path):
+    """**S1-7, asserted because the whole scope correction turns on it.**
+
+    The plan's first instruction was to put the per-property ids in `surrogates.models`. That
+    list is the TRAINING unit -- `run_campaign.surrogate_models` keeps a round and a stream in
+    step through it -- so doing that would have declared two rounds for Model B, each refitting
+    what the other did. The config is unchanged and the expansion happens in the service.
+    """
+    service = _service(tmp_path)
+    assert service.models == ("pocket_preorg",), "the training unit must not have grown"
+    served = [sid for _, sid in service._served_ids()]
+    assert served == ["pocket_preorg.preorg_rmsd", "pocket_preorg.ligand_rmsf"]
+    assert "pocket_preorg" not in served, (
+        "the legacy id keeps its registry (decision ii) but must not be served again"
+    )
+
+
+def test_an_unsplit_model_is_still_served_under_its_own_id(tmp_path):
+    """`aff_delta` has no split, and dropping it from serving would be [210] in reverse."""
+    service = _service(tmp_path, )
+    service.models = ("pocket_preorg", "aff_delta", "lig_anchor")
+    served = [sid for _, sid in service._served_ids()]
+    assert "aff_delta" in served and "lig_anchor" in served
+
+
+def test_a_per_model_config_value_is_read_for_the_property_then_for_its_model(tmp_path):
+    """**Both lookup orders are wrong alone, which is why the fallback is a named helper.**
+
+    Reading only the served id makes `seed_prior: {pocket_preorg: true}` seed NOTHING -- the
+    cold start again, from a config that looks right. Reading only the trained id makes a
+    per-property override impossible.
+    """
+    service = _service(tmp_path)
+    cfg = {"pocket_preorg": 20, "pocket_preorg.ligand_rmsf": 5}
+    assert service._per_model(cfg, "pocket_preorg", "pocket_preorg.ligand_rmsf", 99) == 5
+    assert service._per_model(cfg, "pocket_preorg", "pocket_preorg.preorg_rmsd", 99) == 20
+    assert service._per_model({}, "pocket_preorg", "pocket_preorg.preorg_rmsd", 99) == 99

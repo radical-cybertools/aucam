@@ -106,12 +106,17 @@ def test_a_bound_stream_is_consulted_and_an_unbound_one_refuses_by_name():
     fake = _Fake()
     features = {"pocket_geometry": [0.0] * 9}
 
+    # **`_ask` is a coroutine since IMPRESS `95dcb8f`** (Q2, the async surrogate client), and
+    # this test called it synchronously -- so it asserted on a coroutine object and had been
+    # failing against that checkout rather than against anything here. Found 2026-12-15 while
+    # reading S1b's floor; it is cross-repo drift, not S1b's, and the fix is to await it.
     with design_client.bound_stream(design_client.MODEL_B, fake):
-        answer = design_client._ask(design_client.MODEL_B, features, None, None)
+        answer = asyncio.run(
+            design_client._ask(design_client.MODEL_B, features, None, None))
     assert answer.version == 3 and fake.asked == 1
 
     with pytest.raises(design_client.StreamUnavailable):
-        design_client._ask(design_client.MODEL_B, features, None, None)
+        asyncio.run(design_client._ask(design_client.MODEL_B, features, None, None))
 
 
 # ---------------------------------------------------------------------------

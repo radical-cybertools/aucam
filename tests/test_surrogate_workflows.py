@@ -108,7 +108,17 @@ def test_the_model_list_agrees_with_the_gate_that_judges_them():
     `asteer` may not be imported at `workflows.py`'s module scope. A copy is only honest while
     something compares it, and this is that something."""
     promotion = pytest.importorskip("asteer.promotion")
-    assert set(asd_workflows.SURROGATE_MODELS) == set(promotion.PROPERTIES_FOR_MODEL)
+    # **The relation changed with R2b and the comparison still has to hold** (S1b). The gate
+    # judges SERVED ids, and a model that trains once is now served under one id per property,
+    # so equality with the trained list stopped being the right statement. What must be true is
+    # that the gate can judge everything this project serves -- the direction that matters,
+    # because an id nobody can judge is a cold start that fails at the gate instead of here.
+    served = {sid for m in asd_workflows.SURROGATE_MODELS
+              for sid in promotion.promotable_ids(m)}
+    assert served <= set(promotion.PROPERTIES_FOR_MODEL), (
+        f"served but unjudgeable: {sorted(served - set(promotion.PROPERTIES_FOR_MODEL))}")
+    # And every TRAINED id is still declared, which is what the copy was for.
+    assert set(asd_workflows.SURROGATE_MODELS) <= set(promotion.PROPERTIES_FOR_MODEL)
 
 
 # ---------------------------------------------------------------------------
@@ -456,6 +466,8 @@ class _FakeManager:
     def __init__(self, status: list[str] | None = None,
                  tasks: list[_FakeTask] | None = None) -> None:
         self.started = self.stopped = 0
+        #: Which id this manager serves; `_stub_rome` overwrites it per model.
+        self.model_id = "pocket_preorg"
         self.rounds = 0
         self.data = SimpleNamespace(total_count=0)
         self.trainer = SimpleNamespace(rounds_completed=0, config=SimpleNamespace(auto_train=None))
@@ -469,8 +481,14 @@ class _FakeManager:
         self.ns: dict = {}
 
     def report(self) -> dict:
-        """ROME's own health, in the shape `Stream.report` returns it (asteer item 148)."""
-        return {"streams": {"pocket_preorg": {
+        """ROME's own health, in the shape `Stream.report` returns it (asteer item 148).
+
+        **Keyed on this manager's OWN id** (S1b). It was hardcoded to `pocket_preorg`, so once
+        Model B was served under one id per property the service looked up a served id, found
+        nothing, and read every stream as `status none` -- a healthy stream reported as silent
+        and a dead one reported as nothing at all. `_stub_rome` sets `model_id` per manager.
+        """
+        return {"streams": {self.model_id: {
             "kind": "inference", "status": list(self.status),
             "tasks": 1, "pending": 0, "pending_observed_at": None,
             "model_version": self.rounds}}}
@@ -518,6 +536,12 @@ class _FakeRomeSurrogateStream:
         raise AssertionError("the surrogate service must not score on the stream's own loop")
 
 
+#: **The id a service BINDS, which is not the id it trains** (S1b). Model B trains once under
+#: `pocket_preorg` and is served under one id per property; the design client asks for these.
+#: Tests about the binding lifecycle name this, tests about rounds name the trained id.
+SERVED_B = "pocket_preorg.preorg_rmsd"
+
+
 def _stub_rome(monkeypatch, manager, *, store_rows=0, accepted=0,
                serving_seen=None, training_seen=None):
     """A stand-in for ROME's example module, recording which HALF it was asked for.
@@ -533,20 +557,47 @@ def _stub_rome(monkeypatch, manager, *, store_rows=0, accepted=0,
                         SimpleNamespace(RomeSurrogateStream=_FakeRomeSurrogateStream))
     monkeypatch.setitem(sys.modules, "rome",
                         SimpleNamespace(MODEL_VERSION_KEY=MODEL_VERSION_KEY))
-    surrogate = SimpleNamespace(
-        model_id="pocket_preorg", manager=manager,
-        recorder=SimpleNamespace(version=3, artifact=""), corpus=None)
+    # **ONE SURROGATE PER model_id, because that is what production builds** (S1b). Model B is
+    # served under one id per property since R2b, so a service brings up SEVERAL streams and
+    # `build_serving` is called once for each; a stub handing the same manager to every id
+    # would start it twice, report one id's health under another's name, and make
+    # `service.serving(id)` meaningless -- the per-id state these tests assert on.
+    #
+    # The manager the caller passed is used for the FIRST id, so a test that configures it
+    # (`tasks=[_FakeTask("FAILED")]`) still observes what it set up. Later ids get fresh
+    # managers in the same shape.
+    surrogates: dict = {}
+
+    def _surrogate_for(model_id):
+        if model_id not in surrogates:
+            m = manager if not surrogates else _FakeManager(
+                status=list(getattr(manager, "status", ["RUNNING"])),
+                # Not every test's manager carries a `_FakeStream`: some substitute a bare
+                # namespace to make a stream unaskable. A clone of one of those keeps the
+                # default tasks, because what those tests assert is about the FIRST manager.
+                tasks=list(getattr(manager.stream, "_tasks", []) or []) or None)
+            # Every manager, the caller's included: its `report()` is keyed on this, and a
+            # manager reporting under a different id than it serves is why the service read
+            # `status none` for a stream that was running.
+            m.model_id = model_id
+            surrogates[model_id] = SimpleNamespace(
+                model_id=model_id, manager=m,
+                recorder=SimpleNamespace(version=3, artifact=""), corpus=None)
+        return surrogates[model_id]
 
     def build_serving(flow, settings, model_id):
         if serving_seen is not None:
             serving_seen.append(settings)
-        return surrogate
+        return _surrogate_for(model_id)
 
     def build_training(flow, settings, model_id):
         if training_seen is not None:
             training_seen.append(settings)
         manager.trainer.config.auto_train = False
-        return surrogate
+        # **The TRAINED id, and it keeps the caller's manager** (S1b). A round is one per
+        # model, not one per property -- that is the whole scope correction -- so the training
+        # half must not go through the per-id expansion the serving half now uses.
+        return _surrogate_for(model_id)
 
     stub = SimpleNamespace(
         Settings=lambda **kw: SimpleNamespace(**kw),
@@ -628,13 +679,13 @@ def test_the_service_binds_the_managers_own_stream_and_releases_it(tmp_path, mon
     assert kinds[0] == "bind" and "unbind" in kinds, (
         f"the service bound and released in the order {kinds}")
     _, model_id, stream = calls[0]
-    assert model_id == "pocket_preorg"
+    assert model_id == SERVED_B
     assert stream.stream is manager.stream, "bound something other than ROME's live stream"
     assert stream.timeout > 30.0, (
         "the client would give up before `preorg_score`'s declared walltime_s of 120")
     assert manager.started == 1 and manager.stopped == 1
     with pytest.raises(design_client.StreamUnavailable):
-        design_client.stream_for("pocket_preorg")
+        design_client.stream_for(SERVED_B)
 
 
 def test_the_binding_exists_before_any_campaign_could_ask(tmp_path, monkeypatch):
@@ -646,17 +697,17 @@ def test_the_binding_exists_before_any_campaign_could_ask(tmp_path, monkeypatch)
     which is a different statement, and the one `_await_stream`'s message makes.
     """
     design_client = pytest.importorskip("impress_a.tools.asteer_design_agents")
-    design_client.unbind_stream("pocket_preorg")
+    design_client.unbind_stream(SERVED_B)
     _stub_rome(monkeypatch, _FakeManager())
     service = _service(tmp_path)
 
     async def go():
         with pytest.raises(design_client.StreamUnavailable):
-            design_client.stream_for("pocket_preorg")
+            design_client.stream_for(SERVED_B)
         await service.start(object())
         # The campaign has not been built, let alone started.
-        assert design_client.stream_for("pocket_preorg") is not None
-        assert service.serving("pocket_preorg")
+        assert design_client.stream_for(SERVED_B) is not None
+        assert service.serving(SERVED_B)
         await service.stop()
 
     asyncio.run(go())
@@ -692,12 +743,12 @@ def test_the_service_unbinds_once_every_replica_has_ended(tmp_path, monkeypatch,
 
     async def go():
         await service.start(object())
-        assert service.serving("pocket_preorg"), "it was never bound at all"
+        assert service.serving(SERVED_B), "it was never bound at all"
         with caplog.at_level("ERROR"):
             await service.poll_once()
-        assert not service.serving("pocket_preorg")
+        assert not service.serving(SERVED_B)
         with pytest.raises(design_client.StreamUnavailable):
-            design_client.stream_for("pocket_preorg")
+            design_client.stream_for(SERVED_B)
         await service.stop()
 
     asyncio.run(go())
@@ -713,7 +764,7 @@ def test_one_sick_replica_in_a_group_does_not_unbind(tmp_path, monkeypatch):
     async def go():
         await service.start(object())
         await service.poll_once()
-        assert service.serving("pocket_preorg")
+        assert service.serving(SERVED_B)
         await service.stop()
 
     asyncio.run(go())
@@ -731,7 +782,7 @@ def test_a_stream_that_cannot_be_asked_is_not_declared_dead(tmp_path, monkeypatc
     async def go():
         await service.start(object())
         await service.poll_once()
-        assert service.serving("pocket_preorg")
+        assert service.serving(SERVED_B)
         await service.stop()
 
     asyncio.run(go())
@@ -778,7 +829,7 @@ def test_the_version_the_service_starts_from_is_the_registrys(tmp_path, monkeypa
                         lambda self, model_id: 7)
     service = _service(tmp_path)
     asyncio.run(_polled(service))
-    assert service._served["pocket_preorg"] == 7
+    assert service._served[SERVED_B] == 7
 
 
 @needs_rome
@@ -805,7 +856,7 @@ def test_a_registry_that_says_nothing_never_demotes_a_running_stream(tmp_path, m
 
     async def go():
         await service.start(object())
-        service._served["pocket_preorg"] = 5      # as if a round had published v5
+        service._served[SERVED_B] = 5            # as if a round had published v5
         await service.poll_once()                 # the registry on disk has nothing
         assert manager.ns == {}
         await service.stop()
@@ -837,7 +888,7 @@ def test_a_health_poll_that_never_returns_does_not_stop_the_service(
         for _ in range(3):
             await asyncio.wait_for(service.poll_once(), timeout=10.0)
         # Still answerable: a poll that could not read the stream is not a dead stream.
-        assert service.serving("pocket_preorg")
+        assert service.serving(SERVED_B)
         await service.stop()
 
     asyncio.run(go())

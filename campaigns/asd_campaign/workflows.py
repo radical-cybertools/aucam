@@ -1758,11 +1758,27 @@ def seed_prior_version(model_id: str, registry_root: str) -> int | None:
     from asteer.promotion import PromotionBars, decide  # noqa: PLC0415
     from asteer.registry import ModelRegistry  # noqa: PLC0415
 
-    if model_id != "pocket_preorg":
+    from asteer.promotion import promotable_ids  # noqa: PLC0415
+
+    # **Model B is served under one id per property since R2b**, so the set that may be seeded
+    # is the trained id's expansion rather than the trained id itself. The refusal is kept and
+    # rewritten rather than dropped: it is what stops a campaign quietly asking for a prior on
+    # `aff_delta`, which has none, and it now also catches a per-property id that nothing
+    # declares. **A cold start must fail HERE, by name, and not at the stream.**
+    seedable = promotable_ids("pocket_preorg")
+    if model_id == "pocket_preorg":
         raise ValueError(
-            f"seed_prior was asked for {model_id!r} and only 'pocket_preorg' has one. Model B "
-            "is the design chain's last stage, so its refusal is what makes a cold lineage "
-            "unrankable; A and C block nothing by being absent"
+            "seed_prior was asked for 'pocket_preorg', which is Model B's TRAINED id and no "
+            f"longer a served one: since R2b it publishes under {list(seedable)}, each with "
+            "its own promoted pointer. Seeding the trained id would promote a version no "
+            "client asks for and leave the ones it does ask for cold. Its v1-v5 are kept "
+            "readable as evidence and nothing publishes under it"
+        )
+    if model_id not in seedable:
+        raise ValueError(
+            f"seed_prior was asked for {model_id!r} and only {list(seedable)} have one. "
+            "Model B is the design chain's last stage, so its refusal is what makes a cold "
+            "lineage unrankable; A and C block nothing by being absent"
         )
     registry = ModelRegistry(registry_root)
     if (already := registry.promoted(model_id)) is not None:
@@ -1867,6 +1883,39 @@ class SurrogateService:
 
     # -- lifecycle ---------------------------------------------------------
 
+    def _served_ids(self) -> tuple[tuple[str, str], ...]:
+        """`(trained_id, served_id)` for every stream this service must bring up.
+
+        **A model that trains once can be served under several ids since R2b**, one per
+        property, each with its own registry pointer. `self.models` is the TRAINING unit --
+        `run_campaign.surrogate_models` keeps a round and a stream in step through it -- so the
+        expansion happens here rather than in the config, which would otherwise declare one
+        round per property and have them refit each other's work.
+
+        **The expansion is `asteer.promotion`'s.** A campaign that split ids itself would be a
+        second place that can disagree with the gate, and an id the gate cannot judge is a cold
+        start that fails one layer later instead of here ([210]).
+        """
+        from asteer.promotion import promotable_ids  # noqa: PLC0415
+
+        return tuple((trained, served)
+                     for trained in self.models
+                     for served in promotable_ids(trained))
+
+    @staticmethod
+    def _per_model(cfg: dict[str, Any], trained_id: str, served_id: str, default: Any) -> Any:
+        """A per-model config value, read for the SERVED id and then for the one that trains it.
+
+        Both orders are wrong on their own. Reading only the served id would silently take the
+        default for every property, so `min_samples: {pocket_preorg: 20}` would become 20 by
+        accident rather than by configuration, and `seed_prior: {pocket_preorg: true}` would
+        seed NOTHING -- the cold start again, from a config that looks correct. Reading only
+        the trained id would make a per-property override impossible to express.
+        """
+        if served_id in cfg:
+            return cfg[served_id]
+        return cfg.get(trained_id, default)
+
     async def start(self, flow: Any) -> SurrogateService:
         """Bring every model's stream up and bind it, before the campaign exists.
 
@@ -1884,13 +1933,14 @@ class SurrogateService:
         import streams as rome_streams  # noqa: PLC0415
         from impress_a.tools import asteer_design_agents as design_client  # noqa: PLC0415
 
-        for model_id in self.models:
+        for trained_id, model_id in self._served_ids():
             settings = asd.Settings(
                 output_dir=self.output_dir,
                 label_root=self.label_store,
                 registry_root=self.registry_root,
                 checkpoint_root=self.checkpoint_root,
-                min_samples={model_id: int(self.min_samples.get(model_id, 20))},
+                min_samples={model_id: int(self._per_model(self.min_samples, trained_id,
+                                                           model_id, 20))},
                 # NO `trainer_gpus`, and the omission is the point: `build_serving` never
                 # calls `_trainers`, so a number here would be a trainer's demand stated
                 # where no trainer runs. A round declares its own (`make_round_block`).
@@ -1901,7 +1951,7 @@ class SurrogateService:
             # BEFORE `manager.start()`: the stream task resolves the promoted pointer when it
             # loads, so a version promoted afterwards is one the running stream will not serve
             # until something triggers a reload (item 164, proved by mutation).
-            if self.seed_prior.get(model_id):
+            if self._per_model(self.seed_prior, trained_id, model_id, False):
                 seed_prior_version(model_id, self.registry_root)
 
             s = asd.build_serving(flow, settings, model_id)
