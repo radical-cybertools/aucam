@@ -43,6 +43,12 @@ GOAL_N="${GOAL_N:-8}"
 BUDGET="${BUDGET:-2.0}"
 # Per-workflow limit. Leave empty for the config's 0.5, which never binds.
 WF_LIMIT="${WF_LIMIT:-}"
+# How often the controller decides. THIS MUST BE WELL BELOW A WORKFLOW'S
+# DURATION. campaign.yaml ships 5.0, which suits Delta where a run takes hours;
+# a mock run lasts about 1.4s, so at 5.0 the controller never once sees a
+# workflow in flight and no per-cycle capability can fire. Measured on `prune`:
+# 5.0 -> 0 decisions, 0.546 gpu-h; 0.2 -> 16 decisions, 0.294 gpu-h.
+POLICY_INTERVAL="${POLICY_INTERVAL:-0.2}"
 
 # Archive any previous sweep: plot_results.py averages by filename, so runs
 # left over from older settings would quietly change the result.
@@ -54,7 +60,8 @@ if [ -z "${KEEP_RESULTS:-}" ] && compgen -G "results/*.json" > /dev/null; then
     echo "archived the previous sweep to $archive"
 fi
 
-args=(--multi-arm --goal-n "$GOAL_N" --budget-gpu-hours "$BUDGET")
+args=(--multi-arm --goal-n "$GOAL_N" --budget-gpu-hours "$BUDGET"
+      --policy-interval-s "$POLICY_INTERVAL")
 [ -n "$WF_LIMIT" ] && args+=(--wf-gpu-limit "$WF_LIMIT")
 [ -n "$SPECS_DIR" ] && args+=(--specs-dir "$SPECS_DIR")
 
