@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# The capability ladder: five campaigns, repeated, then the figure.
+#
+#   ./run_experiments.sh              # 3 repeats of each rung
+#   REPEATS=5 ./run_experiments.sh    # more
+#
+# What does AuCaM add to IMPRESS-A that IMPRESS-A cannot already do for itself?
+#
+# The baseline is IMPRESS at FULL capability: its own `target_front` and
+# `stagnation_limit` are untouched, so a run stops itself when it has what it
+# was asked for and the campaign gives up on a type that stops improving.  No
+# campaign manager is involved in the `none` arm beyond launching the runs.
+# Anything a higher rung saves on top of that is a real saving.
+#
+#   none      IMPRESS-A alone
+#   goal      + a goal the campaign owns, not any single run
+#   prune     + a per-cycle verdict on each running design (FINISH / CANCEL)
+#   steer     + the bandit chooses which type to launch
+#   budget    + that choice is budget-aware (reward per gpu-hour)
+#
+# EVERY rung runs the SAME specs and scores designs the SAME way.  Only whether
+# the controller acts on that score changes.  Compared on gpu-hours spent *and*
+# on the design that came back, since spending less only counts if the science
+# still landed.
+set -u
+cd "$(dirname "$0")"
+mkdir -p results logs figures
+
+REPEATS="${REPEATS:-3}"
+SPECS_DIR="${SPECS_DIR:-}"
+PY="${PY:-python}"
+
+# Archive any previous sweep: plot_results.py averages by filename, so runs
+# left over from older settings would quietly change the result.
+# KEEP_RESULTS=1 adds to the existing sweep instead.
+if [ -z "${KEEP_RESULTS:-}" ] && compgen -G "results/*.json" > /dev/null; then
+    archive="results/archive-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$archive"
+    mv results/*.json "$archive"/
+    echo "archived the previous sweep to $archive"
+fi
+
+args=(--multi-arm)
+[ -n "$SPECS_DIR" ] && args+=(--specs-dir "$SPECS_DIR")
+
+run() {  # run RUNG REPEAT
+    local rung=$1 i=$2
+    local tag="${rung}-r${i}"
+    printf '%s  %-14s ' "$(date +%T)" "$tag"
+    if "$PY" run_campaign.py "${args[@]}" --ladder "$rung" \
+        --results-out "results/$tag.json" > "logs/$tag.log" 2>&1; then
+        "$PY" - "results/$tag.json" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+print(f"gpu_h={d.get('gpu_hours')}  best={d.get('best_quality')}  "
+      f"good={d.get('good_designs')}  exit={d.get('exit')}")
+EOF
+    else
+        echo "FAILED - see logs/$tag.log"
+        grep -E 'Error|Traceback' "logs/$tag.log" | tail -2 | sed 's/^/    /'
+    fi
+}
+
+for i in $(seq 1 "$REPEATS"); do
+    for rung in none goal prune steer budget; do
+        run "$rung" "$i"
+    done
+done
+
+"$PY" plot_results.py

@@ -30,9 +30,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import os
+import pathlib
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
@@ -56,6 +59,43 @@ from aucam import (
 logger = logging.getLogger("impress_campaign")
 
 # ── Campaign spec ──────────────────────────────────────────────────────────────
+
+
+#: The capability ladder.  Each rung is the one below it plus a single AuCaM
+#: capability, so the difference between two adjacent arms is attributable to
+#: the capability that was added and nothing else.
+#:
+#:   none    IMPRESS-A alone.  AuCaM launches the runs and does nothing else:
+#:           no campaign goal, no pruning, no steering.  IMPRESS keeps its own
+#:           `target_front` and `stagnation_limit`, so this arm is IMPRESS at
+#:           FULL capability -- anything a higher rung saves is a real saving.
+#:   goal    + a goal that belongs to the campaign: once `goal_n` good designs
+#:           exist ACROSS the runs, the campaign stops and cancels the rest.
+#:           No single IMPRESS run can know another has already succeeded.
+#:   prune   + a per-cycle verdict on every running design: one that has reached
+#:           the bar is ended FINISH (good enough, more cycles buy little), one
+#:           that is not paying is CANCELled.
+#:   steer   + the bandit picks which type to launch next, by reward.
+#:   budget  + that choice is budget-aware: reward per gpu-hour rather than
+#:           reward, so exploration is bounded by what is left to spend.
+#:
+#: `goal_n` is set unreachably high for `none` rather than switched off: the
+#: campaign then ends when the work does, which is what "no campaign goal"
+#: means.
+NO_GOAL = 10**9
+
+#: How far above its bars a design must sit to count as good, as a fraction of
+#: the room left above them (`quality.design_quality`: 0 is exactly at the bars,
+#: 1 is perfect).  A CALIBRATION, not a reading of any spec -- see README.
+DEFAULT_QUALITY_BAR = 0.30
+
+LADDER: dict[str, dict] = {
+    "none":   dict(policy="even",   prune=False, cost_aware=False, goal=False),
+    "goal":   dict(policy="even",   prune=False, cost_aware=False, goal=True),
+    "prune":  dict(policy="even",   prune=True,  cost_aware=False, goal=True),
+    "steer":  dict(policy="bandit", prune=True,  cost_aware=False, goal=True),
+    "budget": dict(policy="bandit", prune=True,  cost_aware=True,  goal=True),
+}
 
 
 def build_spec(
@@ -198,6 +238,7 @@ def build_multi_arm_spec(
     cost_cancel: float = 0.0,
     quality_bar: float = 0.0,
     stops: bool = True,
+    cost_aware: bool | None = None,
     no_design: float = 0.018,
     patience: float = 0.018,
     summary_path: str | None = None,
@@ -258,7 +299,10 @@ def build_multi_arm_spec(
             in_flight_per_type=ccfg.budget.max_concurrency_per_workflow,
             budget_warn_fraction=ccfg.controller.budget_warn_fraction,
         )
-        reward_fn, cost_aware = good_design_reward(bars, quality_bar), True
+        reward_fn = good_design_reward(bars, quality_bar)
+        # Set by the ladder: `steer` ranks types by reward, `budget` by reward
+        # per gpu-hour.  Falling back to True keeps the pre-ladder behaviour.
+        cost_aware = True if cost_aware is None else cost_aware
     else:
         ctrl = MultiArmController(
             workflow_types=list(wf_specs),
@@ -269,7 +313,8 @@ def build_multi_arm_spec(
             score_floor=score_floor,
             cost_cancel={"gpu_hours": cost_cancel} if cost_cancel else None,
         )
-        reward_fn, cost_aware = impress_reward_fn, False
+        reward_fn = impress_reward_fn
+        cost_aware = False if cost_aware is None else cost_aware
 
     spending = _spending_for(ccfg.budget)
 
@@ -420,7 +465,22 @@ async def run(
         # satisfied, and stops.
         os.environ["IMPRESS_A_RUN_ROOT"] = tempfile.mkdtemp(prefix="impress_multi_arm_")
         specs_dir = args.specs_dir or _impress_specs_dir()
-        wf_specs = _QUALITY_SPECS if args.quality_bar else _WF_SPECS
+        # The rung decides the switches; it is applied before anything reads
+        # them, so --ladder and a stray --policy cannot disagree.
+        rung = LADDER[args.ladder] if args.ladder else None
+        if rung:
+            args.policy = rung["policy"]
+            # EVERY rung runs the same specs and scores designs the same way.
+            # Only whether the controller ACTS on that score changes.  Picking
+            # specs by `--quality-bar`, as the pre-ladder code did, gave the
+            # lower rungs the stop-at-first-clear specs and the upper rungs the
+            # keep-improving ones, so the arms were not the same experiment and
+            # the comparison was meaningless.
+            args.quality_bar = args.quality_bar or DEFAULT_QUALITY_BAR
+            args.no_stops = not rung["prune"]
+            if not rung["goal"]:
+                args.goal_n = NO_GOAL
+        wf_specs = _QUALITY_SPECS if (rung or args.quality_bar) else _WF_SPECS
         _check_specs(specs_dir, wf_specs)
         # All three types use the same backend; build routes from any spec.
         spec_path = str(Path(specs_dir) / next(iter(wf_specs.values())))
@@ -438,6 +498,7 @@ async def run(
             cost_cancel=args.cost_cancel,
             quality_bar=args.quality_bar,
             stops=not args.no_stops,
+            cost_aware=rung["cost_aware"] if rung else None,
             no_design=args.no_design,
             patience=args.patience,
             summary_path=(args.summary or None),
@@ -463,6 +524,7 @@ async def run(
         telemetry_checkpoint_dir=gcfg.telemetry.dir or None,
     )
 
+    started = time.monotonic()
     try:
         outcome = await cm.run(spec)
     finally:
@@ -471,6 +533,13 @@ async def run(
             if b is not None and hasattr(b, "shutdown"):
                 await b.shutdown()
     _log_outcome(outcome)
+    if getattr(args, "results_out", None):
+        _write_results(
+            args.results_out,
+            rung=getattr(args, "ladder", None),
+            outcome=outcome,
+            elapsed=time.monotonic() - started,
+        )
 
 
 def _log_outcome(outcome) -> None:
@@ -483,6 +552,47 @@ def _log_outcome(outcome) -> None:
     logger.info("")
     for line in format_campaign_summary(outcome).rstrip("\n").split("\n"):
         logger.info(line)
+
+
+def _write_results(path: str, *, rung: str | None, outcome, elapsed: float) -> None:
+    """One run, as the few numbers the staircase is drawn from.
+
+    `--summary` is prose for a human; this is the record `plot_results.py`
+    reads.  Everything here comes off the outcome AuCaM returns -- nothing is
+    recomputed, so the file cannot disagree with the console.
+    """
+    # `summary` is CampaignOutcome's field for the controller's own aggregates
+    # (quality.QualityController.get_summary); completed/cancelled/failed are
+    # per workflow_type counts.
+    ctrl = dict(getattr(outcome, "summary", {}) or {})
+    spent = dict(getattr(outcome, "spent", {}) or {})
+    completed = dict(getattr(outcome, "completed", {}) or {})
+    cancelled = dict(getattr(outcome, "cancelled", {}) or {})
+    failed = dict(getattr(outcome, "failed", {}) or {})
+    best = [v.get("best_progress") for v in ctrl.values()
+            if isinstance(v, dict) and v.get("best_progress") is not None]
+    record = {
+        "rung": rung,
+        "exit": str(getattr(outcome, "exit_reason", "")),
+        "goal_reached": bool(getattr(outcome, "goal_reached", False)),
+        "elapsed_s": round(getattr(outcome, "elapsed_s", None) or elapsed, 2),
+        "spent": spent,
+        "gpu_hours": spent.get("gpu_hours"),
+        "cpu_hours": spent.get("cpu_hours"),
+        "completed": completed,
+        "cancelled": cancelled,
+        "failed": failed,
+        "workflows": sum(completed.values()) + sum(cancelled.values()) + sum(failed.values()),
+        # The campaign's product: how good the best design got, and how many
+        # runs cleared the bar.  `best_progress` is quality.design_quality --
+        # 0 exactly at the objectives' bars, 1 perfect.
+        "best_quality": max(best) if best else None,
+        "good_designs": sum(v.get("n", 0) for v in ctrl.values() if isinstance(v, dict)),
+        "by_type": ctrl,
+    }
+    pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
+    pathlib.Path(path).write_text(json.dumps(record, indent=1, default=str))
+    logger.info("[RESULTS] wrote %s", path)
 
 
 def _setup_logging(level: int, aucam_log: str | None = None) -> None:
@@ -587,6 +697,19 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     )
 
     # Controller
+    p.add_argument(
+        "--results-out",
+        default=None,
+        help="write this run's numbers as JSON, for plot_results.py",
+    )
+    p.add_argument(
+        "--ladder",
+        choices=list(LADDER),
+        default=None,
+        help="one rung of the capability ladder (--multi-arm): none, goal, prune, "
+             "steer, budget. Sets --policy/--quality-bar/--goal-n together and "
+             "overrides them, so an arm cannot be half-configured",
+    )
     p.add_argument(
         "--goal-n",
         type=int,
