@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-16
+
 ### Added
 
+- AuCaM is on PyPI: `pip install aucam`.
 - `CampaignDecision.FINISH`: end a running workflow because it is **done** —
   its result is good enough and more time would not improve it. The workflow
   is stopped exactly as `CANCEL` stops it, but counted as a completion
@@ -17,6 +20,12 @@
   completions, how many were ended with `FINISH`, per workflow type. The
   campaign summary's by-type line says so — `3 ok (2 finished early)` — so a
   campaign that stops runs on quality rather than on failure reads correctly.
+
+### Removed
+
+- The `[adr]` extra: PyPI accepts no dependency given as a URL. For
+  `ADRController` and `ADRSchedulingPolicy`, install radical.adr with
+  `pip install git+https://github.com/radical-cybertools/radical.adr.git`.
 
 ### Fixed
 

@@ -54,11 +54,15 @@ intermediate state.
    git push origin v<version>
    ```
 
-Releases are GitHub tags, not PyPI packages: the `[adr]` extra installs
-radical.adr from a git URL, and PyPI accepts no dependency given as a URL,
-even inside an extra (the upload fails with
-`Can't have direct dependency`, and `twine check` does not catch it).
-Installing from a tag is in the README.
+6. Build from a clean checkout of the tag and upload to PyPI:
+
+   ```bash
+   python -m build && twine check dist/* && twine upload dist/*
+   ```
+
+PyPI accepts no dependency given as a URL, even inside an extra (the upload
+fails with `Can't have direct dependency`, and `twine check` does not catch
+it). That is why radical.adr, which is not on PyPI, has no extra.
 
 A changelog records what changed between releases. `git log` has the
 development history; the changelog does not need to repeat it.

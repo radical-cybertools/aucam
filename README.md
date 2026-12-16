@@ -3,6 +3,12 @@
 Runs scientific campaigns on HPC and in self-driving labs: one goal, one budget,
 every decision made from live results.
 
+## Install
+
+```bash
+pip install aucam    # Python 3.11 or newer
+```
+
 ## The problem
 
 Agentic tools now decide a great deal for themselves. An agentic design system
