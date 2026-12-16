@@ -211,4 +211,3 @@ campaign that would rather print it or keep it beside its results.
 - [Budgets and spending](budget.md) — how spending is measured, limited and
   reported.
 - [Code walkthrough](code-walkthrough.md) — module map for contributors.
-- [Known gaps](known-gaps.md) — what is planned but not built yet.

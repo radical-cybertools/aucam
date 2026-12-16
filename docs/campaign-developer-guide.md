@@ -822,8 +822,6 @@ command-line overrides. Their keys are specific to each example; see the
 | A cancel takes `cancel_grace_s` seconds | The workflow does not check for CANCEL; set its `cancel_grace_s` to 0 |
 | `llm_tokens` (or another dimension) stays 0 | Only `cpu_hours` / `gpu_hours` are charged without reports; the workflow must report it; see [budget.md](budget.md) §3 |
 
-Planned features and known problems: [known gaps](known-gaps.md).
-
 ---
 
 ## 12. Reference
@@ -935,4 +933,4 @@ tool, rather than a campaign:
   charged the CPUs / GPUs it was given × its run time; in-flight is each
   workflow's limit. To keep an expected run time, use `max_wall_time_s`.
 - `WorkflowConfig.bounds`, `LaunchRequest.bounds`, `fair_share` and
-  `WorkflowResult.capped` are removed (known gaps, U7).
+  `WorkflowResult.capped` are removed.

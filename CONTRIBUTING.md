@@ -125,11 +125,8 @@ because a run happened to produce it.
 
 ## Notes
 
-- `docs/known-gaps.md` is committed: what is not implemented yet, and
-  problems to raise with the AsyncFlow / RHAPSODY teams.
 - Problems in AuCaM's own code that are not public yet are tracked in a file
   the maintainers keep in their working copy only (`docs/internal-issues.md`,
   excluded in `.git/info/exclude` rather than `.gitignore`). It is not part
   of the repository, so nothing a contributor needs lives there: anything
-  that affects the code you can see is in `known-gaps.md`, the changelog, or
-  an issue.
+  that affects the code you can see is in the changelog or an issue.

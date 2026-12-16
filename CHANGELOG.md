@@ -117,8 +117,7 @@ has a default. The behaviour changes below can still affect existing code.
   API (M2): the manager that `start_telemetry()` returns, its `session_id`
   and `emit()` with RHAPSODY's own event classes, and
   `WorkflowEngine.backend.name`. One private read is left -- the raw event
-  log, which has no public accessor -- in a single place, and written up in
-  `docs/known-gaps.md` as a request to RHAPSODY.
+  log, which has no public accessor -- in a single place.
 
 **Specs that are now rejected.**
 

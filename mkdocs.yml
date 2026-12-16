@@ -114,7 +114,6 @@ nav:
   - Development:
       - Architecture: architecture-overview.md
       - Code Walkthrough: code-walkthrough.md
-      - Known Gaps: known-gaps.md
       - Contributing: contributing.md
   - Changelog: changelog.md
   - API Reference: api/

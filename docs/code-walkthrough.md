@@ -2,7 +2,7 @@
 
 A map of the code for contributors: what each module holds and the main paths
 through it. Concepts, components and the reasons behind them are in the [architecture overview](architecture-overview.md),
-planned work in [known gaps](known-gaps.md), and budget internals in
+and budget internals in
 [budgets and spending](budget.md) §8–9.
 
 ---

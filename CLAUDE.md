@@ -7,10 +7,6 @@ Guidance for Claude Code in this repository.
 - `docs/architecture-overview.md` — what AuCaM does and the
   **design decisions** behind it. Don't change a decision listed there without
   asking.
-- `docs/known-gaps.md` — what is planned or not implemented yet, with how it
-  should work. Read it before working on budgets, checkpointing, command-line
-  reporting, cancellation or campaign exit; update it when you implement or
-  fix an entry.
 - `docs/budget.md` — budget and spending behaviour as implemented.
 - The design originals are Google Docs owned by the team
   ([AuCaM Design](https://docs.google.com/document/d/16oeg4FGlew5XUsdDedk4V3qdui3LhJqB_qwxlIn4C8Q/edit),
@@ -60,7 +56,7 @@ Guidance for Claude Code in this repository.
 
 ```bash
 pip install -e ".[dev]"      # Python ≥ 3.11; [redis] for Redis + aucam-report
-pytest                       # tests needing unreleased radical.asyncflow features skip (known-gaps X1)
+pytest                       # tests needing unreleased radical.asyncflow features skip
 pytest -m "not slow"
 ruff check . && ruff format --check .   # lint (fix: ruff check --fix .)
 python docs/figures/src/architecture.py              # redraw the architecture figure

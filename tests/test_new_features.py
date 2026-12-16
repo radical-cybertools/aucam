@@ -1,4 +1,4 @@
-"""Tests for budget, idle-exit and checkpoint features (IDs as in docs/known-gaps.md):
+"""Tests for budget, idle-exit and checkpoint features:
 
 B0     — any budget dimension in set_in_flight / _compute_workflow_spent
 B1     — burn entry in campaign_view
