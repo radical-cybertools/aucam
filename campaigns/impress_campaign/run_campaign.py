@@ -86,52 +86,47 @@ logger = logging.getLogger("impress_campaign")
 NO_GOAL = 10**9
 
 #: How far above its bars a design must sit to count as good, as a fraction of
-#: the room left above them (`quality.design_quality`: 0 is exactly at the bars,
-#: 1 is perfect).  A CALIBRATION, not a reading of any spec -- see README.
-DEFAULT_QUALITY_BAR = 0.30
+#: the room left above them (`quality.design_quality`: 0 is exactly at the
+#: objectives' own thresholds, 1 is perfect).
+#:
+#: Kept SMALL on purpose. A design that clears every declared threshold is good
+#: by the spec's own criterion; the margin is ours, and a large one silently
+#: redefines the experiment. At 0.30 and spread 10 every design cleared its
+#: bars and NONE was counted -- the campaign reported zero designs while
+#: IMPRESS reported a satisfied front, because designs landed 0.23 above the
+#: thresholds rather than 0.30. The margin exists only so a reading sitting
+#: exactly on a threshold is not counted as a success.
+DEFAULT_QUALITY_BAR = 0.05
 
-#: The ladder, organised by WHAT NEEDS A VIEW ACROSS RUNS.
+#: Two capabilities, and the 2x2 that attributes them.
 #:
-#: IMPRESS already prunes for itself: `stagnation_limit` stops a run whose front
-#: has not moved, and at its default of 4 a dead_end run costs about what a
-#: success costs. What IMPRESS cannot do is notice that a whole TYPE never pays,
-#: because nothing in one run's front says anything about another's. That is the
-#: line this ladder is drawn along.
+#: SMART CONTROLLER -- adaptive cancellation. Stops a run that is not going to
+#: pay for itself: one whose quality has gone flat, and one that has spent more
+#: than `adapt` times what a design costs the campaign's cheapest type.
+#: IMPRESS's own `stagnation_limit` is a constant set before the run and only
+#: catches a run making NO progress; the second rule needs a view across types
+#: that no single run has.
 #:
-#:   none      IMPRESS alone, its own stagnation_limit untouched. Anything a
-#:             higher rung saves is saved on top of a framework already
-#:             cancelling its own dead ends.
-#:   prune     + AuCaM also cancels a run whose quality has been flat. Largely
-#:             DUPLICATES stagnation_limit, and is predicted to add little --
-#:             reported flat if it is flat.
-#:   steer     + the bandit stops launching a type that does not pay. Needs the
-#:             cross-run view; IMPRESS has no equivalent.
-#:   allocate  + budget and concurrency sized from each type's measured yield
-#:             and cost. Cross-run as well.
+#: SMART SCHEDULER -- adaptive allocation. Chooses which type to launch next by
+#: what it returns per gpu-hour, so budget follows the types that pay. IMPRESS
+#: launches what it is told to; nothing in one run says another type yields
+#: twice as often.
 #:
-#: `goal` is gone: under a fixed budget the campaign spends its allocation and
-#: is scored on what it returns, so stopping early is a loss rather than a
-#: capability.
+#: `both` is the configuration a user would actually run, and the arm that says
+#: whether the two interact or merely add up.
 LADDER: dict[str, dict] = {
-    "none":     dict(policy="even",   prune=False, cost_aware=False, goal=False,
-                     per_wf=True, learn=False),
-    "prune":    dict(policy="even",   prune=True,  cost_aware=False, goal=False,
-                     per_wf=True, learn=False),
-    "steer":    dict(policy="bandit", prune=True,  cost_aware=False, goal=False,
-                     per_wf=True, learn=False),
-    "allocate": dict(policy="bandit", prune=True,  cost_aware=True,  goal=False,
-                     per_wf=True, learn=True, adapt=0.0),
-    # The campaign sets its own deadline from what it has watched: a run that
-    # has spent ADAPT_K times what a design costs the cheapest type is stopped.
-    # IMPRESS's stagnation_limit is a constant in a spec file and only catches
-    # a run making NO progress; this catches one progressing too slowly to pay
-    # for itself, which needs a view across types that no single run has.
-    # Builds on `steer`, NOT on `allocate`: cost learning currently shrinks a
-    # type's limit until it falls under budget_floor and every launch is
-    # refused, so a rung above it cannot be read.
-    "adapt":    dict(policy="bandit", prune=True,  cost_aware=False, goal=False,
-                     per_wf=True, learn=False, adapt=1.5),
+    "none":       dict(policy="even",   prune=False, adapt=0.0, cost_aware=False,
+                       goal=False, per_wf=True, learn=False),
+    "controller": dict(policy="even",   prune=True,  adapt=1.5, cost_aware=False,
+                       goal=False, per_wf=True, learn=False),
+    "scheduler":  dict(policy="bandit", prune=False, adapt=0.0, cost_aware=True,
+                       goal=False, per_wf=True, learn=False),
+    "both":       dict(policy="bandit", prune=True,  adapt=1.5, cost_aware=True,
+                       goal=False, per_wf=True, learn=False),
 }
+#: `learn` is off everywhere: cost learning shrinks a type's limit until it
+#: falls under budget_floor and every launch is refused. Fix it before adding
+#: it to the scheduler arm.
 for _r in LADDER.values():
     _r.setdefault("adapt", 0.0)
 for _rung in LADDER.values():

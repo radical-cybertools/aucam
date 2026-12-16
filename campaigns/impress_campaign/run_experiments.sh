@@ -54,7 +54,7 @@ POLICY_INTERVAL="${POLICY_INTERVAL:-0.2}"
 # The surrogate's run-to-run spread. At 3 the arms are step functions and
 # `marginal` clears every time; at 6 it clears about 3 times in 5, which is what
 # gives the scheduler something to weigh rather than merely exclude.
-export IMPRESS_A_MOCK_SPREAD="${IMPRESS_A_MOCK_SPREAD:-6}"
+export IMPRESS_A_MOCK_SPREAD="${IMPRESS_A_MOCK_SPREAD:-10}"
 
 # Archive any previous sweep: plot_results.py averages by filename, so runs
 # left over from older settings would quietly change the result.
@@ -90,7 +90,7 @@ EOF
 }
 
 for i in $(seq 1 "$REPEATS"); do
-    for rung in none prune steer allocate adapt; do
+    for rung in none controller scheduler both; do
         run "$rung" "$i"
     done
 done

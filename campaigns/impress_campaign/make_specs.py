@@ -51,7 +51,7 @@ from pathlib import Path
 #: which a bandit solves in three pulls.
 #:
 #:   high_yield  0.25   8/8   always pays
-#:   marginal    0.55   5/8   pays SOMETIMES -- the arm that has to be weighed
+#:   marginal    0.65   2/4   pays SOMETIMES, at 2x the cost per design -- the arm that has to be weighed
 #:   dead_end    0.75   0/8   never pays
 #:
 #: The spread matters more than the difficulty. At spread 3 the transition is a
@@ -59,7 +59,7 @@ from pathlib import Path
 #: for an arm to sit inside it.
 ARMS = {
     "high": (0.25, "always pays: clears its bars and stops, about 4 cycles"),
-    "marginal": (0.55, "pays about 3 times in 5: the type the scheduler must weigh"),
+    "marginal": (0.65, "pays about 3 times in 5: the type the scheduler must weigh"),
     "dead": (0.75, "never pays; IMPRESS stops each run on its own stagnation"),
 }
 
