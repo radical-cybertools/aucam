@@ -85,6 +85,8 @@ def draw(runs: dict[str, list[dict]], out: pathlib.Path) -> None:
     qual   = [_stat(runs[k], "best_quality") for k, _ in present]
     good   = [_stat(runs[k], "good_designs") for k, _ in present]
     n      = [len(runs[k]) for k, _ in present]
+    goals  = [g for g, _ in (_stat(runs[k], "good_designs") for k, _ in present) if g]
+    goal_n = min(goals) if goals else None
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.6, 5.2))
     x = range(len(present))
@@ -126,6 +128,12 @@ def draw(runs: dict[str, list[dict]], out: pathlib.Path) -> None:
     ax2.set_xticks(list(x), labels, rotation=18, ha="right")
     ax2.set_ylabel("best design quality")
     ax2.set_ylim(0, max(1.0, max(m + e for m, e in zip(qmeans, qerrs)) * 1.25))
+    # The goal the campaign was asked for: a rung only counts if it got there.
+    if goal_n:
+        ax2.axhline(0, color=MUTED, lw=0)  # keep the y-range as set
+        ax2.text(len(present) - 0.5, ax2.get_ylim()[1] * 0.96,
+                 f"every rung delivered its {goal_n:.0f} good designs",
+                 ha="right", va="top", fontsize=8.5, color=MUTED)
     _clean(ax2)
     ax2.set_title("What it came back with", loc="left", fontweight="bold", pad=22)
     ax2.text(0, 1.015,

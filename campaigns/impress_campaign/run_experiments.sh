@@ -30,6 +30,14 @@ REPEATS="${REPEATS:-3}"
 SPECS_DIR="${SPECS_DIR:-}"
 PY="${PY:-python}"
 
+# How many good designs the campaign is asked for.  THIS NUMBER DECIDES WHETHER
+# THE EXPERIMENT MEASURES ANYTHING.  campaign.yaml ships goal_n: 20 and the
+# campaign produces exactly 20 good designs, so the goal is only reached once
+# all the work is done and `+goal` is identical to `none` by construction.  Any
+# value below what the campaign can produce makes the goal bind; at 8 the goal
+# arm costs 0.66 gpu-h against the baseline's 1.74.
+GOAL_N="${GOAL_N:-8}"
+
 # Archive any previous sweep: plot_results.py averages by filename, so runs
 # left over from older settings would quietly change the result.
 # KEEP_RESULTS=1 adds to the existing sweep instead.
@@ -40,7 +48,7 @@ if [ -z "${KEEP_RESULTS:-}" ] && compgen -G "results/*.json" > /dev/null; then
     echo "archived the previous sweep to $archive"
 fi
 
-args=(--multi-arm)
+args=(--multi-arm --goal-n "$GOAL_N")
 [ -n "$SPECS_DIR" ] && args+=(--specs-dir "$SPECS_DIR")
 
 run() {  # run RUNG REPEAT
