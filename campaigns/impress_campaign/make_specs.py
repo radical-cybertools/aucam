@@ -43,10 +43,24 @@ from pathlib import Path
 # to find.  What the experiment wants is an arm that pays *sometimes*, so the
 # default sits between "passes everything" (0.25) and that, and --borderline
 # moves it: see "Calibrating the arms" in README.md.
+#: MEASURED at IMPRESS_A_MOCK_SPREAD=6, target_front 3, stagnation_limit 4,
+#: 8 seeds per arm -- how often a run of each type clears every bounded
+#: objective. These rates are the point of the three arms, and a value that
+#: silently produces a campaign with nothing to show is one where `marginal`
+#: clears 8/8: then the only decision left is to avoid the obvious dead end,
+#: which a bandit solves in three pulls.
+#:
+#:   high_yield  0.25   8/8   always pays
+#:   marginal    0.55   5/8   pays SOMETIMES -- the arm that has to be weighed
+#:   dead_end    0.75   0/8   never pays
+#:
+#: The spread matters more than the difficulty. At spread 3 the transition is a
+#: cliff (0.52 clears 4/6, 0.55 clears 0/6); at spread 6 the band is wide enough
+#: for an arm to sit inside it.
 ARMS = {
-    "high": (0.25, "clears its bars and stops, about 4 cycles"),
-    "marginal": (0.50, "clears sometimes: the type the scheduler has to weigh"),
-    "dead": (0.75, "never clears; IMPRESS stops each run on its own stagnation"),
+    "high": (0.25, "always pays: clears its bars and stops, about 4 cycles"),
+    "marginal": (0.55, "pays about 3 times in 5: the type the scheduler must weigh"),
+    "dead": (0.75, "never pays; IMPRESS stops each run on its own stagnation"),
 }
 
 #: Three numbers decide whether these specs measure anything, and all three

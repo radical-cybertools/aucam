@@ -120,8 +120,20 @@ LADDER: dict[str, dict] = {
     "steer":    dict(policy="bandit", prune=True,  cost_aware=False, goal=False,
                      per_wf=True, learn=False),
     "allocate": dict(policy="bandit", prune=True,  cost_aware=True,  goal=False,
-                     per_wf=True, learn=True),
+                     per_wf=True, learn=True, adapt=0.0),
+    # The campaign sets its own deadline from what it has watched: a run that
+    # has spent ADAPT_K times what a design costs the cheapest type is stopped.
+    # IMPRESS's stagnation_limit is a constant in a spec file and only catches
+    # a run making NO progress; this catches one progressing too slowly to pay
+    # for itself, which needs a view across types that no single run has.
+    # Builds on `steer`, NOT on `allocate`: cost learning currently shrinks a
+    # type's limit until it falls under budget_floor and every launch is
+    # refused, so a rung above it cannot be read.
+    "adapt":    dict(policy="bandit", prune=True,  cost_aware=False, goal=False,
+                     per_wf=True, learn=False, adapt=1.5),
 }
+for _r in LADDER.values():
+    _r.setdefault("adapt", 0.0)
 for _rung in LADDER.values():
     _rung.setdefault("learn", False)
 
@@ -304,6 +316,7 @@ def build_multi_arm_spec(
     cost_aware: bool | None = None,
     per_wf_budget: bool = True,
     learn: bool = False,
+    adapt: float = 0.0,
     wf_gpu_limit: float | None = None,
     no_design: float = 0.018,
     patience: float = 0.018,
@@ -375,6 +388,7 @@ def build_multi_arm_spec(
             no_design=no_design,
             patience=patience,
             stops=stops,
+            adapt=adapt,
             telemetry_path=telemetry_path,
             in_flight_per_type=ccfg.budget.max_concurrency_per_workflow,
             budget_warn_fraction=ccfg.controller.budget_warn_fraction,
@@ -594,6 +608,8 @@ async def run(
             cost_aware=rung["cost_aware"] if rung else None,
             per_wf_budget=rung["per_wf"] if rung else True,
             learn=rung["learn"] if rung else False,
+            adapt=(args.adapt_k if args.adapt_k is not None
+                   else (rung["adapt"] if rung else 0.0)),
             wf_gpu_limit=args.wf_gpu_limit,
             no_design=args.no_design,
             patience=args.patience,
@@ -793,6 +809,13 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     )
 
     # Controller
+    p.add_argument(
+        "--adapt-k",
+        type=float,
+        default=None,
+        help="cancel a run once it has spent this multiple of what a design costs "
+             "the campaign's cheapest type (overrides the rung's own value)",
+    )
     p.add_argument(
         "--wf-gpu-limit",
         type=float,

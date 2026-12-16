@@ -30,6 +30,7 @@ RUNGS = [
     ("prune",    "+ prune flat runs"),
     ("steer",    "+ steer away from types that don't pay"),
     ("allocate", "+ allocate by measured yield"),
+    ("adapt",    "+ campaign-set deadline"),
 ]
 
 BASE  = "#257de0"   # categorical slot 1

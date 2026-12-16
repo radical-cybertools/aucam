@@ -81,6 +81,7 @@ class QualityController(MultiArmController):
         no_design: float,
         patience: float,
         stops: bool = True,
+        adapt: float = 0.0,
         telemetry_path: str | None = None,
         in_flight_per_type: int = 2,
         budget_warn_fraction: float = 0.80,
@@ -97,6 +98,9 @@ class QualityController(MultiArmController):
         self._no_design = no_design
         self._patience = patience
         self._stops = stops
+        #: Cancel a run once it has spent this multiple of what a design costs
+        #: the campaign's cheapest-performing type. 0 disables it.
+        self._adapt = float(adapt)
         self._runs: dict[str, dict] = {}  # wf_id -> best quality, spend at best, last spend
         self._stopped: set[str] = set()  # runs already ended, so not decided twice
         self._good: dict[str, list[float]] = {
@@ -166,7 +170,31 @@ class QualityController(MultiArmController):
                     f"needs ~{still_needed:.3f} more {DIM} to reach the bar, "
                     f"over the {share:.3f} left per design"
                 )
+        # The campaign's own deadline, set from what it has watched rather than
+        # before it ran.  IMPRESS's `stagnation_limit` is a constant in a spec
+        # file: the same number whether a type lands in four cycles or never,
+        # and it only catches a run making NO progress.  A run creeping toward
+        # the bar far slower than a good one does is invisible to it, because
+        # no single run sees another type.  The campaign does.
+        if self._adapt:
+            reference = self._reference_cost()
+            if reference and spent > self._adapt * reference:
+                return (
+                    f"{spent / reference:.1f}x the {reference:.3f} {DIM} a design "
+                    f"costs the campaign's best type"
+                )
         return None
+
+    def _reference_cost(self) -> float | None:
+        """What a design costs the type that delivers them most cheaply.
+
+        Mean cost-to-bar of the cheapest type that has actually produced one, so
+        the yardstick is an achieved result rather than an assumption. None
+        until some type has delivered, which is what stops the rule firing
+        before the campaign knows anything.
+        """
+        means = [sum(c) / len(c) for c in self._good.values() if c]
+        return min(means) if means else None
 
     def _budget_share(self, budget: dict) -> float:
         """Budget left ÷ good designs still needed (infinite without a limit)."""
