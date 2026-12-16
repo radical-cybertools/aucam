@@ -26,14 +26,17 @@ import matplotlib.pyplot as plt
 
 #: The ladder, in order, with what each rung adds.
 RUNGS = [
-    ("none",       "IMPRESS-A alone"),
-    ("controller", "+ smart controller\n(adaptive cancellation)"),
-    ("scheduler",  "+ smart scheduler\n(adaptive allocation)"),
+    ("none",       "IMPRESS-A\nalone"),
+    ("controller", "+ smart\ncontroller"),
+    ("scheduler",  "+ smart\nscheduler"),
     ("both",       "both"),
 ]
 
 BASE  = "#257de0"   # categorical slot 1
 ADDED = "#f47230"   # categorical slot 2
+#: One colour per workflow type. Slots 1-3 of the validated palette, which are
+#: the three that clear the all-pairs separation checks in both modes.
+TYPES = {"high_yield": "#257de0", "marginal": "#f47230", "dead_end": "#00b894"}
 TEXT, MUTED, GRID, AXIS = "#191919", "#666666", "#ededed", "#d4d4d4"
 
 plt.rcParams.update({
@@ -74,87 +77,107 @@ def _clean(ax, axis="y"):
     ax.grid(axis=axis, color=GRID, linewidth=0.8)
 
 
+def _by_type(records, field):
+    """Mean per workflow type of `completed`, `cancelled`, or good designs."""
+    out = {}
+    for t in TYPES:
+        vals = []
+        for r in records:
+            if field == "good":
+                vals.append((r.get("by_type", {}).get(t) or {}).get("n", 0) or 0)
+            else:
+                vals.append((r.get(field) or {}).get(t, 0) or 0)
+        out[t] = statistics.fmean(vals) if vals else 0.0
+    return out
+
+
 def draw(runs: dict[str, list[dict]], out: pathlib.Path) -> None:
     present = [(k, label) for k, label in RUNGS if runs.get(k)]
     if not present:
         raise SystemExit("no results found - run ./run_experiments.sh first")
 
-    labels = [label for _, label in present]
-    cost   = [_stat(runs[k], "gpu_hours")   for k, _ in present]
-    qual   = [_stat(runs[k], "best_quality") for k, _ in present]
-    good   = [_stat(runs[k], "good_designs") for k, _ in present]
-    n      = [len(runs[k]) for k, _ in present]
-    goals  = [g for g, _ in (_stat(runs[k], "good_designs") for k, _ in present) if g]
-    goal_n = min(goals) if goals else None
+    labels = [lab for _, lab in present]
+    good = [_stat(runs[k], "good_designs") for k, _ in present]
+    x = list(range(len(present)))
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.6, 5.2))
-    x = range(len(present))
+    fig, axes = plt.subplots(1, 3, figsize=(15.5, 5.4))
+    ax1, ax2, ax3 = axes
+
+    # ── what came back ───────────────────────────────────────────────────────
+    means = [m or 0.0 for m, _ in good]
+    errs = [s for _, s in good]
     colors = [BASE] + [ADDED] * (len(present) - 1)
-
-    # ── price ────────────────────────────────────────────────────────────────
-    means = [m or 0.0 for m, _ in cost]
-    errs  = [s for _, s in cost]
     ax1.bar(x, means, yerr=errs, width=0.6, color=colors, zorder=3,
             error_kw=dict(ecolor=MUTED, lw=1, capsize=4))
-    base = means[0] or None
-    for i, (m, s) in enumerate(cost):
-        if m is None:
-            continue
-        note = f"{m:,.3f}"
-        if base and i and base > 0:
-            note += f"\n{m / base:.2f}x" if m else ""
-        ax1.text(i, m + (max(means) * 0.02) + (s or 0), note, ha="center",
-                 va="bottom", fontsize=8.5, color=TEXT, fontweight="bold")
-    ax1.set_xticks(list(x), labels, rotation=18, ha="right")
-    ax1.set_ylabel("gpu-hours")
-    ax1.set_ylim(0, max(m + e for m, e in zip(means, errs)) * 1.22)
+    for i, (m, s) in enumerate(good):
+        if m is not None:
+            ax1.text(i, m + (s or 0) + max(means) * 0.025, f"{m:.0f}", ha="center",
+                     va="bottom", fontsize=9, color=TEXT, fontweight="bold")
+    # The additive prediction for the combined arm: if the two capabilities
+    # merely stacked, `both` would land here. Above it, they amplify.
+    keys = [k for k, _ in present]
+    if {"none", "controller", "scheduler", "both"} <= set(keys):
+        base = means[keys.index("none")]
+        additive = (base + (means[keys.index("controller")] - base)
+                    + (means[keys.index("scheduler")] - base))
+        i = keys.index("both")
+        ax1.hlines(additive, i - 0.42, i + 0.42, color=TEXT, lw=1.6,
+                   linestyle=(0, (4, 3)), zorder=5)
+        ax1.annotate(f"if they merely added up: {additive:.0f}",
+                     xy=(i, additive), xytext=(0, -14),
+                     textcoords="offset points", ha="center", va="top",
+                     fontsize=8.5, color=TEXT)
+    ax1.set_xticks(x, labels)
+    ax1.set_ylabel("good designs returned")
+    ax1.set_ylim(0, max(m + e for m, e in zip(means, errs)) * 1.3)
     _clean(ax1)
-    ax1.set_title("What the campaign cost", loc="left", fontweight="bold", pad=22)
-    ax1.text(0, 1.015, f"mean of {min(n)}-{max(n)} repeats, one standard deviation",
+    ax1.set_title("What came back", loc="left", fontweight="bold", pad=24)
+    ax1.text(0, 1.015, "same budget in every arm; mean of the repeats, 1 s.d.",
              transform=ax1.transAxes, color=MUTED, fontsize=8.5, va="bottom")
 
-    # ── product ──────────────────────────────────────────────────────────────
-    qmeans = [m or 0.0 for m, _ in qual]
-    qerrs  = [s for _, s in qual]
-    ax2.bar(x, qmeans, yerr=qerrs, width=0.6, color=colors, zorder=3,
-            error_kw=dict(ecolor=MUTED, lw=1, capsize=4))
-    for i, ((m, s), (g, _)) in enumerate(zip(qual, good)):
-        if m is None:
-            continue
-        ax2.text(i, m + 0.02 + (s or 0),
-                 f"{m:.3f}" + (f"\n{g:.0f} good" if g is not None else ""),
-                 ha="center", va="bottom", fontsize=8.5, color=TEXT, fontweight="bold")
-    ax2.set_xticks(list(x), labels, rotation=18, ha="right")
-    ax2.set_ylabel("best design quality")
-    ax2.set_ylim(0, max(1.0, max(m + e for m, e in zip(qmeans, qerrs)) * 1.25))
-    # The goal the campaign was asked for: a rung only counts if it got there.
-    if goal_n:
-        ax2.axhline(0, color=MUTED, lw=0)  # keep the y-range as set
-        ax2.text(len(present) - 0.5, ax2.get_ylim()[1] * 0.96,
-                 f"every rung delivered its {goal_n:.0f} good designs",
-                 ha="right", va="top", fontsize=8.5, color=MUTED)
-    _clean(ax2)
-    ax2.set_title("What it came back with", loc="left", fontweight="bold", pad=22)
-    ax2.text(0, 1.015,
-             "0 is exactly at the objectives' bars, 1 is perfect - a pass mark, not a ranking",
-             transform=ax2.transAxes, color=MUTED, fontsize=8.5, va="bottom")
+    # ── where the budget went, and what was killed ───────────────────────────
+    for ax, field, title, sub in (
+        (ax2, "completed", "Where the budget went",
+         "workflows run, by type - the controller's savings are re-spent HERE"),
+        (ax3, "cancelled", "What the controller killed",
+         "workflows cancelled, by type"),
+    ):
+        bottoms = [0.0] * len(present)
+        for t, colour in TYPES.items():
+            vals = [_by_type(runs[k], field)[t] for k, _ in present]
+            ax.bar(x, vals, width=0.6, bottom=bottoms, color=colour, zorder=3,
+                   label=t.replace("_", " "), edgecolor="white", linewidth=1.5)
+            for i, v in enumerate(vals):
+                if v >= 1.0:
+                    ax.text(i, bottoms[i] + v / 2, f"{v:.0f}", ha="center",
+                            va="center", fontsize=8.5, color="white",
+                            fontweight="bold")
+            bottoms = [b + v for b, v in zip(bottoms, vals)]
+        ax.set_xticks(x, labels)
+        ax.set_ylabel("workflows")
+        ax.set_ylim(0, max(bottoms) * 1.22 if max(bottoms) else 1)
+        ax.legend(loc="upper left", fontsize=8.5)
+        _clean(ax)
+        ax.set_title(title, loc="left", fontweight="bold", pad=24)
+        ax.text(0, 1.015, sub, transform=ax.transAxes, color=MUTED,
+                fontsize=8.5, va="bottom")
 
-    fig.suptitle("What each AuCaM capability adds to an IMPRESS-A campaign",
-                 x=0.006, ha="left", fontsize=13, fontweight="bold")
-    fig.text(0.006, 0.935,
-             "Each rung is the one before it plus one capability. Mock tools: these are "
-             "behaviours, not measurements - see README.",
+    fig.suptitle("Two AuCaM capabilities on an IMPRESS-A campaign, at a fixed budget",
+                 x=0.005, ha="left", fontsize=13, fontweight="bold")
+    fig.text(0.005, 0.925,
+             "Mock tools: these are behaviours, not measurements - see README.",
              ha="left", fontsize=8.5, color=MUTED)
-    fig.tight_layout(rect=[0, 0.01, 1, 0.9])
+    fig.tight_layout(rect=[0, 0.01, 1, 0.88])
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=160)
     print(f"wrote {out}")
 
-    print(f"\n{'rung':<22}{'gpu-hours':>14}{'best quality':>16}{'good':>8}{'n':>4}")
-    for (k, label), (c, cs), (q, _), (g, _), count in zip(present, cost, qual, good, n):
-        print(f"{label:<22}{(f'{c:.3f}' if c is not None else 'n/a'):>14}"
-              f"{(f'{q:.3f}' if q is not None else 'n/a'):>16}"
-              f"{(f'{g:.0f}' if g is not None else '-'):>8}{count:>4}")
+    print(f"\n{'arm':<30}{'designs':>10}{'runs':>7}{'cancelled':>11}   by type (run/good)")
+    for (k, label), (m, sd) in zip(present, good):
+        comp, canc, g = (_by_type(runs[k], f) for f in ("completed", "cancelled", "good"))
+        detail = "  ".join(f"{t[:4]}={comp[t]:.0f}/{g[t]:.0f}" for t in TYPES)
+        print(f"{label.replace(chr(10), ' ')[:29]:<30}{(f'{m:.1f}' if m else '-'):>10}"
+              f"{sum(comp.values()):>7.0f}{sum(canc.values()):>11.0f}   {detail}")
 
 
 def main() -> int:
