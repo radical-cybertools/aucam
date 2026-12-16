@@ -71,6 +71,19 @@ args=(--multi-arm --goal-n "$GOAL_N" --budget-gpu-hours "$BUDGET"
 [ -n "$WF_LIMIT" ] && args+=(--wf-gpu-limit "$WF_LIMIT")
 [ -n "$SPECS_DIR" ] && args+=(--specs-dir "$SPECS_DIR")
 
+# Print what this sweep is actually using. An exported IMPRESS_A_MOCK_SPREAD
+# from an earlier shell overrides the default above silently, and two sweeps
+# that look differently configured then return bit-identical numbers.
+cat <<CFG
+configuration
+  specs        ${SPECS_DIR:-<impress default>}
+  repeats      $REPEATS
+  budget       $BUDGET gpu-hours per arm
+  wf limit     ${WF_LIMIT:-<config default>}
+  policy every $POLICY_INTERVAL s
+  mock spread  $IMPRESS_A_MOCK_SPREAD
+CFG
+
 run() {  # run RUNG REPEAT
     local rung=$1 i=$2
     local tag="${rung}-r${i}"
