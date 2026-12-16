@@ -117,11 +117,11 @@ DEFAULT_QUALITY_BAR = 0.05
 LADDER: dict[str, dict] = {
     "none":       dict(policy="even",   prune=False, adapt=0.0, cost_aware=False,
                        goal=False, per_wf=True, learn=False),
-    "controller": dict(policy="even",   prune=True,  adapt=1.5, cost_aware=False,
+    "controller": dict(policy="even",   prune=True,  adapt=1.0, cost_aware=False,
                        goal=False, per_wf=True, learn=False),
     "scheduler":  dict(policy="bandit", prune=False, adapt=0.0, cost_aware=True,
                        goal=False, per_wf=True, learn=False),
-    "both":       dict(policy="bandit", prune=True,  adapt=1.5, cost_aware=True,
+    "both":       dict(policy="bandit", prune=True,  adapt=1.0, cost_aware=True,
                        goal=False, per_wf=True, learn=False),
 }
 #: `learn` is off everywhere: cost learning shrinks a type's limit until it

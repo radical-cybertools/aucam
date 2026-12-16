@@ -152,15 +152,32 @@ class QualityController(MultiArmController):
             )
         return run
 
+    def _relative(self, fraction: float, fallback: float) -> float:
+        """A threshold as a fraction of what a design actually costs.
+
+        The absolute figures these replace were set when a run cost 0.06
+        gpu-hours; the rebuild made runs 2.5x cheaper and nobody re-derived
+        them, so `no_design` at 0.018 was cancelling a doomed run with a
+        QUARTER of its cost left -- too late to free anything worth having.
+        A fraction of the measured reference cannot go stale that way, and it
+        is the same argument this controller makes against IMPRESS's fixed
+        `stagnation_limit`: a number set before the campaign ran cannot know
+        what a run costs.
+        """
+        reference = self._reference_cost()
+        return fraction * reference if reference else fallback
+
     def _stop_reason(self, wf_type: str, run: dict, spent: float, share: float) -> str | None:
         best = run["best"]
         if best is not None and best >= self._bar:
             return f"reached the bar (quality {best:.2f})"
         if best is None:
-            if spent >= self._no_design:
-                return f"no design after {spent:.3f} {DIM}"
+            limit = self._relative(0.5, self._no_design)
+            if spent >= limit:
+                return f"no design after {spent:.3f} {DIM} (limit {limit:.3f})"
             return None
-        if spent - run["at"] >= self._patience:
+        patience = self._relative(0.5, self._patience)
+        if spent - run["at"] >= patience:
             return f"no improvement for {spent - run['at']:.3f} {DIM} (quality {best:.2f})"
         typical = self._good[wf_type]
         if typical:
