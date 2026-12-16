@@ -26,11 +26,10 @@ import matplotlib.pyplot as plt
 
 #: The ladder, in order, with what each rung adds.
 RUNGS = [
-    ("none",   "IMPRESS-A alone"),
-    ("goal",   "+ campaign goal"),
-    ("prune",  "+ prune runs"),
-    ("steer",  "+ steer by reward"),
-    ("budget", "+ budget-aware"),
+    ("none",     "IMPRESS-A alone"),
+    ("prune",    "+ prune flat runs"),
+    ("steer",    "+ steer away from types that don't pay"),
+    ("allocate", "+ allocate by measured yield"),
 ]
 
 BASE  = "#257de0"   # categorical slot 1
