@@ -31,7 +31,7 @@ see in a campaign's log or summary.
 Not: internal refactors, tests, CI, docs. Splitting a 3,000-line module is a
 line under `### Internal` at most.
 
-Write the entry under `## Unreleased`, in the subsection it belongs to, and
+Write the entry under `## [Unreleased]`, in the subsection it belongs to, and
 describe the **final behaviour** — not the path taken to it. If a later
 commit changes something already listed under `Unreleased`, rewrite that
 bullet rather than appending to it: a user upgrading never saw the
@@ -39,14 +39,24 @@ intermediate state.
 
 ## Cutting a release
 
-1. Rename `## Unreleased` to `## <version> — <date>` and add a fresh, empty
-   `## Unreleased` above it.
+Versions follow [Semantic Versioning](https://semver.org/): new features raise
+the minor version, fixes alone raise the patch version. Before 1.0.0, a minor
+version may also contain breaking changes; the changelog lists them.
+
+`devel` is the development branch and `main` holds the releases. A release is
+prepared on a branch `release/<version>`, created from `devel`.
+
+1. Set the version in `pyproject.toml`. In `CHANGELOG.md`, rename
+   `## [Unreleased]` to `## [<version>] <date>` and add a fresh, empty
+   `## [Unreleased]` above it.
 2. Collapse entries that describe something introduced *and then changed*
    within that release into their final form.
 3. Merge the `Changed — ...` subsections into `Added` / `Changed` / `Fixed` /
    `Removed`.
 4. Run the checks that CI cannot (below) before tagging.
-5. Tag it and publish the tag as a GitHub release, with that changelog
+5. Open a pull request from the release branch into `main` and merge it. This
+   also publishes the documentation site.
+6. Tag the merge commit and publish the tag as a GitHub release, with that changelog
    section as the release notes:
 
    ```bash
@@ -54,11 +64,15 @@ intermediate state.
    git push origin v<version>
    ```
 
-6. Build from a clean checkout of the tag and upload to PyPI:
+7. Build from a clean checkout of the tag and upload to PyPI:
 
    ```bash
    python -m build && twine check dist/* && twine upload dist/*
    ```
+
+8. Merge the release back into `devel` through a temporary branch. Never use
+   `main` itself as the source of a pull request: GitHub deletes the source
+   branch after the merge.
 
 PyPI accepts no dependency given as a URL, even inside an extra (the upload
 fails with `Can't have direct dependency`, and `twine check` does not catch
@@ -70,8 +84,10 @@ development history; the changelog does not need to repeat it.
 ## Checks
 
 ```bash
-ruff check .                 # must report, not fix (no `fix = true`)
-ruff format --check .
+pip install ".[dev,docs]"
+pre-commit install           # once per clone: run the checks on each commit
+pre-commit run --all-files   # ruff, typos, secrets, workflow files
+mkdocs build --strict        # the documentation site
 pytest -m "not integration and not gpu and not slow" -q
 pytest -m "slow and not integration and not gpu" -q
 ```

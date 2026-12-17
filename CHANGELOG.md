@@ -1,8 +1,14 @@
 # Changelog
 
-## Unreleased
+## [Unreleased]
 
-## 0.2.0 — 2026-12-16
+### Added
+
+- `aucam.__version__`.
+- A documentation site, with an installation page, a quick start and an API
+  reference: https://radical-cybertools.github.io/aucam/
+
+## [0.2.0] 2026-12-16
 
 ### Added
 
@@ -40,7 +46,7 @@
   `campaign_idle`, and the host was never told. A host that passes `False` and
   has no handler gets the system default, as for any other code.
 
-## 0.1.0 — 2026-12-02
+## [0.1.0] 2026-12-02
 
 No public names, parameters or fields were removed or renamed; everything new
 has a default. The behaviour changes below can still affect existing code.

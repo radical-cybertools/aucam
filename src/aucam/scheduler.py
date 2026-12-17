@@ -96,7 +96,7 @@ class SizingContext:
     learned_resources — mean peak CPUs / GPUs in use at once of successful runs
                    of this type, once at least 3 have finished (empty before).
     by_type      — per workflow type: finished counts, spending, cost per
-                   completed workflow, mean score (as obs["budget"]["by_type"]).
+                   completed workflow, mean score (as ``obs["budget"]["by_type"]``).
     requested    — the request's own exact amounts (the controller's intent for
                    this workflow); None: treat ``proposal`` as requested.
     start        — the type's starting values (WorkflowConfig.spending_limit /

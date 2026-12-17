@@ -1,5 +1,8 @@
 """AuCaM — Autonomous Campaign Manager."""
 
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _pkg_version
+
 from .adr import ADRController, ADRSchedulingPolicy
 from .budget import BudgetAllocator
 from .checkpoint import CampaignCheckpoint, checkpoint_path, read_checkpoint, write_checkpoint
@@ -48,6 +51,11 @@ from .types import (
     WorkflowResult,
     WorkflowStatus,
 )
+
+try:
+    __version__ = _pkg_version("aucam")
+except PackageNotFoundError:  # uninstalled source tree
+    __version__ = "0.0.0.dev0"
 
 __all__ = [
     "BlockProfiler",
