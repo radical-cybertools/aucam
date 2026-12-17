@@ -339,6 +339,29 @@ pip install --quiet "openmm[cuda13]" mdtraj
 # -- which is exactly why this script has to.
 pip install --quiet botorch
 
+# pymbar: the free-energy estimator `abfe_label` runs over its lambda windows
+# (the user's decision, 2026-12-16, S4). PINNED, beside ASYNCFLOW_VERSION and
+# RHAPSODY_VERSION above and for the same reason: a rebuild must be
+# reproducible and the decision must be in the diff rather than in whatever
+# the index happened to serve.
+#
+# WHY A PIN AND NOT AN IN-REPO UWHAM: a second implementation of MBAR would be
+# a second answer to compare against the first, and the dependency cost does
+# not survive measurement. Checked against the live VE before taking it --
+# `pip install --dry-run` resolves 4.0.3 pulling exactly ONE new package,
+# `numexpr`; numpy and scipy are already installed and satisfy it, and
+# jax/jaxlib are an extra that is NOT pulled.
+#
+# CON-4 is untouched: `asteer` still declares no runtime dependencies. This is
+# IMPRESS's dependency, and IMPRESS already imports numpy, scipy and OpenMM.
+#
+# The version is read back from the package at run time, never copied from
+# here: `abfe.estimate._pymbar_version` records what actually loaded, so this
+# pin and the live VE cannot silently disagree (criterion D-4).
+PYMBAR_VERSION="${PYMBAR_VERSION:-4.0.3}"
+export PYMBAR_VERSION
+pip install --quiet "pymbar==${PYMBAR_VERSION}"
+
 # pytest-asyncio, so this VE can run the suites it is the interpreter for.
 #
 # `impress-a` declares it under the `dev` extra and this script installs
