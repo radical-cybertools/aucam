@@ -61,10 +61,16 @@ ends. Anything AuCaM saves is saved on top of that.
 Best design quality is 0.78–0.82 in every arm, so nothing here is bought by
 lowering the bar.
 
-**The two capabilities amplify each other.** If they merely added up, `both`
-would return 47.7. It returns 56.6 — an interaction of **+8.9 (t = 5.8)**.
-Cancellation is worth **+2.3 designs alone and +11.2 beside the scheduler**:
-nearly five times more valuable in combination.
+**The two capabilities amplify each other.** Each is worth something on its
+own: the controller +2.3 designs, the scheduler +13.5. If those simply added
+up, `both` would return 31.9 + 2.3 + 13.5 = **47.7**. It returns **56.6** —
+nearly nine designs more than the sum of its parts, and far outside the
+run-to-run spread (t = 5.8).
+
+Read it from the controller's side and it is starker. Adaptive cancellation is
+worth **+2.3** designs alone (34.3 − 31.9), and **+11.2** when the scheduler is
+there too (56.6 − 45.4) — **about five times more valuable in combination than
+by itself.**
 
 The middle panel of the figure is why. The controller frees budget, but on its
 own it hands that budget back to the same even split — a third of it returns to
