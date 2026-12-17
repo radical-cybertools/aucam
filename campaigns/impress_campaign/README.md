@@ -72,8 +72,8 @@ lowering the bar.
 **The two capabilities amplify each other.** Each is worth something on its
 own: the controller +2.3 designs, the scheduler +13.5. If those simply added
 up, `both` would return 31.9 + 2.3 + 13.5 = **47.7**. It returns **56.6** —
-nearly nine designs more than the sum of its parts, and nearly six
-noise-widths clear of it (t = 5.8).
+nearly nine designs more than the sum of its parts. That gap is six times its
+own uncertainty, so it is not an artefact of the repeats.
 
 Read it from the controller's side and it is starker. Adaptive cancellation is
 worth **+2.3** designs alone (34.3 − 31.9), and **+11.2** when the scheduler is
