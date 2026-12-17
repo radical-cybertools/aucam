@@ -101,22 +101,22 @@ markdown_extensions:
       emoji_generator: !!python/name:material.extensions.emoji.to_svg
 
 nav:
-  - Home:
-      - Overview: index.md
-      - Installation: getting-started/installation.md
-      - Quick Start: getting-started/quick-start.md
-      - Demo Campaign: demo-campaign-guide.md
-      - Issues (GitHub): https://github.com/radical-cybertools/aucam/issues
-  - Guides:
-      - Campaign Developer Guide: campaign-developer-guide.md
-      - Budgets and Spending: budget.md
-      - Capabilities: cm-advantages.md
-  - Development:
-      - Architecture: architecture-overview.md
-      - Code Walkthrough: code-walkthrough.md
-      - Contributing: contributing.md
+  - Get Started:
+      - Introduction: index.md
+      - Installation: installation.md
+      - Quick Start: quickstart.md
+      - Concepts: concepts.md
+  - User Guide:
+      - Workflows: workflows.md
+      - Controlling a Campaign: controller.md
+      - Scheduling: scheduling.md
+      - Budgets: budget.md
+      - Running Campaigns: running.md
+  - Reference:
+      - Configuration: reference.md
+      - API: api/
+  - Contributing: contributing.md
   - Changelog: changelog.md
-  - API Reference: api/
 
 plugins:
   - search

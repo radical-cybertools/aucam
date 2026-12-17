@@ -115,7 +115,7 @@ jobs:
           changed() { git diff --name-only "${base}" HEAD | grep -qx "$1"; }
           if changed tests/data/api_snapshot.json && ! changed CHANGELOG.md; then
             echo "::error::tests/data/api_snapshot.json changed but CHANGELOG.md did not"
-            echo "The public API changed: add an entry under '## Unreleased' and say"
+            echo "The public API changed: add an entry under '## [Unreleased]' and say"
             echo "in the commit message what changed for users (see CONTRIBUTING.md)."
             exit 1
           fi

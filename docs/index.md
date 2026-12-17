@@ -1,35 +1,41 @@
-# AuCaM
+# AuCaM — Autonomous Campaign Manager
 
-**Autonomous Campaign Manager**
+**AuCaM** runs scientific campaigns on HPC and in self-driving labs: one goal,
+one budget, every decision made from live results.
 
-AuCaM runs a scientific campaign on HPC: many workflows at once, sharing one
-allocation and one budget, toward one goal. You describe the workflows, the
-decision logic and the limits. AuCaM launches, watches and steers the workflows
-from their live results, and returns what was found and what it cost.
+A campaign is many runs at once, sharing one allocation toward one goal. Across
+those runs, something must keep deciding where the next resources go, when a
+result is good enough, when to stop spending on a direction, and what to try
+next. AuCaM is that layer, written once and reused by every campaign.
 
-## What it does
+- **Resources where they are needed most** — a scheduling policy directs the
+  allocation run after run, instead of a split fixed at the start.
+- **Steering from live results** — a run is ended as soon as it is good enough,
+  and cancelled as soon as it clearly will not be.
+- **One budget** — every run counts against one campaign limit, in whatever
+  units the campaign spends: CPU-hours, GPU-hours, robot time, tokens.
+- **Goal in, outcome out** — state the goal and the limits once; get back what
+  was found and what it cost.
 
-- **Directs resources**: a scheduling policy decides which workflow type runs
-  next, and how much each workflow gets.
-- **Steers running workflows**: workflows report scores while they run. A
-  controller ends those that are good enough and cancels those that will not be.
-- **Keeps one budget**: every workflow's spending counts against one campaign
-  limit, in the units the campaign uses, such as node-hours or tokens.
-- **Ends on a goal**: the campaign stops when its goal is met or its budget is
-  spent.
+## Where AuCaM fits
 
-A workflow is any code that runs and, to be steered, reports a score: a Python
-function or a command-line program in any language.
+AuCaM owns the middle of three loops:
+
+- **Run loop** — inside one workflow: a simulation, an active learner or an
+  agentic designer decides what that run does next.
+- **Campaign loop** — AuCaM launches, cancels, sizes and stops the runs of one
+  campaign, from their live reports and the budget left.
+- **Discovery loop** — a researcher, a script or an agent reads the campaign's
+  outcome and proposes the next one.
 
 ![AuCaM as the middle layer of the agent stack](figures/aucam-agents-schematic.png)
 
-## Where to go next
+AuCaM builds on two other RADICAL-Cybertools:
+[AsyncFlow](https://radical-cybertools.github.io/radical.asyncflow/) runs each
+workflow, and [RHAPSODY](https://radical-cybertools.github.io/rhapsody/) places
+its tasks on the allocation.
 
-- [Installation](getting-started/installation.md)
-- [Quick start](getting-started/quick-start.md): a small campaign on a laptop
-- [Demo campaign](demo-campaign-guide.md): one file that uses every part of the API
-- [Campaign developer guide](campaign-developer-guide.md): write your own campaign
-- [Architecture overview](architecture-overview.md): how the parts fit together
+## Next
 
-AuCaM builds on [AsyncFlow](https://radical-cybertools.github.io/radical.asyncflow/)
-and [RHAPSODY](https://radical-cybertools.github.io/rhapsody/).
+- [Installation](installation.md) and [Quick start](quickstart.md)
+- [Concepts](concepts.md) — how the parts fit together, and why

@@ -1,7 +1,7 @@
 # HPC demo campaign (`demo-campaign`)
 
-The same synthetic campaign as the [demo campaign
-guide](../../docs/demo-campaign-guide.md), set up the way a real one runs on
+The same synthetic campaign as the [demo
+campaign](../demo_campaign/README.md), set up the way a real one runs on
 a cluster: configuration in YAML rather than flags, Dragon as the execution
 engine, telemetry on, a command-line workflow beside the Python ones, and a
 SLURM script that submits it. It is the campaign to copy when writing your
@@ -96,9 +96,7 @@ missing directory fails the job with nothing written anywhere.
 
 ## Figures
 
-`figures/` redraws the pictures in the docs from real runs
-(`doc_figures.py`, `run_impact.py`, `gen_impact_fig.py`); see [the capability
-demo](../../docs/cm-advantages.md).
+`figures/doc_figures.py` redraws the pictures in the docs from real runs.
 
 ## Reading order
 

@@ -9,6 +9,7 @@ description = "AuCaM — Autonomous Campaign Manager for concurrent HPC scientif
 
 authors = [
     {name = "Mariya Goliyad", email = "mg2347@soe.rutgers.edu"},
+    {name = "RADICAL Lab"},
 ]
 maintainers = [
     {name = "Mariya Goliyad", email = "mg2347@soe.rutgers.edu"},
@@ -26,6 +27,7 @@ keywords = [
     "scientific-computing",
 ]
 classifiers = [
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
@@ -75,7 +77,7 @@ telemetry = [
     "rhapsody-py[telemetry]>=0.2.0",
 ]
 
-# Plotting — doc figures and capability demo visualization
+# Plotting — doc and campaign figures
 plotting = [
     "matplotlib>=3.7.0",
 ]
@@ -104,7 +106,7 @@ dev = [
 
 [tool.setuptools]
 # src layout: the directory is not part of the import path, so the packages
-# are imported as `aucam` and `aucam_client` (M3).
+# are imported as `aucam` and `aucam_client`.
 package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
@@ -132,7 +134,7 @@ indent-style = "space"
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests"]
-# so `pytest` works against the checkout, installed or not (src layout, M3)
+# so `pytest` works against the checkout, installed or not (src layout)
 pythonpath = ["src"]
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"

@@ -1,12 +1,18 @@
 # Changelog
 
+All notable changes to AuCaM are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
 ## [Unreleased]
 
 ### Added
 
 - `aucam.__version__`.
-- A documentation site, with an installation page, a quick start and an API
-  reference: https://radical-cybertools.github.io/aucam/
+- A documentation site, with an API reference:
+  https://radical-cybertools.github.io/aucam/. It replaces the Markdown guides
+  in `docs/`.
+- Links and classifiers on the PyPI page.
 
 ## [0.2.0] 2026-12-16
 
@@ -104,7 +110,7 @@ has a default. The behaviour changes below can still affect existing code.
 
 ### Changed
 
-- **The packages are imported as `aucam` and `aucam_client`** (M3), not
+- **The packages are imported as `aucam` and `aucam_client`**, not
   `src.aucam` and `src.aucam_client`. They still live under `src/`, which is
   now a source directory rather than a package of its own, so a project with
   its own `src/` no longer collides with AuCaM's. For callers: drop the
@@ -114,7 +120,7 @@ has a default. The behaviour changes below can still affect existing code.
   before. Nothing else about the public API changed, and the API snapshot
   records the new annotation paths.
 - Everything AuCaM needs from AsyncFlow's telemetry now goes through public
-  API (M2): the manager that `start_telemetry()` returns, its `session_id`
+  API: the manager that `start_telemetry()` returns, its `session_id`
   and `emit()` with RHAPSODY's own event classes, and
   `WorkflowEngine.backend.name`. One private read is left -- the raw event
   log, which has no public accessor -- in a single place.
