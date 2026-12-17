@@ -23,13 +23,18 @@ import statistics
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.patches import Patch
 
 #: The ladder, in order, with what each rung adds.
+#: Labels name the CONTROLLER setting only; the scheduling policy is carried by
+#: colour (see `colors` in draw), which keeps six labels from colliding.
 RUNGS = [
-    ("none",       "IMPRESS-A\nalone"),
-    ("controller", "+ smart\ncontroller"),
-    ("scheduler",  "+ smart\nscheduler"),
-    ("both",       "both"),
+    ("none",        "no\ncontroller"),
+    ("cancel",      "cancel"),
+    ("controller",  "cancel\n+ finish"),
+    ("scheduler",   "no\ncontroller"),
+    ("both_cancel", "cancel"),
+    ("both",        "cancel\n+ finish"),
 ]
 
 BASE  = "#257de0"   # categorical slot 1
@@ -41,7 +46,7 @@ TEXT, MUTED, GRID, AXIS = "#191919", "#666666", "#ededed", "#d4d4d4"
 
 plt.rcParams.update({
     "figure.facecolor": "white", "axes.facecolor": "white",
-    "font.size": 9, "font.family": "DejaVu Sans",
+    "font.size": 8.5, "font.family": "DejaVu Sans",
     "axes.edgecolor": AXIS, "text.color": TEXT,
     "xtick.color": MUTED, "ytick.color": MUTED,
     "axes.titlesize": 10.5, "legend.frameon": False,
@@ -100,39 +105,33 @@ def draw(runs: dict[str, list[dict]], out: pathlib.Path) -> None:
     good = [_stat(runs[k], "good_designs") for k, _ in present]
     x = list(range(len(present)))
 
-    fig, axes = plt.subplots(1, 3, figsize=(15.5, 5.4))
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5.6))
     ax1, ax2, ax3 = axes
 
     # ── what came back ───────────────────────────────────────────────────────
     means = [m or 0.0 for m, _ in good]
     errs = [s for _, s in good]
-    colors = [BASE] + [ADDED] * (len(present) - 1)
+    # Coloured by SCHEDULING POLICY, not by "baseline vs addition": the result
+    # is that the three bandit arms stand well above the three even-split ones
+    # and the controller setting moves nothing within either group.
+    _bandit = {"scheduler", "both_cancel", "both"}
+    colors = [ADDED if k in _bandit else BASE for k, _ in present]
     ax1.bar(x, means, yerr=errs, width=0.6, color=colors, zorder=3,
             error_kw=dict(ecolor=MUTED, lw=1, capsize=4))
     for i, (m, s) in enumerate(good):
         if m is not None:
             ax1.text(i, m + (s or 0) + max(means) * 0.025, f"{m:.0f}", ha="center",
                      va="bottom", fontsize=9, color=TEXT, fontweight="bold")
-    # The additive prediction for the combined arm: if the two capabilities
-    # merely stacked, `both` would land here. Above it, they amplify.
-    keys = [k for k, _ in present]
-    if {"none", "controller", "scheduler", "both"} <= set(keys):
-        base = means[keys.index("none")]
-        additive = (base + (means[keys.index("controller")] - base)
-                    + (means[keys.index("scheduler")] - base))
-        i = keys.index("both")
-        ax1.hlines(additive, i - 0.42, i + 0.42, color=TEXT, lw=1.6,
-                   linestyle=(0, (4, 3)), zorder=5)
-        ax1.annotate(f"if they merely added up: {additive:.0f}",
-                     xy=(i, additive), xytext=(0, -14),
-                     textcoords="offset points", ha="center", va="top",
-                     fontsize=8.5, color=TEXT)
     ax1.set_xticks(x, labels)
     ax1.set_ylabel("good designs returned")
     ax1.set_ylim(0, max(m + e for m, e in zip(means, errs)) * 1.3)
     _clean(ax1)
     ax1.set_title("What came back", loc="left", fontweight="bold", pad=24)
-    ax1.text(0, 1.015, "same budget in every arm; mean of the repeats, 1 s.d.",
+    ax1.legend(handles=[Patch(facecolor=BASE, label="even split"),
+                        Patch(facecolor=ADDED, label="bandit scheduler")],
+               loc="upper left", fontsize=8.5, labelcolor=TEXT)
+    ax1.text(0, 1.015,
+             "same budget in every arm; mean of the repeats, 1 s.d.",
              transform=ax1.transAxes, color=MUTED, fontsize=8.5, va="bottom")
 
     # ── where the budget went, and what was killed ───────────────────────────
@@ -172,11 +171,16 @@ def draw(runs: dict[str, list[dict]], out: pathlib.Path) -> None:
     fig.savefig(out, dpi=160)
     print(f"wrote {out}")
 
-    print(f"\n{'arm':<30}{'designs':>10}{'runs':>7}{'cancelled':>11}   by type (run/good)")
+    print(f"\n{'arm':<30}{'designs':>10}{'runs':>7}{'cancelled':>11}   by type (runs/designs)")
     for (k, label), (m, sd) in zip(present, good):
         comp, canc, g = (_by_type(runs[k], f) for f in ("completed", "cancelled", "good"))
         detail = "  ".join(f"{t[:4]}={comp[t]:.0f}/{g[t]:.0f}" for t in TYPES)
-        print(f"{label.replace(chr(10), ' ')[:29]:<30}{(f'{m:.1f}' if m else '-'):>10}"
+        # Prefix the scheduling policy: the label names only the controller
+        # setting (colour carries the policy in the figure), so without this the
+        # text table prints "no controller" twice and cannot be read.
+        policy = "bandit" if k in ("scheduler", "both_cancel", "both") else "even  "
+        label = f"{policy}  {label.replace(chr(10), ' ')}"
+        print(f"{label[:29]:<30}{(f'{m:.1f}' if m else '-'):>10}"
               f"{sum(comp.values()):>7.0f}{sum(canc.values()):>11.0f}   {detail}")
 
 

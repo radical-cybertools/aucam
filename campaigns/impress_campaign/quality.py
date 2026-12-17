@@ -5,9 +5,10 @@ for as long as it is allowed to, so the controller decides, every policy cycle,
 whether each run is worth its next cycle. The scheduler learns which type
 delivers good designs cheapest (AuCaM's cost-aware bandit).
 
-    design_quality()   — one number per design, from the objectives' bars
-    QualityController  — keeps a run while it pays, stops it when it does not
-    good_design_reward — the bandit's reward: 1 for a good design, else 0
+    satisfying_designs() — the campaign's product: designs that cleared every bar
+    front_margin()       — a composite progress signal, NOT a test that a design exists
+    QualityController    — keeps a run while it pays, stops it when it does not
+    good_design_reward   — the bandit's reward: the fraction of the asked-for front met
 """
 
 from __future__ import annotations
@@ -25,6 +26,12 @@ logger = logging.getLogger(__name__)
 
 DIM = "gpu_hours"
 
+#: A `goal_n` at or above this is the "no campaign goal" sentinel
+#: (`run_campaign.NO_GOAL`), not a target. Rules that divide by "designs still
+#: needed" are meaningless against it and switch themselves off -- see
+#: `_budget_share`.
+NO_GOAL_FLOOR = 10**8
+
 
 def objective_bars(spec_path: str | Path) -> dict[str, float]:
     """Each bounded objective's `min`, read from an IMPRESS spec."""
@@ -32,24 +39,56 @@ def objective_bars(spec_path: str | Path) -> dict[str, float]:
     return {o["name"]: float(o["min"]) for o in spec.get("objectives", []) if "min" in o}
 
 
-def design_quality(best: dict | None, bars: dict[str, float]) -> float | None:
-    """How far a design is above its bars: 0 just at them, 1 perfect, None if no design.
+def satisfying_designs(metrics: dict | None) -> int:
+    """Designs on this run's Pareto front that satisfy EVERY bounded objective.
 
-    Per objective, the margin above its bar as a fraction of the room left above
-    it (these metrics top out at 1.0); the design's quality is its weakest margin,
-    so one poor objective cannot be bought back by a strong one.
+    The campaign's product, and the number the figures count. IMPRESS computes it
+    itself (`CampaignDigest.front_satisfying`, what its own `target_front` counts
+    toward) and it rides along in `metrics`, so nothing here re-derives it.
+
+    This replaces counting one design per run that cleared a bar. A run is allowed
+    to deliver several -- `target_front` is 3 -- and an arm that ends its runs
+    early delivers fewer per run, which is precisely the trade-off the experiment
+    exists to measure. Counting runs hid it.
+    """
+    return int((metrics or {}).get("front_satisfying") or 0)
+
+
+def front_margin(best: dict | None, bars: dict[str, float]) -> float | None:
+    """How far the front's per-objective bests sit above their bars: 0 at them, 1 perfect.
+
+    NOT a design's quality, and never a test that a good design exists.
+
+    `best` is IMPRESS's per-objective extremum taken INDEPENDENTLY across the whole
+    front (`Campaign._digest`), so one front member can supply the best
+    complex_plddt and a different one the best ligand_iptm. The margin below
+    therefore describes a composite that need not correspond to any single design:
+    it can sit above every bar while `front_satisfying` is 0.
+
+    It is kept because it is a smooth, per-cycle signal of whether a run is still
+    improving, which a 0-3 count is too coarse to give. Use it for patience; use
+    `satisfying_designs` for success.
     """
     if not best or any(k not in best for k in bars):
         return None
     return min((best[k] - bar) / (1.0 - bar) for k, bar in bars.items())
 
 
-def good_design_reward(bars: dict[str, float], bar: float):
-    """The bandit's reward for a finished run: 1.0 if it left a good design, else 0.0."""
+def good_design_reward():
+    """The bandit's reward for a finished run: the fraction of the asked-for front it met.
+
+    IMPRESS's own `progress` (`front_satisfying / target_front`), recomputed here
+    from the metrics rather than read off `final_score` so that the reward cannot
+    drift from what the figures count. In [0, 1], which is what UCB1 expects, and
+    it separates a run that delivered three designs from one that delivered one --
+    a distinction "did it clear a bar" threw away.
+    """
 
     def reward(result: WorkflowResult) -> float:
-        q = design_quality((result.final_metrics or {}).get("best"), bars)
-        return 1.0 if q is not None and q >= bar else 0.0
+        metrics = result.final_metrics or {}
+        n = satisfying_designs(metrics)
+        target = int(metrics.get("target_front") or 0)
+        return min(1.0, n / target) if target > 0 else (1.0 if n else 0.0)
 
     return reward
 
@@ -57,9 +96,14 @@ def good_design_reward(bars: dict[str, float], bar: float):
 class QualityController(MultiArmController):
     """Decides, each policy cycle, whether every running design run is worth continuing.
 
-    A run whose design reaches the quality bar is ended with FINISH: it is good,
-    and more cycles add little, so AuCaM counts it as completed. A run is ended
-    with CANCEL, its design kept, when:
+    With `finish_on_deliver` (off by default), a run that has produced a
+    satisfying design is ended with FINISH: it has delivered, and the rule
+    judges that more cycles buy less than a fresh run would. What that forgoes
+    is why it is off: IMPRESS would keep going to `target_front` (3), so
+    finishing at the first design trades designs-per-run for runs-per-budget,
+    and measured over 15 repeats it loses about 2 designs per campaign. Which way that trade falls is
+    the experiment's question, and it is only visible now that the figures count
+    designs rather than runs. A run is ended with CANCEL, its designs kept, when:
 
       * it has no design after `no_design` gpu_hours — nothing to refine;
       * it has not improved for `patience` gpu_hours — it has plateaued;
@@ -81,6 +125,7 @@ class QualityController(MultiArmController):
         no_design: float,
         patience: float,
         stops: bool = True,
+        finish_on_deliver: bool = False,
         adapt: float = 0.0,
         telemetry_path: str | None = None,
         in_flight_per_type: int = 2,
@@ -98,20 +143,36 @@ class QualityController(MultiArmController):
         self._no_design = no_design
         self._patience = patience
         self._stops = stops
+        #: Whether a run that has delivered is ended early (FINISH). Off by
+        #: default: it costs about 2 designs per campaign. See the README.
+        #:
+        #: Separates the controller's two halves. The advertised capability is
+        #: adaptive CANCELLATION -- stop what will not pay. Ending a run that IS
+        #: paying is a different policy, and a costly one: `target_front` is 3,
+        #: so finishing at the first design forgoes the rest. With this False the
+        #: controller only cancels, which is what the README argues for.
+        self._finish_on_deliver = finish_on_deliver
         #: Cancel a run once it has spent this multiple of what a design costs
         #: the campaign's cheapest-performing type. 0 disables it.
         self._adapt = float(adapt)
-        self._runs: dict[str, dict] = {}  # wf_id -> best quality, spend at best, last spend
+        self._runs: dict[str, dict] = {}  # wf_id -> best margin, spend at it, last spend, designs
         self._stopped: set[str] = set()  # runs already ended, so not decided twice
-        self._good: dict[str, list[float]] = {
-            t: [] for t in workflow_types
-        }  # spend per good design
+        #: One entry per DESIGN delivered, holding what that design cost (a run's
+        #: spend split across the designs it returned). `len()` is therefore the
+        #: count of designs and `mean()` the cost of one, which is what
+        #: `_reference_cost` needs; counting runs made a run that returned three
+        #: designs look exactly as productive as one that returned a single design.
+        self._good: dict[str, list[float]] = {t: [] for t in workflow_types}
         self._quality: dict[str, list[float]] = {t: [] for t in workflow_types}
+        #: FINISH/CANCEL verdicts actually issued. Zero, with `stops` on, means
+        #: the controller never saw a workflow in flight -- the policy_interval
+        #: misconfiguration -- and the arm measured nothing. Reported, not guessed.
+        self._decisions = 0
 
     # ── Goal ──────────────────────────────────────────────────────────────────
 
     def results(self) -> int:
-        """Good designs found so far, across every type."""
+        """Designs delivered so far, across every type (not runs that delivered)."""
         return sum(len(v) for v in self._good.values())
 
     # ── The decision ──────────────────────────────────────────────────────────
@@ -126,13 +187,19 @@ class QualityController(MultiArmController):
             if wf_type not in self._types or wf_id in self._stopped:
                 continue
             report = reports.get(wf_id)
-            q = design_quality((report.metrics or {}).get("best") if report else None, self._bars)
+            metrics = (report.metrics or {}) if report else {}
+            q = front_margin(metrics.get("best"), self._bars)
+            n_designs = satisfying_designs(metrics)
             spent = float((spend.get(wf_id) or {}).get(DIM, 0.0))
-            run = self._track(wf_id, wf_type, q, spent)
+            run = self._track(wf_id, wf_type, q, spent, n_designs)
             why = self._stop_reason(wf_type, run, spent, share) if self._stops else None
             if why:
                 self._stopped.add(wf_id)
-                done = run["best"] is not None and run["best"] >= self._bar
+                self._decisions += 1
+                # FINISH means "delivered", CANCEL means "stopped without
+                # delivering", and that must be the same test the figures
+                # count by: a real design, not the composite margin.
+                done = run["n"] >= 1
                 res.decisions[wf_id] = CampaignDecision.FINISH if done else CampaignDecision.CANCEL
                 res.reasons[wf_id] = why
 
@@ -140,15 +207,18 @@ class QualityController(MultiArmController):
         res.terminate = self.is_goal_reached()
         return res
 
-    def _track(self, wf_id: str, wf_type: str, q: float | None, spent: float) -> dict:
-        """Update one run's best quality, and record a new point of its trajectory."""
-        run = self._runs.setdefault(wf_id, {"best": None, "at": 0.0, "last": None})
+    def _track(self, wf_id: str, wf_type: str, q: float | None, spent: float,
+               n_designs: int = 0) -> dict:
+        """Update one run's best margin and design count, and record a trajectory point."""
+        run = self._runs.setdefault(wf_id, {"best": None, "at": 0.0, "last": None, "n": 0})
+        run["n"] = max(run["n"], n_designs)  # the front only grows within a run
         if q is not None and (run["best"] is None or q > run["best"]):
             run["best"], run["at"] = q, spent
         if spent != run["last"]:
             run["last"] = spent
             self.record(
-                {"event": "progress", "wf_id": wf_id, "wf_type": wf_type, DIM: spent, "quality": q}
+                {"event": "progress", "wf_id": wf_id, "wf_type": wf_type, DIM: spent,
+                 "margin": q, "designs": run["n"]}
             )
         return run
 
@@ -169,8 +239,13 @@ class QualityController(MultiArmController):
 
     def _stop_reason(self, wf_type: str, run: dict, spent: float, share: float) -> str | None:
         best = run["best"]
-        if best is not None and best >= self._bar:
-            return f"reached the bar (quality {best:.2f})"
+        if run["n"] >= 1 and self._finish_on_deliver:
+            # A REAL design, counted by IMPRESS itself. The old test here was
+            # `front_margin >= bar`, a composite of per-objective bests taken
+            # across different front members: it could fire while no single
+            # design satisfied every objective, finishing runs that had
+            # delivered nothing and booking each as a good design.
+            return f"delivered {run['n']} design(s)"
         if best is None:
             limit = self._relative(0.5, self._no_design)
             if spent >= limit:
@@ -214,9 +289,17 @@ class QualityController(MultiArmController):
         return min(means) if means else None
 
     def _budget_share(self, budget: dict) -> float:
-        """Budget left ÷ good designs still needed (infinite without a limit)."""
+        """Budget left ÷ designs still needed (infinite without a limit or a goal).
+
+        Without a real goal there is no "still needed": every ladder arm runs at
+        the `NO_GOAL` sentinel, where `goal_n - results()` is ~1e9 and the share
+        collapses to ~2e-9. The rule that compares against it then reads "needs
+        more than nothing", which fires on any run yet to pay for itself. It is
+        switched off instead, so the arms are not silently running a different
+        cancellation policy from the one they document.
+        """
         limit = (budget.get("limits") or {}).get(DIM)
-        if not limit:
+        if not limit or self._goal_n >= NO_GOAL_FLOOR:
             return math.inf
         left = limit - (budget.get("spent") or {}).get(DIM, 0.0)
         return max(0.0, left) / max(1, self._goal_n - self.results())
@@ -229,11 +312,14 @@ class QualityController(MultiArmController):
         if wf_type not in self._types:
             return
         after_goal = self.is_goal_reached()
-        q = design_quality((result.final_metrics or {}).get("best"), self._bars)
+        metrics = result.final_metrics or {}
+        q = front_margin(metrics.get("best"), self._bars)
+        n_designs = satisfying_designs(metrics)
         spent = float((result.spent or {}).get(DIM, 0.0))
-        good = q is not None and q >= self._bar and not after_goal
+        good = n_designs > 0 and not after_goal
         if good:
-            self._good[wf_type].append(spent)
+            # One entry per design, each charged its share of the run's spend.
+            self._good[wf_type].extend([spent / n_designs] * n_designs)
         if q is not None:
             self._quality[wf_type].append(q)
 
@@ -251,11 +337,11 @@ class QualityController(MultiArmController):
         self._runs.pop(wf_id, None)
 
         logger.info(
-            "[CTRL] %s %s  quality=%s  good=%s  spent=%.3f  good designs=%d/%d",
+            "[CTRL] %s %s  margin=%s  designs=%d  spent=%.3f  designs so far=%d/%d",
             wf_id,
             how,
             "—" if q is None else f"{q:.2f}",
-            good,
+            n_designs,
             spent,
             self.results(),
             self._goal_n,
@@ -266,9 +352,12 @@ class QualityController(MultiArmController):
                 "t": self._elapsed(),
                 "wf_id": wf_id,
                 "wf_type": wf_type,
-                "quality": q,
+                "margin": q,
+                "designs": n_designs,
                 "good": good,
-                "progress": 1.0 if good else 0.0,  # the bandit's reward, for figure 2
+                # The bandit's reward, for figure 2: IMPRESS's own progress.
+                "progress": min(1.0, n_designs / t) if (t := int(metrics.get("target_front") or 0))
+                else (1.0 if n_designs else 0.0),
                 "rc": result.returncode,
                 "how": how,
                 "spent": result.spent or {},
@@ -279,7 +368,7 @@ class QualityController(MultiArmController):
     def get_summary(self) -> dict:
         summary = {
             t: {
-                "n": len(self._good[t]),
+                "n": len(self._good[t]),  # DESIGNS delivered by this type, not runs
                 "best_progress": max(self._quality[t]) if self._quality[t] else None,
                 "avg_progress": (
                     sum(self._quality[t]) / len(self._quality[t]) if self._quality[t] else None
@@ -287,6 +376,14 @@ class QualityController(MultiArmController):
             }
             for t in self._types
         }
+        if self._stops and self._decisions == 0:
+            logger.warning(
+                "[CTRL] this arm issued ZERO FINISH/CANCEL decisions: the controller "
+                "never observed a workflow in flight, so its capability was switched "
+                "off in all but name. Check that policy_interval_s is well below a "
+                "workflow's duration before reporting this run."
+            )
+        summary["decisions"] = self._decisions
         if self._tel_fh:
             self._tel_fh.close()
             self._tel_fh = None

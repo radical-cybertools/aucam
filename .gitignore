@@ -65,3 +65,5 @@ campaigns/*/logs/
 campaigns/impress_campaign/specs/
 campaigns/*/results/
 campaigns/*/logs/
+campaigns/*/_prov/
+campaigns/*/summaries/

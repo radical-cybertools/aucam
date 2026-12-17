@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The capability ladder: five campaigns, repeated, then the figure.
+# The 2x2: four campaigns, repeated, then the figure.
 #
 #   ./run_experiments.sh              # 3 repeats of each rung
 #   REPEATS=5 ./run_experiments.sh    # more
@@ -12,10 +12,16 @@
 # campaign manager is involved in the `none` arm beyond launching the runs.
 # Anything a higher rung saves on top of that is a real saving.
 #
-#   none      IMPRESS-A alone, its own stagnation_limit untouched
-#   prune     + AuCaM also cancels flat runs (duplicates stagnation; may be flat)
-#   steer     + the bandit stops launching a type that does not pay
-#   allocate  + budget and concurrency sized from each type's measured yield
+#   none        IMPRESS-A alone, its own stagnation_limit untouched
+#   cancel      + AuCaM cancels a run that is not paying (cancellation ALONE)
+#   controller  + it also ends a run that HAS delivered, forgoing target_front
+#   scheduler   + the bandit stops launching a type that does not pay
+#   both        + both, which is also what says whether they interact
+#
+# Scored on DESIGNS that satisfied every bounded objective (IMPRESS's own
+# `front_satisfying`), summed over runs -- not on runs that produced one. An arm
+# that ends its runs early returns fewer designs per run and more runs per
+# budget; counting runs hid that trade entirely.
 #
 # EVERY rung runs the SAME specs and scores designs the SAME way.  Only whether
 # the controller acts on that score changes.  Compared on gpu-hours spent *and*
@@ -29,14 +35,9 @@ REPEATS="${REPEATS:-3}"
 SPECS_DIR="${SPECS_DIR:-}"
 PY="${PY:-python}"
 
-# UNUSED: the campaign is scored on what it returns for a fixed budget, not on
-# reaching a target, so there is no goal to set. Kept only because
-# run_campaign.py still accepts it.  THIS NUMBER DECIDES WHETHER
-# THE EXPERIMENT MEASURES ANYTHING.  campaign.yaml ships goal_n: 20 and the
-# campaign produces exactly 20 good designs, so the goal is only reached once
-# all the work is done and `+goal` is identical to `none` by construction.  Any
-# value below what the campaign can produce makes the goal bind; at 8 the goal
-# arm costs 0.66 gpu-h against the baseline's 1.74.
+# UNUSED. Every arm runs at the NO_GOAL sentinel: the campaign is scored on what
+# it returns for a fixed budget, so there is no target to reach and nothing here
+# binds. Kept only because run_campaign.py still accepts the flag.
 GOAL_N="${GOAL_N:-8}"
 
 # The allocation every arm gets. The baseline has no campaign goal, so this is
@@ -101,7 +102,7 @@ run() {  # run RUNG REPEAT
         "$PY" - "results/$tag.json" <<'EOF'
 import json, sys
 d = json.load(open(sys.argv[1]))
-print(f"gpu_h={d.get('gpu_hours')}  best={d.get('best_quality')}  "
+print(f"gpu_h={d.get('gpu_hours')}  margin={d.get('best_front_margin')}  "
       f"good={d.get('good_designs')}  exit={d.get('exit')}")
 EOF
     else
@@ -110,8 +111,11 @@ EOF
     fi
 }
 
+# ARMS=cancel adds one arm to an existing sweep (with KEEP_RESULTS=1).
+ARMS="${ARMS:-none cancel controller scheduler both_cancel both}"
+
 for i in $(seq 1 "$REPEATS"); do
-    for rung in none controller scheduler both; do
+    for rung in $ARMS; do
         run "$rung" "$i"
     done
 done

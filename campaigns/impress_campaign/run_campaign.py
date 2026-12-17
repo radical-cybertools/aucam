@@ -62,40 +62,30 @@ logger = logging.getLogger("impress_campaign")
 # ── Campaign spec ──────────────────────────────────────────────────────────────
 
 
-#: The capability ladder.  Each rung is the one below it plus a single AuCaM
-#: capability, so the difference between two adjacent arms is attributable to
-#: the capability that was added and nothing else.
+#: Not a ladder: a 2x2. The two capabilities are switched on independently, so
+#: each one's contribution is a difference of arms AND the pair's interaction is
+#: measurable -- which a ladder, where every rung also carries the ones below it,
+#: cannot give. The arms are `none`, `controller`, `scheduler`, `both`; the
+#: capabilities themselves are described at LADDER below.
 #:
-#:   none    IMPRESS-A alone.  AuCaM launches the runs and does nothing else:
-#:           no campaign goal, no pruning, no steering.  IMPRESS keeps its own
-#:           `target_front` and `stagnation_limit`, so this arm is IMPRESS at
-#:           FULL capability -- anything a higher rung saves is a real saving.
-#:   goal    + a goal that belongs to the campaign: once `goal_n` good designs
-#:           exist ACROSS the runs, the campaign stops and cancels the rest.
-#:           No single IMPRESS run can know another has already succeeded.
-#:   prune   + a per-cycle verdict on every running design: one that has reached
-#:           the bar is ended FINISH (good enough, more cycles buy little), one
-#:           that is not paying is CANCELled.
-#:   steer   + the bandit picks which type to launch next, by reward.
-#:   budget  + that choice is budget-aware: reward per gpu-hour rather than
-#:           reward, so exploration is bounded by what is left to spend.
-#:
-#: `goal_n` is set unreachably high for `none` rather than switched off: the
-#: campaign then ends when the work does, which is what "no campaign goal"
-#: means.
+#: `goal_n` is set unreachably high in every arm rather than switched off: the
+#: campaign then ends when the allocation does, which is what "no campaign goal"
+#: means. Rules that would divide by "designs still needed" detect this sentinel
+#: and switch themselves off (`quality.NO_GOAL_FLOOR`).
 NO_GOAL = 10**9
 
-#: How far above its bars a design must sit to count as good, as a fraction of
-#: the room left above them (`quality.design_quality`: 0 is exactly at the
-#: objectives' own thresholds, 1 is perfect).
+#: Selects the quality experiment, and nothing else.
 #:
-#: Kept SMALL on purpose. A design that clears every declared threshold is good
-#: by the spec's own criterion; the margin is ours, and a large one silently
-#: redefines the experiment. At 0.30 and spread 10 every design cleared its
-#: bars and NONE was counted -- the campaign reported zero designs while
-#: IMPRESS reported a satisfied front, because designs landed 0.23 above the
-#: thresholds rather than 0.30. The margin exists only so a reading sitting
-#: exactly on a threshold is not counted as a success.
+#: Despite the name, it is not a bar on quality and nothing is scored against
+#: it. Success is IMPRESS-A's own `front_satisfying`, read here through
+#: `quality.satisfying_designs`, which counts real front members against the
+#: spec's own thresholds. The only thing this value does is switch the quality
+#: path on by being non-zero.
+#:
+#: It is emphatically not `quality.front_margin`, which is a composite of
+#: per-objective bests taken across DIFFERENT front members: that can clear
+#: every bar while no single design satisfies them all, so it tells us only
+#: whether a run is still improving.
 DEFAULT_QUALITY_BAR = 0.05
 
 #: Two capabilities, and the 2x2 that attributes them.
@@ -118,11 +108,24 @@ LADDER: dict[str, dict] = {
     "none":       dict(policy="even",   prune=False, adapt=0.0, cost_aware=False,
                        goal=False, per_wf=True, learn=False),
     "controller": dict(policy="even",   prune=True,  adapt=1.0, cost_aware=False,
-                       goal=False, per_wf=True, learn=False),
+                       goal=False, per_wf=True, learn=False, finish=True),
+    # The controller as it ships: cancellation alone. `controller` below is
+    # this plus the finish rule, which ends runs that are still paying and is
+    # off by default because it loses designs.
+    "cancel":     dict(policy="even",   prune=True,  adapt=1.0, cost_aware=False,
+                       goal=False, per_wf=True, learn=False, finish=False),
     "scheduler":  dict(policy="bandit", prune=False, adapt=0.0, cost_aware=True,
                        goal=False, per_wf=True, learn=False),
+    # Cancellation without truncation, steered. In `both` the bandit does
+    # reallocate the freed budget toward high_yield, but the finish rule cuts
+    # those runs short, so each one is worth fewer designs than it would have
+    # been. This arm frees budget the same way without devaluing what the
+    # budget then buys. (Figures move with the polling interval; the README
+    # carries them, deliberately not this comment.)
+    "both_cancel": dict(policy="bandit", prune=True, adapt=1.0, cost_aware=True,
+                        goal=False, per_wf=True, learn=False, finish=False),
     "both":       dict(policy="bandit", prune=True,  adapt=1.0, cost_aware=True,
-                       goal=False, per_wf=True, learn=False),
+                       goal=False, per_wf=True, learn=False, finish=True),
 }
 #: `learn` is off everywhere: cost learning shrinks a type's limit until it
 #: falls under budget_floor and every launch is refused. Fix it before adding
@@ -308,6 +311,7 @@ def build_multi_arm_spec(
     cost_cancel: float = 0.0,
     quality_bar: float = 0.0,
     stops: bool = True,
+    finish_on_deliver: bool = False,
     cost_aware: bool | None = None,
     per_wf_budget: bool = True,
     learn: bool = False,
@@ -383,12 +387,13 @@ def build_multi_arm_spec(
             no_design=no_design,
             patience=patience,
             stops=stops,
+            finish_on_deliver=finish_on_deliver,
             adapt=adapt,
             telemetry_path=telemetry_path,
             in_flight_per_type=ccfg.budget.max_concurrency_per_workflow,
             budget_warn_fraction=ccfg.controller.budget_warn_fraction,
         )
-        reward_fn = good_design_reward(bars, quality_bar)
+        reward_fn = good_design_reward()
         # Set by the ladder: `steer` ranks types by reward, `budget` by reward
         # per gpu-hour.  Falling back to True keeps the pre-ladder behaviour.
         cost_aware = True if cost_aware is None else cost_aware
@@ -552,7 +557,15 @@ async def run(
         # A fresh provenance root per run: otherwise IMPRESS reloads the
         # previous run's results.jsonl, finds the objectives already
         # satisfied, and stops.
-        os.environ["IMPRESS_A_RUN_ROOT"] = tempfile.mkdtemp(prefix="impress_multi_arm_")
+        #
+        # An IMPRESS_A_RUN_ROOT already in the environment is honoured, so a
+        # single campaign's provenance can be kept and audited -- the campaign's
+        # design count checked against IMPRESS's own record rather than against
+        # AuCaM's view of it. Use it for ONE run at a time: reusing a populated
+        # root across runs is the failure the paragraph above describes.
+        if not os.environ.get("IMPRESS_A_RUN_ROOT"):
+            os.environ["IMPRESS_A_RUN_ROOT"] = tempfile.mkdtemp(prefix="impress_multi_arm_")
+        logger.info("[PROVENANCE] IMPRESS run root: %s", os.environ["IMPRESS_A_RUN_ROOT"])
         specs_dir = args.specs_dir or _impress_specs_dir()
         # The rung decides the switches; it is applied before anything reads
         # them, so --ladder and a stray --policy cannot disagree.
@@ -600,6 +613,7 @@ async def run(
             cost_cancel=args.cost_cancel,
             quality_bar=args.quality_bar,
             stops=not args.no_stops,
+            finish_on_deliver=(rung.get("finish", False) if rung else args.finish),
             cost_aware=rung["cost_aware"] if rung else None,
             per_wf_budget=rung["per_wf"] if rung else True,
             learn=rung["learn"] if rung else False,
@@ -690,11 +704,14 @@ def _write_results(path: str, *, rung: str | None, outcome, elapsed: float) -> N
         "cancelled": cancelled,
         "failed": failed,
         "workflows": sum(completed.values()) + sum(cancelled.values()) + sum(failed.values()),
-        # The campaign's product: how good the best design got, and how many
-        # runs cleared the bar.  `best_progress` is quality.design_quality --
-        # 0 exactly at the objectives' bars, 1 perfect.
-        "best_quality": max(best) if best else None,
+        # The campaign's product: DESIGNS that satisfied every bounded objective
+        # (IMPRESS's own `front_satisfying`), summed over the runs -- not runs
+        # that produced one, which undercounted every run that returned several.
         "good_designs": sum(v.get("n", 0) for v in ctrl.values() if isinstance(v, dict)),
+        # A composite of the front's per-objective bests, which may belong to
+        # different designs (quality.front_margin). Reported for colour; it is
+        # NOT evidence that a design exists, and nothing is scored on it.
+        "best_front_margin": max(best) if best else None,
         "by_type": ctrl,
     }
     pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -845,9 +862,9 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         "--ladder",
         choices=list(LADDER),
         default=None,
-        help="one rung of the capability ladder (--multi-arm): none, goal, prune, "
-             "steer, budget. Sets --policy/--quality-bar/--goal-n together and "
-             "overrides them, so an arm cannot be half-configured",
+        help="one arm of the 2x2 (--multi-arm): none, controller, scheduler, both. "
+             "Sets --policy/--quality-bar/--goal-n together and overrides them, so "
+             "an arm cannot be half-configured",
     )
     p.add_argument(
         "--goal-n",
@@ -890,6 +907,14 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         default=0.0,
         help="experiment 2 (--multi-arm): count designs whose quality reaches this bar "
         "(0-1; 0 = experiment 1)",
+    )
+    p.add_argument(
+        "--finish",
+        action="store_true",
+        default=False,
+        help="end a run as soon as it delivers a design. Off by default: it "
+             "forfeits the run's near-free later designs and costs about 2 "
+             "designs per campaign (the `controller` and `both` arms set it)",
     )
     p.add_argument(
         "--no-stops",
@@ -982,6 +1007,37 @@ def main() -> None:
         ccfg.policy_interval_s = args.policy_interval_s
     elif quality:
         ccfg.policy_interval_s = 0.1
+
+    # The mock's run-to-run spread is an ENVIRONMENT variable, so a campaign run
+    # directly (rather than through run_experiments.sh, which exports it) uses
+    # the default of 1.0 -- where `marginal` never clears and the three types
+    # collapse to a step function. The run still succeeds and reports plausible
+    # numbers, which is what makes it worth a warning.
+    if args.multi_arm:
+        _spread = os.environ.get("IMPRESS_A_MOCK_SPREAD")
+        if _spread is None:
+            logger.warning(
+                "IMPRESS_A_MOCK_SPREAD is unset: the mock defaults to 1.0, where "
+                "`marginal` never yields and the workflow types stop meaning what "
+                "they are named. run_experiments.sh exports 6. Set it before "
+                "comparing this run with a sweep."
+            )
+        else:
+            logger.info("[MOCK] IMPRESS_A_MOCK_SPREAD=%s", _spread)
+
+    # A controller that wakes less often than its workflows report cannot see a
+    # run in flight, so every per-cycle capability silently does nothing and the
+    # arm still produces a plausible-looking number. campaign.yaml ships 5.0,
+    # which suits Delta; a mock run lasts ~1.4 s. This is the single
+    # misconfiguration that most easily invalidates a sweep, so it is loud.
+    if args.multi_arm and ccfg.policy_interval_s > args.report_interval_s:
+        logger.warning(
+            "policy_interval_s=%.3g is longer than report_interval_s=%.3g: the "
+            "controller may never observe a running workflow, and every per-cycle "
+            "capability (FINISH/CANCEL) would then do nothing while still reporting "
+            "a result. Pass --policy-interval-s well below a workflow's duration.",
+            ccfg.policy_interval_s, args.report_interval_s,
+        )
 
     ccfg.controller.goal_n = args.goal_n
     ccfg.summary_path = args.summary

@@ -4,138 +4,243 @@ What does AuCaM add to an IMPRESS-A campaign that IMPRESS-A cannot already do
 for itself?
 
 [IMPRESS-A](https://github.com/radical-cybertools/IMPRESS) runs one protein
-design campaign: it plans a chain, scores the designs, keeps a Pareto front,
-and stops itself when the front is satisfied or stops improving. AuCaM runs the
-campaign -- which runs to start, which to stop, and where the
-budget goes.
+design campaign: it plans a chain, scores designs, keeps a Pareto front, and
+stops itself when the front is satisfied or stops improving. AuCaM runs the
+campaign around it: which runs to start, which to stop, where the budget goes.
 
-## The two capabilities
+**Three codebases meet here**, so every name below is attributed on first use:
 
-**Smart controller -- adaptive cancellation.** Stop a run that will not pay for
-itself: its quality has gone flat, or it has spent more than a design costs the
-campaign's cheapest-performing type.
+| | what it is | names it owns |
+|---|---|---|
+| IMPRESS-A | the design campaign being run | `target_front`, `front_satisfying`, `CampaignDigest`, `stagnation_limit`, `difficulty`, `batch_size`, `ss_fraction` |
+| AuCaM | the manager around it | `policy_interval_s`, `live_reports`, `budget_floor` |
+| this directory | the glue between them | `quality.front_margin`, `quality.satisfying_designs`, the arm names, and the scripts |
 
-**Smart scheduler -- adaptive allocation.** Launch the type that returns most
-per GPU-hour, so budget follows what pays.
+Names from this directory are written `module.name`; the other two are named in
+the sentence that introduces them.
 
-Both need something no single IMPRESS-A run has: **a view across runs.**
-IMPRESS stops a run whose own front has stalled, but nothing in one run says
-that its whole *type* never pays, or that another type pays twice as often.
+Two capabilities are tested, each needing a view across runs that no single
+IMPRESS-A run has:
+
+- **Smart scheduler** — launch the type that returns most per GPU-hour.
+- **Smart controller** — stop a run that is not going to pay off, before it
+  spends the rest of its budget finding out.
+
+## What is counted
+
+**Designs that satisfy every bounded objective**, summed over the campaign's
+runs.
+
+This is IMPRESS-A's own count, not one of ours: the `front_satisfying` field of
+the `CampaignDigest` each run reports, which is the quantity IMPRESS-A's
+`target_front` setting counts toward. This directory reads that field through
+`quality.satisfying_designs` and adds nothing to it.
+
+It is deliberately neither of the two things it could be mistaken for:
+
+- **Not runs that produced a design.** IMPRESS-A's `target_front` is 3, so one
+  run may return several designs. An arm that ends runs early trades
+  designs-per-run for runs-per-budget, and counting runs would hide that trade
+  instead of measuring it.
+- **Not a margin above the bars.** IMPRESS-A's `CampaignDigest.best` takes each
+  objective's extremum independently across the front, so it can clear every
+  bar while no single design satisfies all of them at once. That composite
+  lives on here as `quality.front_margin`, used only to tell whether a run is
+  still improving — never as a success test.
 
 ## The experiment
 
-Three workflow types, differing in how often they yield a design that clears
-every declared threshold:
+Three workflow types — `high_yield` (~100% of runs return a design),
+`marginal` (~60%), `dead_end` (0%) — differing only in `difficulty`, the one
+mock parameter with no counterpart on the real tools.
 
-| type | yields |
-|---|---|
-| `high_yield` | ~100% |
-| `marginal` | ~60% -- the type the scheduler has to weigh |
-| `dead_end` | 0% |
+Six arms, **the same budget in every one**: two scheduling policies × three
+controller settings. The controller does two separable things, so they are
+switched independently.
 
-Four arms, **the same GPU-hour budget in every one**, scored on how many good
-designs come back. The baseline is IMPRESS-A at full capability: its own
-`target_front` and `stagnation_limit` untouched, so it cancels its own dead
-ends. Anything AuCaM saves is saved on top of that.
+| arm | scheduler | cancels | finishes early |
+|---|---|---|---|
+| `none` | | | |
+| `cancel` | | ✓ | |
+| `controller` | | ✓ | ✓ |
+| `scheduler` | ✓ | | |
+| `both_cancel` | ✓ | ✓ | |
+| `both` | ✓ | ✓ | ✓ |
 
-| arm | controller | scheduler |
-|---|---|---|
-| `none` | | |
-| `controller` | ✓ | |
-| `scheduler` | | ✓ |
-| `both` | ✓ | ✓ |
+`finishes early` is a second controller rule that is **off by default**: it
+ends a run at its first design. It is carried here because the arms measure
+it, and reported under *Limits*, where its cost is.
+
+The baseline is IMPRESS-A at full capability: `target_front` and
+`stagnation_limit` untouched, and it abandons a hopeless target by itself
+(`CampaignAborted` after three consecutive all-failed runs — which is why
+`dead_end` runs show as failures, ~3.7 per campaign, and nothing else does).
+
+The controller's polling interval is a reported variable, not a fixed part of
+the design: every arm is run at 0.05 s and at 0.2 s, because the cancellation
+result depends on it and the scheduling result does not.
 
 ## The result
 
 ![What each capability adds](figures/ladder.png)
 
-15 repeats, 2.0 GPU-hours per arm:
+15 repeats per arm, designs returned, with the controller polled every 0.05 s.
+The arms are unpaired (see *Limits*), so the contrasts are Welch tests:
 
-| arm | good designs returned | more than IMPRESS-A alone |
+| | no controller | + cancel |
 |---|---|---|
-| IMPRESS-A alone | 31.9 ± 2.0 | — |
-| + smart controller | 34.3 ± 3.5 | **+2.3 designs** |
-| + smart scheduler | 45.4 ± 2.6 | **+13.5 designs** |
-| **both** | **56.6 ± 3.5** | **+24.7 designs** |
+| **even split** | 56.9 ± 3.6 | 60.1 (+3.2, p = 0.05) |
+| **bandit** | 84.9 ± 8.4 | 82.7 (−2.2, n.s.) |
 
-So the scheduler returns 45.4 designs where IMPRESS-A alone returns 31.9:
-13.5 more, for the same GPU-hours.
+± is the standard deviation across repeats. *p* is the probability that
+scatter between repeats alone would produce a difference this large if the
+capability changed nothing, and **n.s.** marks a contrast where that
+probability is above the conventional 1-in-20 line — this many repeats
+cannot tell it from zero. *t* is the difference divided by its own standard
+error, so a larger *t* goes with a smaller *p*.
 
-Each arm ran 15 times; the ± is how much those runs varied. Both gains are
-bigger than that variation, so neither is chance. The scheduler's gain is 16
-times its own uncertainty, which puts it beyond doubt. The controller's is 2.3
-times — just past the usual threshold of 2, so real but small.
+**The scheduler is the result**: +28.0 designs over the baseline (t = 11.9,
+p < 0.0001), and +22.6 measured independently with cancellation on. It runs
+about as many workflows as the baseline — 59.1 against 57.6 — and changes only
+which type they are: 36.5 `high_yield` runs instead of 20.9.
 
-Best design quality is 0.78–0.82 in every arm, so nothing here is bought by
-lowering the bar.
+**Cancellation pays only where the launch policy wastes budget.** Under an even
+split, 28% of launches are `dead_end` runs that return nothing. Cancelling cuts
+those from 16.1 completed per campaign to 0.9 and reinvests the budget in 26
+more launches. The design count rises 56.9 → 60.1, which at p = 0.05 is only
+suggestive; the mechanism behind it, below, is not ambiguous at all. Under the
+bandit only 13% of launches are `dead_end`, so there is far less to recover,
+and the 4.9 `high_yield` runs the rule kills by mistake erase the gain (−2.2,
+n.s.). **The scheduler prevents the waste the controller can only
+interrupt** — which is why the two barely interact (+5.4 ± 3.1).
 
-**The two capabilities amplify each other.** Each is worth something on its
-own: the controller +2.3 designs, the scheduler +13.5. If those simply added
-up, `both` would return 31.9 + 2.3 + 13.5 = **47.7**. It returns **56.6** —
-nearly nine designs more than the sum of its parts. That gap is six times its
-own uncertainty, so it is not an artefact of the repeats.
+### What cancellation needs in order to work
 
-Read it from the controller's side and it is starker. Adaptive cancellation is
-worth **+2.3** designs alone (34.3 − 31.9), and **+11.2** when the scheduler is
-there too (56.6 − 45.4) — **about five times more valuable in combination than
-by itself.**
+Polled every 0.2 s instead — the shipped default — the same sweep makes
+cancellation look harmful:
 
-The middle panel of the figure is why. The controller frees budget, but on its
-own it hands that budget back to the same even split — a third of it returns to
-`dead_end`. Only the scheduler decides where a freed GPU-hour goes. **Freeing
-budget pays only if something knows where to spend it.**
-
-## The setup
-
-Numbers that decide whether this measures anything:
-
-| | | why |
+| contrast | 0.2 s | 0.05 s |
 |---|---|---|
-| `target_front` | 3 | finite. At 99 nothing can satisfy it, every run burns `max_cycles`, every type costs the same, and no scheduler has anything to tell apart |
-| `stagnation_limit` | 4 | **IMPRESS's own default, left alone.** It is the framework's own pruning; raising it would make dead ends expensive and flatter AuCaM for free |
-| `policy_interval_s` | 0.2 | must be well under a workflow's duration (~1.4 s here). At the shipped 5.0 the controller never sees a run in flight and cannot cancel anything |
-| `IMPRESS_A_MOCK_SPREAD` | 6 | run-to-run spread. At 3 `marginal` always yields; at 10 `dead_end` starts yielding and the types stop meaning what they are named |
+| even split, none → cancel | −1.7 | **+3.2** |
+| bandit, → cancel | −0.6 | −2.2 |
+| the scheduler, at each controller setting | +23 to +29 | +23 to +29 |
 
-The controller's thresholds are fractions of the *measured* cost of a design,
-not constants — the same argument it makes against a fixed `stagnation_limit`.
+The rule computes its limit correctly at both settings; what changes is whether
+it can act in time. A mock workflow lasts 0.77 s, so a 0.2 s interval gives the
+controller about 4 looks at a run before it ends and a 0.05 s interval about
+15. The difference shows up directly in how much the rule gets through:
+
+| per campaign, even split | 0.2 s | 0.05 s |
+|---|---|---|
+| controller decisions | 24 | 74 |
+| `dead_end` runs cancelled | 5.7 | 26.7 |
+| `dead_end` runs that complete and are billed | 14.0 | 0.9 |
+
+That is the whole effect: at 0.2 s most dead ends finish before the controller
+reaches them. The scheduler's result is the same at both intervals, because a
+launch decision does not depend on reaction time.
+
+**This is a mock-timescale artefact and it inverts on real hardware.** An
+IMPRESS-A workflow on a cluster runs for hours against a policy interval of
+seconds, so the ratio there is in the thousands rather than single digits.
+Neither column is the realistic one; the pair is reported because the contrast
+between them is this campaign's clearest measurement of what the capability
+needs in order to pay.
+
+**A run still carries a high fixed cost**, which is why the effect stays small
+at either interval. Each launch pays about 0.0236 gpu_h for its first design
+and about 0.001 for each one after, so spreading the same 1.51 gpu_h over more
+runs lowers the yield per run — 1.92 `high_yield` designs per run becomes 1.65
+with cancellation on. Cancellation wins at 0.05 s in spite of that trade, not
+because of it: what it saves on runs that would have returned nothing outweighs
+what it gives up on runs that would have returned a cheap second design.
+
+## Limits
+
+**The chemistry is simulated; the campaign around it is not.** All six
+IMPRESS-A stages run with `toolkit: mock`: they return numbers drawn from a
+generator seeded on their inputs, so a "design" here has no chemical meaning.
+The chain of stages, its parameters and every acceptance threshold are copied
+from the specs that run on real hardware. So what AuCaM does — which runs it
+starts, which it stops, where the budget goes — is what it would do on the
+real campaign; how many designs come back is not.
+
+**"GPU-hours" means cycles executed.** AuCaM is billed the *declared* cost and
+the estimator reads no parameters, so the budget counts graph nodes, not
+compute, and is blind to `batch_size`. This is not what makes a run's extra
+designs nearly free: those arrive in the *same* cycles from the same batch of
+8, so a run returning 3 designs costs 1.08x one returning 1. Charging per
+candidate instead would leave that ratio intact.
+
+**The effective budget is 1.51, not 2.0.** The per-workflow limit is 0.5, so
+once less than that remains nothing can launch and ~0.49 gpu_h is stranded.
+Identical in every arm (spread 0.4%), so comparisons are unaffected.
+
+**Neither polling interval resembles real hardware.** At 0.2 s a cancelled run
+has already spent 0.017 gpu_h against the ~0.006 the rule aims at — 28% of a
+run's cost saved where the policy intends 75%. On a cluster a run takes hours
+and a policy cycle seconds, so a cancel would land with margin neither column
+gives it. The scheduler is unaffected: it decides before a run starts.
+
+**The controller's verdict is workload-shaped.** What cancellation recovers is
+bounded by how much of a run is unspent when it becomes identifiably hopeless,
+and by how much hopeless work the launch policy admits at all. Two points on
+that space are tested, not the space.
+
+**The arms are unpaired.** `--seed` is deliberately unset, so repeats differ
+but arm *i* and arm *j* do not face the same draws: every contrast is a Welch
+test. Pairing by repeat index would report the cancellation result as t = 2.5
+(p = 0.02) rather than t = 2.0 (p = 0.05); that pairing is not justified, so
+the weaker figure is the one quoted. The scheduler's contrast is t = 11.9
+either way.
+
+**Two capabilities are off by default.** The finish rule (`finish_on_deliver`,
+turned on by `--finish` and by the `controller` and `both` arms) ends a run at
+its first design, forfeiting the near-free later ones: it costs 2.1 designs
+under the even split, cost 3.3 at 0.2 s, and its +4.5 with the scheduler is
+noise. Cost learning (`learn`) is off in every arm, so AuCaM's allocation
+sizing is not exercised here.
+
+**The metric is verified against IMPRESS-A's own records.** For one campaign
+kept with `IMPRESS_A_RUN_ROOT`, its `results.jsonl` holds 72 / 63 / 24 designs
+clearing every bar for the three types, against 40 / 23 / 0 reported: front
+membership makes the reported figure a subset, and all 24 `dead_end` designs
+carry `qc: "fail"`, below the integrity floor, so they never reach the front.
 
 ## Running it
 
 ```bash
 python make_specs.py --from $IMPRESS_DIR/campaigns/mock-small-molecule-binding.yaml --out specs
-SPECS_DIR=specs REPEATS=15 BUDGET=2.0 ./run_experiments.sh
-python plot_results.py      # redraw without re-running
+SPECS_DIR=specs REPEATS=15 BUDGET=2.0 ./run_experiments.sh   # all six arms
+python plot_results.py                                        # redraw only
 ```
 
-The sweep prints its configuration first; check it before trusting the numbers.
-One arm alone: `python run_campaign.py --multi-arm --ladder none`.
+`ARMS="cancel both_cancel"` runs a subset; add `KEEP_RESULTS=1` to append to an
+existing sweep. The sweep prints its configuration first — check `mock spread
+6` and `policy every 0.2 s`, and that no arm warns `issued ZERO FINISH/CANCEL
+decisions`, which means the controller never saw a run in flight.
 
-On Delta, set `--account` in `delta_sbatch.sh` and `sbatch` it;
-`delta_env_setup.sh` reports any missing dependency.
+Running one campaign directly bypasses that banner, and two settings the sweep
+supplies must then be passed by hand: `IMPRESS_A_MOCK_SPREAD` (an environment
+variable; the mock defaults to 1.0, where `marginal` never yields) and
+`--policy-interval-s` (`campaign.yaml` ships 5.0 for Delta). Both now warn when
+missing, because either produces a plausible-looking run that is not comparable
+with a sweep.
 
-## What this does and does not show
+Settings that decide whether this measures anything: `target_front` 3 (finite,
+or every type costs the same), `stagnation_limit` 4 (IMPRESS-A's own default,
+left alone), `policy_interval_s` 0.2 (must be well under a workflow's ~1.4 s;
+`run_campaign.py` warns otherwise), `IMPRESS_A_MOCK_SPREAD` 6 (at 3 `marginal`
+always yields, at 10 `dead_end` starts to).
 
-**These are behaviours, not measurements.** The six tools are `toolkit: mock`
-surrogates whose metrics are seeded draws, and the base spec says so itself:
-*"a campaign behaviour observed here is the behaviour the real campaign would
-show; a number observed here is not a measurement."* The direction and the
-mechanism transfer; the magnitudes need the Delta arms.
-
-The three types are **constructed** — `difficulty` is the one mock parameter
-with no counterpart on the real tools — so that a scheduler has something to
-learn. The yields above are what that construction produces, measured.
-
-`+2.3` for the controller alone is the least robust number here: its variance
-is nearly double the baseline's.
+On Delta, set `--account` in `delta_sbatch.sh` and `sbatch` it.
 
 ## Files
 
 | | |
 |---|---|
-| `run_campaign.py` | the arms, and the spec AuCaM runs |
-| `controller.py`, `quality.py` | the capabilities: cancellation rules and the campaign goal |
+| `run_campaign.py` | the arms and the spec AuCaM runs |
+| `controller.py`, `quality.py` | cancellation rules and the scoring |
 | `scheduler.py` | the allocation policies |
-| `make_specs.py` | writes the three arms from IMPRESS's own mock spec |
-| `calibrate.py` | measures how often an arm yields, for setting the three types |
+| `make_specs.py`, `calibrate.py` | the three types, and measuring their yield |
 | `run_experiments.sh`, `plot_results.py` | the sweep and the figure |
-| `PREREGISTRATION.md` | what was predicted, before the numbers existed |
