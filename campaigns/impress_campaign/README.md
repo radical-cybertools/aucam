@@ -61,11 +61,10 @@ ends. Anything AuCaM saves is saved on top of that.
 So the scheduler returns 45.4 designs where IMPRESS-A alone returns 31.9:
 13.5 more, for the same GPU-hours.
 
-The ± is how much the 15 repeats varied. Both gains are bigger than that
-variation, so neither is chance — the scheduler's overwhelmingly (Welch
-*t* = 16.1, meaning the gain is 16 times its own uncertainty), the
-controller's only just (*t* = 2.3, where anything under about 2 would be
-indistinguishable from noise).
+Each arm ran 15 times; the ± is how much those runs varied. Both gains are
+bigger than that variation, so neither is chance. The scheduler's gain is 16
+times its own uncertainty, which puts it beyond doubt. The controller's is 2.3
+times — just past the usual threshold of 2, so real but small.
 
 Best design quality is 0.78–0.82 in every arm, so nothing here is bought by
 lowering the bar.
