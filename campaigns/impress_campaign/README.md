@@ -58,14 +58,20 @@ ends. Anything AuCaM saves is saved on top of that.
 | + smart scheduler | 45.4 ± 2.6 | +13.5 (t = 16.1) |
 | **both** | **56.6 ± 3.5** | **+24.7** |
 
+The ± is one standard deviation over the 15 repeats. *t* is the gain divided by
+its own uncertainty — how many noise-widths separate the arm from the baseline.
+Above about 2 the gain is unlikely to be chance; at 16 it is not in doubt. So
+the controller's +2.3 is small but real, and the scheduler's +13.5 is beyond
+argument.
+
 Best design quality is 0.78–0.82 in every arm, so nothing here is bought by
 lowering the bar.
 
 **The two capabilities amplify each other.** Each is worth something on its
 own: the controller +2.3 designs, the scheduler +13.5. If those simply added
 up, `both` would return 31.9 + 2.3 + 13.5 = **47.7**. It returns **56.6** —
-nearly nine designs more than the sum of its parts, and far outside the
-run-to-run spread (t = 5.8).
+nearly nine designs more than the sum of its parts, and nearly six
+noise-widths clear of it (t = 5.8).
 
 Read it from the controller's side and it is starker. Adaptive cancellation is
 worth **+2.3** designs alone (34.3 − 31.9), and **+11.2** when the scheduler is
