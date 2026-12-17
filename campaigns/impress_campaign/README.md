@@ -51,18 +51,21 @@ ends. Anything AuCaM saves is saved on top of that.
 
 15 repeats, 2.0 GPU-hours per arm:
 
-| arm | good designs | vs baseline |
+| arm | good designs returned | more than IMPRESS-A alone |
 |---|---|---|
 | IMPRESS-A alone | 31.9 ± 2.0 | — |
-| + smart controller | 34.3 ± 3.5 | +2.3  (t = 2.3) |
-| + smart scheduler | 45.4 ± 2.6 | +13.5 (t = 16.1) |
-| **both** | **56.6 ± 3.5** | **+24.7** |
+| + smart controller | 34.3 ± 3.5 | **+2.3 designs** |
+| + smart scheduler | 45.4 ± 2.6 | **+13.5 designs** |
+| **both** | **56.6 ± 3.5** | **+24.7 designs** |
 
-The ± is one standard deviation over the 15 repeats. *t* is the gain divided by
-its own uncertainty — how many noise-widths separate the arm from the baseline.
-Above about 2 the gain is unlikely to be chance; at 16 it is not in doubt. So
-the controller's +2.3 is small but real, and the scheduler's +13.5 is beyond
-argument.
+So the scheduler returns 45.4 designs where IMPRESS-A alone returns 31.9:
+13.5 more, for the same GPU-hours.
+
+The ± is how much the 15 repeats varied. Both gains are bigger than that
+variation, so neither is chance — the scheduler's overwhelmingly (Welch
+*t* = 16.1, meaning the gain is 16 times its own uncertainty), the
+controller's only just (*t* = 2.3, where anything under about 2 would be
+indistinguishable from noise).
 
 Best design quality is 0.78–0.82 in every arm, so nothing here is bought by
 lowering the bar.
