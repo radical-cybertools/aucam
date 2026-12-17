@@ -442,7 +442,7 @@ def _resolve_spec(spec: str) -> str:
     """A path to a spec file, or the name of one impress_a ships.
 
     The specs live in the IMPRESS checkout, so a path to one is long and
-    machine-dependent; a bare `mock-binding-tractable.yaml` is what a reader
+    machine-dependent; a bare `mock-yield-high.yaml` is what a reader
     can type.
     """
     if Path(spec).is_file():
@@ -760,7 +760,7 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     p.add_argument(
         "--specs-dir",
         default=None,
-        help="directory holding the mock-binding-*.yaml specs "
+        help="directory holding the mock-yield-*.yaml specs "
         "(default: $IMPRESS_DIR/agent/campaigns)",
     )
     p.add_argument(

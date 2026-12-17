@@ -6,7 +6,7 @@ for itself?
 [IMPRESS-A](https://github.com/radical-cybertools/IMPRESS) runs one protein
 design campaign: it plans a chain, scores the designs, keeps a Pareto front,
 and stops itself when the front is satisfied or stops improving. AuCaM runs the
-*campaign of campaigns* -- which runs to start, which to stop, and where the
+campaign -- which runs to start, which to stop, and where the
 budget goes.
 
 ## The two capabilities

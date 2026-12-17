@@ -75,7 +75,7 @@ def pass_rate(base_spec: pathlib.Path, difficulty: float, steps: int,
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--specs-dir", required=True)
-    ap.add_argument("--base", default="mock-quality-borderline.yaml")
+    ap.add_argument("--base", default="mock-yield-marginal.yaml")
     ap.add_argument("--difficulty", type=float, nargs="+",
                     default=[0.40, 0.42, 0.45, 0.48, 0.50])
     ap.add_argument("--steps", type=int, nargs="+", default=[50])
