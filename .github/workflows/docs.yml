@@ -32,25 +32,31 @@ jobs:
       - name: Build the site
         run: mkdocs build --strict
 
-      - name: Upload the site
-        if: github.ref == 'refs/heads/main'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: ./site
-
-  # The site describes the released version: only main is published.
+  # The site describes the released version: only main is published, to the
+  # gh-pages branch, as in ROSE, radical.asyncflow and radical.adr.
   deploy:
     if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      contents: write
     steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - uses: actions/checkout@v4
+
+      - name: Configure Git credentials
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package and docs deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install ".[docs]"
+
+      - name: Publish to gh-pages
+        run: mkdocs gh-deploy --strict --force
