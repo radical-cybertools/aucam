@@ -106,12 +106,17 @@ def test_a_bound_stream_is_consulted_and_an_unbound_one_refuses_by_name():
     fake = _Fake()
     features = {"pocket_geometry": [0.0] * 9}
 
+    # **`_ask` is a coroutine since IMPRESS `95dcb8f`** (Q2, the async surrogate client), and
+    # this test called it synchronously -- so it asserted on a coroutine object and had been
+    # failing against that checkout rather than against anything here. Found 2026-12-15 while
+    # reading S1b's floor; it is cross-repo drift, not S1b's, and the fix is to await it.
     with design_client.bound_stream(design_client.MODEL_B, fake):
-        answer = design_client._ask(design_client.MODEL_B, features, None, None)
+        answer = asyncio.run(
+            design_client._ask(design_client.MODEL_B, features, None, None))
     assert answer.version == 3 and fake.asked == 1
 
     with pytest.raises(design_client.StreamUnavailable):
-        design_client._ask(design_client.MODEL_B, features, None, None)
+        asyncio.run(design_client._ask(design_client.MODEL_B, features, None, None))
 
 
 # ---------------------------------------------------------------------------
@@ -129,8 +134,32 @@ def test_an_arm_that_never_asks_model_b_does_not_wait():
 
 
 def test_an_arm_that_asks_model_b_proceeds_once_the_stream_is_bound():
-    with design_client.bound_stream(design_client.MODEL_B, _Fake()):
+    """**Every SERVED id, because that is what `preorg_score` asks for** (S1b).
+
+    This bound `MODEL_B`, the trained id, and nothing binds under it since R2b -- which is
+    the defect job `25392451` spent an hour on, with 29 design launches refusing after 120 s
+    while both per-property streams ran and heartbeated.
+    """
+    from contextlib import ExitStack
+
+    from asteer.promotion import promotable_ids
+
+    with ExitStack() as stack:
+        for model_id in promotable_ids(design_client.MODEL_B):
+            stack.enter_context(design_client.bound_stream(model_id, _Fake()))
         asyncio.run(workflows._await_stream(_Spec([workflows.PREORG_STAGE]), 5.0))
+
+
+def test_binding_only_the_trained_id_is_not_enough():
+    """The exact state the leg was in: a binding under an id nothing asks for."""
+    from asteer.promotion import promotable_ids
+
+    for model_id in promotable_ids(design_client.MODEL_B):
+        design_client.unbind_stream(model_id)
+    with design_client.bound_stream(design_client.MODEL_B, _Fake()):
+        with pytest.raises(RuntimeError) as exc:
+            asyncio.run(workflows._await_stream(_Spec([workflows.PREORG_STAGE]), 0.0))
+    assert "pocket_preorg.preorg_rmsd" in str(exc.value)
 
 
 def test_an_unbound_stream_refuses_by_name_rather_than_aborting_three_cycles():

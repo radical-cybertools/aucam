@@ -42,6 +42,16 @@ import records  # noqa: E402
 
 AsdController = asd_controller.AsdController
 AsdPolicy = asd_controller.AsdPolicy
+
+#: **What a promotion is judged under since R2b.** These fixtures used `pocket_preorg`, the
+#: TRAINED id, and the controller now expands it to the per-property ids it publishes under
+#: (S1b) -- so a registry primed under the trained id holds a version nothing will ever judge.
+#: That is production's behaviour, not a test concession: job `25392451` spent an hour proving
+#: it. Tests about the promotion SEAM name a served id; the two above name the trained one on
+#: purpose, because the expansion itself is what they check.
+from asteer.promotion import promotable_ids as _promotable_ids  # noqa: E402
+
+SERVED_B = _promotable_ids("pocket_preorg")[0]
 SteeringController = steering.SteeringController
 
 
@@ -513,8 +523,8 @@ def test_the_campaign_dispatches_the_seam_and_promotes_through_the_registry(tmp_
     # gone. At `goal_promotions=1` the first judgement reaches the goal on cycle 1 and the
     # campaign ends before any design completes -- true, and it would leave this test unable
     # to say that designs and labels ran at all.
-    root = _promotable_registry(tmp_path)
-    ctrl = SteeringController(_policy(registry_root=root, model_id="pocket_preorg",
+    root = _promotable_registry(tmp_path, model_id=SERVED_B)
+    ctrl = SteeringController(_policy(registry_root=root, model_id=SERVED_B,
                                       goal_promotions=2))
     outcome, seen = _campaign(tmp_path, ctrl, spending=3.0)
     assert ctrl.async_cycles > 0, "the campaign never reached decide_async"
@@ -525,9 +535,9 @@ def test_the_campaign_dispatches_the_seam_and_promotes_through_the_registry(tmp_
     assert seen and {d["tag"] for d in seen} == {"collect"}
 
     registry = ModelRegistry(root)
-    promoted = registry.promoted("pocket_preorg")
+    promoted = registry.promoted(SERVED_B)
     assert promoted is not None and promoted.version == 1, "the pointer did not move"
-    manifest = registry.read_manifest("pocket_preorg", 1)
+    manifest = registry.read_manifest(SERVED_B, 1)
     assert manifest.promoted is True
     assert manifest.promoting_decision_id, (
         "a promoted manifest has to name the decision that promoted it (CON-6)"
@@ -539,7 +549,16 @@ def test_the_campaign_dispatches_the_seam_and_promotes_through_the_registry(tmp_
     promoted_records = [r for r in records if r["outcome"] == "promote"]
     assert len(promoted_records) == 1, records
     assert promoted_records[0]["decision_id"] == manifest.promoting_decision_id
-    assert [r["rule"] for r in records if r["outcome"] != "promote"] == ["already_promoted"]
+    # **`no_published_version` for the OTHER served id is the correct second record** (S1b).
+    # Model B publishes one version per property now, and this fixture primes only one of
+    # them, so the controller judging both must say of the unprimed one exactly what it said
+    # of the whole model before job `25392451`'s fix -- that nothing is published under it.
+    # Asserting the id makes the difference legible: that refusal is about `ligand_rmsf`, not
+    # about the version this test promoted.
+    other = [i for i in _promotable_ids("pocket_preorg") if i != SERVED_B]
+    rest = [r for r in records if r["outcome"] != "promote"]
+    assert [r["rule"] for r in rest] == ["no_published_version", "already_promoted"], rest
+    assert rest[0].get("model_id") == other[0], rest[0]
 
 
 def test_without_a_registry_the_seam_promotes_nothing_and_says_why(tmp_path):
@@ -583,7 +602,7 @@ def test_a_raising_observe_costs_the_four_keys_and_not_the_campaign(tmp_path):
             if type(self).calls <= 3:
                 raise ImportError("asteer is not installed in this checkout")
             if type(self).calls == type(self).publish_at:
-                _publish_promotable(Path(type(self).root))
+                _publish_promotable(Path(type(self).root), SERVED_B)
             return super().observe(**kwargs)
 
     # THE VERSION APPEARS ON THE FOURTH CALL, so the promotion cannot happen before
@@ -593,7 +612,7 @@ def test_a_raising_observe_costs_the_four_keys_and_not_the_campaign(tmp_path):
     root = str(tmp_path / "registry")
     _BreaksEarly.publish_at = 4
     _BreaksEarly.root = root
-    ctrl = _BreaksEarly(_policy(registry_root=root, model_id="pocket_preorg"))
+    ctrl = _BreaksEarly(_policy(registry_root=root, model_id=SERVED_B))
     outcome, _ = _campaign(tmp_path, ctrl)
     assert _BreaksEarly.calls > 3
     assert ctrl.promotions == 1
@@ -691,3 +710,34 @@ def test_the_shipped_campaign_builds_the_seam(tmp_path):
     built = mod.build_spec(cfg, args)
     assert isinstance(built.controller, SteeringController)
     assert isinstance(built.controller, AsdController)
+
+
+def test_the_controller_judges_the_ids_that_actually_have_manifests():
+    """**The defect job `25392451` found: two versions sat unjudged for a whole hour** (S1b).
+
+    `_promotable` returned the TRAINING unit, `surrogates.models`, which since R2b names a
+    model that publishes nothing under its own id. The leg logged
+    `insufficient_evidence (no_published_version)` for `pocket_preorg` -- correctly, there was
+    no such version -- and never asked about `pocket_preorg.preorg_rmsd` or
+    `pocket_preorg.ligand_rmsf`, which is where the manifests were.
+
+    A promotion decision is made against a manifest, so the ids iterated here have to be the
+    ids manifests are written under.
+    """
+    from asteer.promotion import promotable_ids
+
+    ctrl = SteeringController(
+        AsdPolicy(model_id="pocket_preorg", surrogates=("pocket_preorg",)))
+    got = ctrl._promotable()
+
+    assert set(got) == set(promotable_ids("pocket_preorg"))
+    assert "pocket_preorg" not in got, (
+        "the trained id publishes no manifest since R2b; judging it is what wasted job 25392451"
+    )
+
+
+def test_a_model_that_was_never_split_still_judges_itself():
+    """Models A and C are untouched: an unsplit id expands to itself, not to nothing."""
+    ctrl = SteeringController(
+        AsdPolicy(model_id="aff_delta", surrogates=("aff_delta", "lig_anchor")))
+    assert ctrl._promotable() == ("aff_delta", "lig_anchor")
