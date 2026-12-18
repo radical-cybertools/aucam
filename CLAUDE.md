@@ -69,6 +69,100 @@ python campaigns/hpc_campaign/figures/doc_figures.py # redraw the budget/bandit 
 
 `docs/code-walkthrough.md` has the module map and main code paths.
 
+## Campaign experiments (`campaigns/*`)
+
+A campaign here is an experiment: it must show, with numbers, that AuCaM
+manages a workload better than the workload's own manager does. These rules
+come from the impress, rose and impeccable campaigns; following them saves a
+long review.
+
+### Design
+
+- **A stage is a workflow, not a task.** AuCaM launches, reports on, sizes and
+  cancels *workflows*; tasks live inside a workflow's block, often many per
+  workflow. Never write "each stage is a task on AuCaM's engine".
+- **Every workflow reports to the controller** (`WorkflowReporter.emit`) and
+  polls for CANCEL between tasks. A campaign where AuCaM only starts things
+  and waits is not demonstrating anything.
+- **State the goal in the workload's own terms, and score on it.** Write the
+  `Goal` down (`Goal(metric=..., threshold=...)`) and make the headline table
+  report that metric. If the goal is coverage ("one lead per target"), do not
+  headline a count ("leads found") — they can point opposite ways, and a
+  reader will ask.
+- **Build the arms as a ladder, one change per rung**, from the workload's own
+  policy to full AuCaM. Then every adjacent pair attributes one capability. A
+  rung that bundles two changes measures nothing.
+- **Fairness is a property of the generator.** Derive the workload from
+  `(run_seed, item_index)` only, never from the arm, so the same item is the
+  same problem everywhere and arms can be compared item by item (paired
+  McNemar, not two averages). Say so in the README and name the function.
+- **Compare like with like.** Never report a metric whose denominator differs
+  between arms — "mean time over the seeds that finished" flatters whoever
+  gives up soonest. If an arm abandons work, time is not a fair axis; spend is.
+- **Do not claim what the setup cannot measure.** On mocked durations, wall
+  time is a property of the duration table. Drop the claim rather than
+  caveat it.
+- **Drop arms that make no difference.** Keep them in the sweep if they keep
+  the ladder one-change-per-rung, hide them from every table and figure, and
+  record why in a comment next to the `HIDDEN` set.
+
+### README
+
+The README is the experiment's argument, not a changelog or a tour of the
+workload.
+
+- **Document the final version only.** No superseded attempts, no "an earlier
+  design did X".
+- **Never report a bug in the README.** Fix it, in a branch if need be, and
+  re-run.
+- **Three codebases meet in a campaign** — the workload, AuCaM, and the glue
+  in this directory. Put a small table near the top saying which owns which
+  names, and watch for collisions (a `pool` arm and a pool of units; `rose`
+  the framework and `cfg.rose` the config section).
+- **Borrow only the workload detail the experiment needs.** Stage costs and
+  what makes an item hard, yes; its internal stop rules and payload shapes, no.
+- **Define every term on first use, and prefer the plain word.** SE, paired,
+  discordant pairs — spell them out. Avoid private metaphors ("rungs",
+  "serve"); say arm, target, budget.
+- **Attach a noun to every number.** "39 targets of the 40" beats "39 of 40";
+  a paragraph with six bare numerals is unreadable.
+- **One idea per paragraph, and state the frame before the numbers.** Open
+  with what the goal is, not with a concession to be walked back.
+- **Lead with what holds, then the caveat** — in the results and in Limits.
+- **Limits must say what could go wrong and what bounds it**, and must not
+  speculate about runs nobody has done. "It runs on a mock, here is what is
+  mocked" is honest; "a real campaign would do worse" is not.
+- **Say each fact once**, in the place where it does work. Three paragraphs
+  repeating that a fixed share cannot move is two too many.
+- **Headings are claims, and must match the table.** Check the arithmetic in
+  them: "wins the most targets" on an arm that is not top is a contradiction
+  a reader will find.
+- **Embed the figures in the body**, each after the prose it supports.
+
+### Figures (`plot_results.py`)
+
+- **Plot the goal metric.** If the headline bars differ by 33 against 39 of
+  40 they look identical; plot the all-or-nothing count (4 campaigns against
+  9) and what is *missing* (7 targets against 1) instead.
+- **One panel per facet only if the metric moves with it.** Leads and spend
+  barely move with CPU capacity, so a panel per CPU count drew the same bars
+  three times.
+- **No time axis** where an arm that abandons work stops sooner.
+- **Build curves from recorded events, not polled samples.** A `timeline`
+  appended per controller tick is sampled in *time*; reading a
+  leads-against-spend curve off it makes concurrency look like efficiency.
+  The spend recorded when each result landed is exact.
+- **Put the ladder on the x axis and keep colour for one binary**, the
+  workload's manager against AuCaM. Seven identity hues and a seven-row
+  legend hide the result.
+- **Validate any categorical palette** with the dataviz skill's
+  `validate_palette.js`; a single-hue ramp is sequential and will fail those
+  checks by design.
+- **Write a CSV beside every figure**, and **look at the rendered PNG** before
+  shipping it — the validator checks colour, not collisions.
+- **Hide an arm everywhere or nowhere**: tables, figures and prose must show
+  the same set.
+
 ## Campaigns on Delta (NCSA)
 
 `campaigns/ddsim_aucam/README.md` is the quickstart for running the DDSim
