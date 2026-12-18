@@ -158,7 +158,7 @@ class StageConfig:
     stale_timeout_s: float = 600.0
 
 
-def _stages() -> dict[str, "StageConfig"]:
+def _stages() -> dict[str, StageConfig]:
     return {
         "ml1": StageConfig(resources={"cpus": 1}),
         "dock": StageConfig(resources={"cpus": 4}),
@@ -194,14 +194,17 @@ def _build(cls, data: Any, path: str = ""):
     kwargs = {}
     for key, value in data.items():
         if key not in known:
-            logger.warning("[CONFIG] %s%s is not a setting this campaign reads — ignored",
-                           path, key)
+            logger.warning(
+                "[CONFIG] %s%s is not a setting this campaign reads — ignored", path, key
+            )
             continue
         target = hints.get(key)
         if key == "stages" and cls is CampaignConfig:
             defaults = _stages()
-            kwargs[key] = {**defaults, **{n: _build(StageConfig, v or {}, f"stages.{n}.")
-                                          for n, v in value.items()}}
+            kwargs[key] = {
+                **defaults,
+                **{n: _build(StageConfig, v or {}, f"stages.{n}.") for n, v in value.items()},
+            }
         elif is_dataclass(target):
             kwargs[key] = _build(target, value, f"{path}{key}.")
         else:

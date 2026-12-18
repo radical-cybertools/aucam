@@ -53,6 +53,8 @@ from __future__ import annotations
 
 import logging
 
+from funnel import Funnel
+
 from aucam import (
     CampaignController,
     CampaignDecision,
@@ -62,8 +64,6 @@ from aucam import (
     WorkflowResult,
 )
 
-from funnel import STAGES, Funnel
-
 logger = logging.getLogger(__name__)
 
 MODES = ("split", "steer")
@@ -71,10 +71,20 @@ PROMOTIONS = ("threshold", "rank")
 
 
 class ImpeccableController(CampaignController):
-    def __init__(self, funnel: Funnel, *, mode: str = "steer", promote: str = "rank",
-                 cancel: bool = True, p_admit: float = 0.05, p_cancel: float = 0.02,
-                 fg_slots: int = 1, ready_keep: int = 2, lookahead: int = 2,
-                 rate_limit: bool = True) -> None:
+    def __init__(
+        self,
+        funnel: Funnel,
+        *,
+        mode: str = "steer",
+        promote: str = "rank",
+        cancel: bool = True,
+        p_admit: float = 0.05,
+        p_cancel: float = 0.02,
+        fg_slots: int = 1,
+        ready_keep: int = 2,
+        lookahead: int = 2,
+        rate_limit: bool = True,
+    ) -> None:
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
         if promote not in PROMOTIONS:
@@ -104,8 +114,14 @@ class ImpeccableController(CampaignController):
     # ── goal: a lead for every target ────────────────────────────────────────
 
     def goals(self) -> list[Goal]:
-        return [Goal(name="leads", metric="targets_with_lead",
-                     threshold=self.funnel.n_targets, direction="maximize")]
+        return [
+            Goal(
+                name="leads",
+                metric="targets_with_lead",
+                threshold=self.funnel.n_targets,
+                direction="maximize",
+            )
+        ]
 
     def is_goal_reached(self) -> bool:
         return self.funnel.goal_met()
@@ -125,12 +141,16 @@ class ImpeccableController(CampaignController):
             key = (int(m["target"]), str(m["stage"]))
             self.started[key] = self.started.get(key, 0) + 1
         snap = obs.get("queue_snapshot")
-        self.timeline.append({
-            "t": round(f.elapsed(), 3), "targets_with_lead": f.targets_with_lead,
-            "leads": len(f.leads), "units": f.units_used,
-            "running": dict(obs.get("running") or {}),
-            "queued": dict(getattr(snap, "by_type", {}) or {}),
-        })
+        self.timeline.append(
+            {
+                "t": round(f.elapsed(), 3),
+                "targets_with_lead": f.targets_with_lead,
+                "leads": len(f.leads),
+                "units": f.units_used,
+                "running": dict(obs.get("running") or {}),
+                "queued": dict(getattr(snap, "by_type", {}) or {}),
+            }
+        )
         return obs
 
     # ── decisions ────────────────────────────────────────────────────────────
@@ -154,7 +174,7 @@ class ImpeccableController(CampaignController):
         """Workflows queued or running, by (target, stage): the ones still
         reporting, plus the ones launched that have not reported yet."""
         out: dict[tuple[int, str], int] = {}
-        for wf_id, report in (obs.get("live_reports") or {}).items():
+        for report in (obs.get("live_reports") or {}).values():
             m = getattr(report, "metrics", None) or {}
             if m.get("target") is None or not m.get("stage") or m.get("done"):
                 continue
@@ -166,22 +186,27 @@ class ImpeccableController(CampaignController):
                 out[key] = out.get(key, 0) + queued
         return out
 
-    def _launch(self, res: PolicyResult, t: int, stage: str,
-                compounds: list[str] | None = None, batch: int | None = None,
-                score: float | None = None) -> None:
+    def _launch(
+        self,
+        res: PolicyResult,
+        t: int,
+        stage: str,
+        compounds: list[str] | None = None,
+        batch: int | None = None,
+        score: float | None = None,
+    ) -> None:
         if stage == "ml1":
             ctx = {"target": t, "batch": batch, "score": None}
         else:
             self.funnel.claim(t, stage, compounds)
             ctx = {"target": t, "compounds": list(compounds), "score": score}
         self.launched[(t, stage)] = self.launched.get((t, stage), 0) + 1
-        res.launch_requests.append(
-            LaunchRequest.make(stage, context=ctx, requester=self.mode))
+        res.launch_requests.append(LaunchRequest.make(stage, context=ctx, requester=self.mode))
 
     # ── the mini-app's coordinators, one per target ──────────────────────────
 
     def _split(self, res: PolicyResult, obs: dict) -> None:
-        f, c = self.funnel, self.cfg
+        f = self.funnel
         busy = self._busy(obs)
         for t in range(f.n_targets):
             if f.has_lead(t) or sum(v for (tt, _), v in busy.items() if tt == t):
@@ -210,7 +235,6 @@ class ImpeccableController(CampaignController):
         """Compounds of target ``t`` worth promoting to fg now: ones with a
         CG estimate, no fg run and no claim, that the promotion rule would
         take."""
-        f = self.funnel
         return len(self._candidates(t))
 
     def _steer(self, res: PolicyResult, obs: dict) -> None:
@@ -225,20 +249,25 @@ class ImpeccableController(CampaignController):
                 continue
             s = f.targets[t]
             cg = f.cg_candidates(t)
-            while (cg and busy.get((t, "cg"), 0) < self.lookahead
-                   and f.fits(t, c.cost_cg * c.max_cg_sets)):
-                group, cg = cg[: c.send_cg], cg[c.send_cg:]
+            while (
+                cg
+                and busy.get((t, "cg"), 0) < self.lookahead
+                and f.fits(t, c.cost_cg * c.max_cg_sets)
+            ):
+                group, cg = cg[: c.send_cg], cg[c.send_cg :]
                 self._launch(res, t, "cg", group, score=s.docked[group[0]])
                 busy[(t, "cg")] = busy.get((t, "cg"), 0) + 1
             dock = f.dock_candidates(t)
-            while (dock and len(cg) < c.send_cg
-                   and busy.get((t, "dock"), 0) < self.lookahead
-                   and f.fits(t, c.cost_s1_exh1 * c.send_dock)):
-                group, dock = dock[: c.send_dock], dock[c.send_dock:]
+            while (
+                dock
+                and len(cg) < c.send_cg
+                and busy.get((t, "dock"), 0) < self.lookahead
+                and f.fits(t, c.cost_s1_exh1 * c.send_dock)
+            ):
+                group, dock = dock[: c.send_dock], dock[c.send_dock :]
                 self._launch(res, t, "dock", group, score=s.screened[group[0]])
                 busy[(t, "dock")] = busy.get((t, "dock"), 0) + 1
-            if (len(dock) < c.send_dock and busy.get((t, "ml1"), 0) < 1
-                    and f.fits(t, c.cost_ml1)):
+            if len(dock) < c.send_dock and busy.get((t, "ml1"), 0) < 1 and f.fits(t, c.cost_ml1):
                 b = f.next_batch(t)
                 if b is not None:
                     self._launch(res, t, "ml1", batch=b)
@@ -273,7 +302,7 @@ class ImpeccableController(CampaignController):
         # first, and never the last shot another target still needs.
         typical = c.max_s2_rounds * c.cost_s2 + 2 * c.cost_fg
         flight = {t: 0 for t in need}
-        for (t, _cid) in self.in_fg:
+        for t, _cid in self.in_fg:
             if t in flight:
                 flight[t] += 1
         while True:
@@ -348,13 +377,18 @@ class ImpeccableController(CampaignController):
         m = result.final_metrics or {}
         t = m.get("target")
         rec = {
-            "workflow_id": result.workflow_id, "stage": result.workflow_type,
-            "target": t, "returncode": result.returncode,
+            "workflow_id": result.workflow_id,
+            "stage": result.workflow_type,
+            "target": t,
+            "returncode": result.returncode,
             "cut": result.workflow_id in self.cut,
-            "wall_time_s": result.wall_time_s, "spent": dict(result.spent or {}),
+            "wall_time_s": result.wall_time_s,
+            "spent": dict(result.spent or {}),
             "resources": dict(result.resources or {}),
-            "compounds": m.get("compounds"), "batch": m.get("batch"),
-            "t_end": round(f.elapsed(), 3), "targets_with_lead": f.targets_with_lead,
+            "compounds": m.get("compounds"),
+            "batch": m.get("batch"),
+            "t_end": round(f.elapsed(), 3),
+            "targets_with_lead": f.targets_with_lead,
         }
         if result.workflow_id not in self.seen and t is not None:
             self.seen.add(result.workflow_id)
@@ -364,10 +398,18 @@ class ImpeccableController(CampaignController):
         if rec["stage"] == "fg" and t is not None:
             for cid in rec["compounds"] or []:
                 self.in_fg.pop((int(t), cid), None)
-        logger.info("[IMPECCABLE] T%s %s %s rc=%s cpus=%s — leads %d/%d, units %.1f, t=%.1fs",
-                    t, rec["stage"], rec["compounds"] or rec["batch"], result.returncode,
-                    rec["resources"].get("cpus"), f.targets_with_lead, f.n_targets,
-                    f.units_used, f.elapsed())
+        logger.info(
+            "[IMPECCABLE] T%s %s %s rc=%s cpus=%s — leads %d/%d, units %.1f, t=%.1fs",
+            t,
+            rec["stage"],
+            rec["compounds"] or rec["batch"],
+            result.returncode,
+            rec["resources"].get("cpus"),
+            f.targets_with_lead,
+            f.n_targets,
+            f.units_used,
+            f.elapsed(),
+        )
 
     def get_summary(self) -> dict:
         f = self.funnel
@@ -395,9 +437,16 @@ class ImpeccableController(CampaignController):
             "units_total": f.units_used,
             "units_available": f.total_units,
             "units_by_target": f.units_by_target(),
-            "first_lead": {str(t): {"t": x["t"], "units": x["units"], "cid": x["cid"],
-                                    "dg": x["dg"], "true_dg": x["true_dg"]}
-                           for t, x in sorted(first.items())},
+            "first_lead": {
+                str(t): {
+                    "t": x["t"],
+                    "units": x["units"],
+                    "cid": x["cid"],
+                    "dg": x["dg"],
+                    "true_dg": x["true_dg"],
+                }
+                for t, x in sorted(first.items())
+            },
             "false_leads": sum(1 for x in first.values() if x["true_dg"] > self.cfg.theta_lead),
             "fg_compounds": fg_runs,
             "tasks_by_tool": dict(f.tasks_by_tool),

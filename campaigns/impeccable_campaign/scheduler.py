@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import logging
 
+from funnel import DEPTH
+
 from aucam import (
     Allocation,
     FIFOSchedulingPolicy,
@@ -39,16 +41,16 @@ from aucam import (
     SizingContext,
 )
 
-from funnel import DEPTH
-
 logger = logging.getLogger(__name__)
 
 
 def _rank(req: LaunchRequest) -> tuple:
     score = (req.context or {}).get("score")
-    return (-DEPTH.get(req.workflow_type, -1),
-            score if isinstance(score, (int, float)) else float("inf"),
-            req.enqueued_at)
+    return (
+        -DEPTH.get(req.workflow_type, -1),
+        score if isinstance(score, (int, float)) else float("inf"),
+        req.enqueued_at,
+    )
 
 
 class ImpeccablePolicy(SchedulingPolicy):
@@ -85,11 +87,18 @@ class ImpeccablePolicy(SchedulingPolicy):
         else:
             cpus = 1.0
         cpus = max(1.0, min(cpus, free)) if free >= 1 else 1.0
-        key = (request.workflow_type, request.enqueued_at,
-               tuple((request.context or {}).get("compounds") or ()))
-        self._sized[key] = {"stage": stage, "cpus": cpus, "free": free,
-                                    "queued_fg": self._queued_fg,
-                                    "score": (request.context or {}).get("score")}
+        key = (
+            request.workflow_type,
+            request.enqueued_at,
+            tuple((request.context or {}).get("compounds") or ()),
+        )
+        self._sized[key] = {
+            "stage": stage,
+            "cpus": cpus,
+            "free": free,
+            "queued_fg": self._queued_fg,
+            "score": (request.context or {}).get("score"),
+        }
         return Allocation(spending_limit=base.spending_limit, resources={"cpus": cpus})
 
 

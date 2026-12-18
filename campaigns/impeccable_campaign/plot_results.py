@@ -52,11 +52,15 @@ SURFACE, TEXT, TEXT2, GRID = "#ffffff", "#191919", "#666666", "#e6e6e6"
 #: Figures 1 and 2 put the LADDER on the x axis and keep colour for one
 #: binary: the mini-app against everything AuCaM does.  Seven identity hues
 #: and a seven-row legend made every bar a colour lookup, and hid the result.
-BASE, ADDED = "#257de0", "#f47230"   # categorical slots 1 and 2
+BASE, ADDED = "#257de0", "#f47230"  # categorical slots 1 and 2
 #: Short rung labels, two lines, so seven fit on one axis.
 SHORT = {
-    "split": "mini-app", "pool": "+ pool", "flood": "+ launch\nall at once",
-    "steer": "+ one at\na time", "rank0": "+ P(lead)", "rank": "+ cancel",
+    "split": "mini-app",
+    "pool": "+ pool",
+    "flood": "+ launch\nall at once",
+    "steer": "+ one at\na time",
+    "rank0": "+ P(lead)",
+    "rank": "+ cancel",
     "full": "+ AuCaM\nscheduler",
 }
 
@@ -64,14 +68,29 @@ SHORT = {
 def _rung_color(arm: str) -> str:
     return BASE if arm == "split" else ADDED
 
-plt.rcParams.update({
-    "figure.facecolor": SURFACE, "axes.facecolor": SURFACE, "savefig.facecolor": SURFACE,
-    "axes.edgecolor": GRID, "axes.labelcolor": TEXT2, "xtick.color": TEXT2,
-    "ytick.color": TEXT2, "text.color": TEXT, "axes.grid": True, "grid.color": GRID,
-    "grid.linewidth": 0.8, "axes.axisbelow": True, "axes.spines.top": False,
-    "axes.spines.right": False, "font.size": 10, "axes.titlesize": 11,
-    "axes.titleweight": "bold", "legend.frameon": False,
-})
+
+plt.rcParams.update(
+    {
+        "figure.facecolor": SURFACE,
+        "axes.facecolor": SURFACE,
+        "savefig.facecolor": SURFACE,
+        "axes.edgecolor": GRID,
+        "axes.labelcolor": TEXT2,
+        "xtick.color": TEXT2,
+        "ytick.color": TEXT2,
+        "text.color": TEXT,
+        "axes.grid": True,
+        "grid.color": GRID,
+        "grid.linewidth": 0.8,
+        "axes.axisbelow": True,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "font.size": 10,
+        "axes.titlesize": 11,
+        "axes.titleweight": "bold",
+        "legend.frameon": False,
+    }
+)
 NOTE = ""  # --note: stamped on every figure, e.g. where the runs came from
 
 
@@ -90,27 +109,44 @@ def _csv(path: Path, header: list[str], rows: list[list]) -> None:
         w.writerows(rows)
 
 
-def _header(fig, title: str, note: str | None = None, handles=None, ncol: int | None = None,
-            legend_y: float = 0.915) -> None:
+def _header(
+    fig,
+    title: str,
+    note: str | None = None,
+    handles=None,
+    ncol: int | None = None,
+    legend_y: float = 0.915,
+) -> None:
     """Title, an optional note, and the legend under them: nothing on the data."""
     fig.text(0.01, 0.985, title, fontsize=11, fontweight="bold", va="top")
     if note:
         fig.text(0.01, 0.945, note, fontsize=8, color=TEXT2, va="top")
     if handles:
-        fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(0.005, legend_y),
-                   ncol=ncol or min(3, len(handles)), fontsize=8.5,
-                   handlelength=1.4, columnspacing=1.4)
+        fig.legend(
+            handles=handles,
+            loc="upper left",
+            bbox_to_anchor=(0.005, legend_y),
+            ncol=ncol or min(3, len(handles)),
+            fontsize=8.5,
+            handlelength=1.4,
+            columnspacing=1.4,
+        )
 
 
 def _footer(fig, runs) -> None:
     any_run = next(iter(next(iter(runs.values())).values()))
     imp = any_run["impeccable"]
-    fig.text(0.01, 0.005,
-             f"{imp['targets']} targets x {any_run['impeccable']['units_available'] / imp['targets']:.0f} "
-             f"units; a lead is an S3-FG mean <= -10 kcal/mol with SE <= 0.25\n"
-             f"time_scale {any_run['time_scale']}; synthetic evidence; seeds paired across arms"
-             + (f" | {NOTE}" if NOTE else ""),
-             fontsize=8, color=TEXT2, fontweight="bold" if NOTE else None)
+    fig.text(
+        0.01,
+        0.005,
+        f"{imp['targets']} targets x {any_run['impeccable']['units_available'] / imp['targets']:.0f} "
+        f"units; a lead is an S3-FG mean <= -10 kcal/mol with SE <= 0.25\n"
+        f"time_scale {any_run['time_scale']}; synthetic evidence; seeds paired across arms"
+        + (f" | {NOTE}" if NOTE else ""),
+        fontsize=8,
+        color=TEXT2,
+        fontweight="bold" if NOTE else None,
+    )
 
 
 #: Run, but not plotted: see HIDDEN in summarize.py.
@@ -153,39 +189,75 @@ def fig_leads(runs, out: Path, cpus: float) -> None:
         units = sum(i_["units_total"] for i_ in imp)
         done = sum(1 for i_ in imp if i_["goal_met"])
         n_seed = max(n_seed, len(rr))
-        xs.append(i); cs.append(_rung_color(arm))
-        gs.append(done); ms.append(sum(i_["targets"] for i_ in imp) - got)
+        xs.append(i)
+        cs.append(_rung_color(arm))
+        gs.append(done)
+        ms.append(sum(i_["targets"] for i_ in imp) - got)
         rs_.append(100.0 * got / units if units else 0.0)
-        rows.append([arm, cpus, len(rr), done, got, sum(i_["targets"] for i_ in imp),
-                     sum(i_["targets"] for i_ in imp) - got,
-                     round(100.0 * got / units if units else 0.0, 3)])
-    panels = ((ax_g, gs, "{:.0f}", n_seed, f"campaigns finished (of {n_seed})"),
-              (ax_m, ms, "{:.0f}", max(ms) if ms else 1, f"targets left with no lead (of {tot})"),
-              (ax_r, rs_, "{:.2f}", max(rs_) if rs_ else 1, "leads per 100 units spent"))
+        rows.append(
+            [
+                arm,
+                cpus,
+                len(rr),
+                done,
+                got,
+                sum(i_["targets"] for i_ in imp),
+                sum(i_["targets"] for i_ in imp) - got,
+                round(100.0 * got / units if units else 0.0, 3),
+            ]
+        )
+    panels = (
+        (ax_g, gs, "{:.0f}", n_seed, f"campaigns finished (of {n_seed})"),
+        (ax_m, ms, "{:.0f}", max(ms) if ms else 1, f"targets left with no lead (of {tot})"),
+        (ax_r, rs_, "{:.2f}", max(rs_) if rs_ else 1, "leads per 100 units spent"),
+    )
     for ax, vals, fmt, hi, label in panels:
         ax.bar(xs, vals, 0.62, color=cs, zorder=3)
-        for x, y in zip(xs, vals):
-            ax.text(x, y + hi * 0.02, fmt.format(y), ha="center", va="bottom",
-                    fontsize=9, color=TEXT, fontweight="bold")
+        for x, y in zip(xs, vals, strict=True):
+            ax.text(
+                x,
+                y + hi * 0.02,
+                fmt.format(y),
+                ha="center",
+                va="bottom",
+                fontsize=9,
+                color=TEXT,
+                fontweight="bold",
+            )
         ax.set_ylim(0, hi * 1.18)
         ax.set_ylabel(label, fontsize=9.5)
     # the dotted line is every campaign finished; the y label already says of how many
     ax_g.axhline(n_seed, color=TEXT2, lw=1, ls=":", zorder=1)
     ax_r.set_xticks(range(len(arms)))
     ax_r.set_xticklabels([SHORT.get(a, a) for a in arms], fontsize=8)
-    _header(fig, "The goal is a lead for every target, not more leads",
-            f"at {cpus:.0f} CPUs.  top: campaigns that got all {tot // n_seed if n_seed else 4}.\n"
-            "middle: the same result counted as what is still missing.\n"
-            "bottom: leads per unit spent - no time axis to argue about",
-            [Patch(color=BASE, label="the mini-app"),
-             Patch(color=ADDED, label="AuCaM")], ncol=2, legend_y=0.905)
+    _header(
+        fig,
+        "The goal is a lead for every target, not more leads",
+        f"at {cpus:.0f} CPUs.  top: campaigns that got all {tot // n_seed if n_seed else 4}.\n"
+        "middle: the same result counted as what is still missing.\n"
+        "bottom: leads per unit spent - no time axis to argue about",
+        [Patch(color=BASE, label="the mini-app"), Patch(color=ADDED, label="AuCaM")],
+        ncol=2,
+        legend_y=0.905,
+    )
     _footer(fig, runs)
     fig.tight_layout(rect=(0, 0.035, 1, 0.885))
     fig.savefig(out / "01_leads.png", dpi=160)
     plt.close(fig)
-    _csv(out / "01_leads.csv",
-         ["arm", "cpus", "seeds", "campaigns_finished", "leads", "targets",
-          "targets_missed", "leads_per_100_units"], rows)
+    _csv(
+        out / "01_leads.csv",
+        [
+            "arm",
+            "cpus",
+            "seeds",
+            "campaigns_finished",
+            "leads",
+            "targets",
+            "targets_missed",
+            "leads_per_100_units",
+        ],
+        rows,
+    )
 
 
 # ── 2: units ─────────────────────────────────────────────────────────────────
@@ -218,59 +290,120 @@ def fig_units(runs, out: Path, cpus: float) -> None:
         imp = [r["impeccable"] for r in rr.values()]
         fgc = sum(i_["fg_compounds"] for i_ in imp)
         # every lead compound, not just each target's first
-        allleads = sum(max((e["leads"] for e in (r.get("timeline") or [])), default=0)
-                       for r in rr.values())
+        allleads = sum(
+            max((e["leads"] for e in (r.get("timeline") or [])), default=0) for r in rr.values()
+        )
         first = sum(i_["targets_with_lead"] for i_ in imp)
         us = [i_["units_total"] for i_ in imp]
         avail = max(avail, max(i_["units_available"] for i_ in imp))
-        xs.append(i); cs.append(_rung_color(arm))
-        hit.append(first); miss.append(fgc - first); dup.append(allleads - first)
-        un.append(st.mean(us)); ue.append(st.stdev(us) if len(us) > 1 else 0.0)
-        rows.append([arm, cpus, len(rr), fgc, first, allleads - first, fgc - allleads,
-                     round(st.mean(us), 1)])
+        xs.append(i)
+        cs.append(_rung_color(arm))
+        hit.append(first)
+        miss.append(fgc - first)
+        dup.append(allleads - first)
+        un.append(st.mean(us))
+        ue.append(st.stdev(us) if len(us) > 1 else 0.0)
+        rows.append(
+            [
+                arm,
+                cpus,
+                len(rr),
+                fgc,
+                first,
+                allleads - first,
+                fgc - allleads,
+                round(st.mean(us), 1),
+            ]
+        )
 
     # row 1: fg runs, solid where the run found a target's first lead
     ax_f.bar(xs, hit, 0.62, color=cs, zorder=3)
-    ax_f.bar(xs, miss, 0.62, bottom=hit, color=cs, alpha=0.3, zorder=3,
-             linewidth=2, edgecolor=SURFACE)
-    top = max(h + m for h, m in zip(hit, miss))
-    for x, h, m in zip(xs, hit, miss):
-        ax_f.text(x, h / 2, f"{h:.0f}", ha="center", va="center", fontsize=9,
-                  color=SURFACE, fontweight="bold")
-        ax_f.text(x, h + m + top * 0.02, f"{m:.0f} wasted", ha="center", va="bottom",
-                  fontsize=8.5, color=TEXT)
+    ax_f.bar(
+        xs, miss, 0.62, bottom=hit, color=cs, alpha=0.3, zorder=3, linewidth=2, edgecolor=SURFACE
+    )
+    top = max(h + m for h, m in zip(hit, miss, strict=True))
+    for x, h, m in zip(xs, hit, miss, strict=True):
+        ax_f.text(
+            x,
+            h / 2,
+            f"{h:.0f}",
+            ha="center",
+            va="center",
+            fontsize=9,
+            color=SURFACE,
+            fontweight="bold",
+        )
+        ax_f.text(
+            x,
+            h + m + top * 0.02,
+            f"{m:.0f} wasted",
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+            color=TEXT,
+        )
     ax_f.set_ylim(0, top * 1.18)
     ax_f.set_ylabel("fg runs: found a first lead / did not", fontsize=9.5)
 
     for ax, vals, fmt, label in (
-            (ax_d, dup, "{:.0f}", "duplicate leads (a target already solved)"),
-            (ax_u, un, "{:.0f}", "IMPECCABLE units spent")):
+        (ax_d, dup, "{:.0f}", "duplicate leads (a target already solved)"),
+        (ax_u, un, "{:.0f}", "IMPECCABLE units spent"),
+    ):
         hi = max(vals) if max(vals) else 1
-        ax.bar(xs, vals, 0.62, color=cs, zorder=3,
-               yerr=ue if ax is ax_u else None,
-               error_kw=dict(ecolor=TEXT2, lw=1, capsize=3))
-        for x, y in zip(xs, vals):
-            ax.text(x, y + hi * 0.03, fmt.format(y), ha="center", va="bottom",
-                    fontsize=9, color=TEXT, fontweight="bold")
+        ax.bar(
+            xs,
+            vals,
+            0.62,
+            color=cs,
+            zorder=3,
+            yerr=ue if ax is ax_u else None,
+            error_kw=dict(ecolor=TEXT2, lw=1, capsize=3),
+        )
+        for x, y in zip(xs, vals, strict=True):
+            ax.text(
+                x,
+                y + hi * 0.03,
+                fmt.format(y),
+                ha="center",
+                va="bottom",
+                fontsize=9,
+                color=TEXT,
+                fontweight="bold",
+            )
         ax.set_ylabel(label, fontsize=9.5)
         ax.set_ylim(0, hi * 1.2)
     ax_u.axhline(avail, color=TEXT2, lw=1, ls=":", zorder=1)
     ax_u.set_ylim(0, avail * 1.12)
     ax_u.set_xticks(range(len(arms)))
     ax_u.set_xticklabels([SHORT.get(a, a) for a in arms], fontsize=8)
-    _header(fig, "What the expensive stage bought",
-            f"at {cpus:.0f} CPUs, summed over the seeds.  top: fg runs, solid where\n"
-            "the run found a target's FIRST lead.  middle: leads that landed on a\n"
-            "target already solved.  bottom: units spent, against every unit there was",
-            [Patch(color=BASE, label="the mini-app"),
-             Patch(color=ADDED, label="AuCaM")], ncol=2, legend_y=0.905)
+    _header(
+        fig,
+        "What the expensive stage bought",
+        f"at {cpus:.0f} CPUs, summed over the seeds.  top: fg runs, solid where\n"
+        "the run found a target's FIRST lead.  middle: leads that landed on a\n"
+        "target already solved.  bottom: units spent, against every unit there was",
+        [Patch(color=BASE, label="the mini-app"), Patch(color=ADDED, label="AuCaM")],
+        ncol=2,
+        legend_y=0.905,
+    )
     _footer(fig, runs)
     fig.tight_layout(rect=(0, 0.035, 1, 0.885))
     fig.savefig(out / "02_units.png", dpi=160)
     plt.close(fig)
-    _csv(out / "02_units.csv",
-         ["arm", "cpus", "seeds", "fg_runs", "fg_found_first_lead", "duplicate_leads",
-          "fg_found_nothing", "units_mean"], rows)
+    _csv(
+        out / "02_units.csv",
+        [
+            "arm",
+            "cpus",
+            "seeds",
+            "fg_runs",
+            "fg_found_first_lead",
+            "duplicate_leads",
+            "fg_found_nothing",
+            "units_mean",
+        ],
+        rows,
+    )
 
 
 # ── 3: leads against units spent ────────────────────────────────
@@ -296,34 +429,43 @@ def fig_leads_per_unit(runs, out: Path, cpus: float) -> None:
     arms = [a for a in _arms(runs, [cpus]) if a != "flood"]
     fig, ax = plt.subplots(1, 1, figsize=(6.8, 4.9))
     rows, avail = [], 0.0
-    grid = [i * 5.0 for i in range(97)]          # 0 .. 480 units
+    grid = [i * 5.0 for i in range(97)]  # 0 .. 480 units
     for arm in arms:
         rr = runs.get((arm, cpus), {})
         if not rr:
             continue
-        avail = max(avail, max(r["impeccable"]["units_available"]
-                               for r in rr.values()))
+        avail = max(avail, max(r["impeccable"]["units_available"] for r in rr.values()))
         # Each seed: the spend that bought its 1st, 2nd, ... lead.
-        spends = [sorted(v["units"] for v in r["impeccable"]["first_lead"].values())
-                  for r in rr.values()]
+        spends = [
+            sorted(v["units"] for v in r["impeccable"]["first_lead"].values()) for r in rr.values()
+        ]
         ys = [st.mean([sum(1 for s in sp if s <= u) for sp in spends]) for u in grid]
         lead = arm in ("split", "rank0")
-        ax.plot(grid, ys, color=_rung_color(arm), zorder=3 if lead else 2,
-                lw=2.4 if lead else 1.0, alpha=1.0 if lead else 0.35,
-                label=ARMS[arm][0] if lead else None)
-        rows += [[arm, cpus, u, round(y, 3)] for u, y in zip(grid, ys)]
+        ax.plot(
+            grid,
+            ys,
+            color=_rung_color(arm),
+            zorder=3 if lead else 2,
+            lw=2.4 if lead else 1.0,
+            alpha=1.0 if lead else 0.35,
+            label=ARMS[arm][0] if lead else None,
+        )
+        rows += [[arm, cpus, u, round(y, 3)] for u, y in zip(grid, ys, strict=True)]
     ax.axvline(avail, color=TEXT2, lw=1, ls=":", zorder=1)
     ax.set_xlabel("IMPECCABLE units spent")
     ax.set_xlim(0, avail * 1.02)
     ax.set_ylabel("targets with a lead (mean of the seeds)")
-    ax.text(avail, 0.06, " all the units", ha="left", va="bottom",
-            fontsize=8.5, color=TEXT2)
-    _header(fig, "Leads for the budget spent",
-            f"at {cpus:.0f} CPUs.  the same 4 x 120 units in every arm, so whichever\n"
-            "curve is higher has more leads for the same spend; the intermediate\n"
-            "rungs are drawn faintly between them",
-            [Patch(color=BASE, label="the mini-app"),
-             Patch(color=ADDED, label="AuCaM, steered")], ncol=2, legend_y=0.855)
+    ax.text(avail, 0.06, " all the units", ha="left", va="bottom", fontsize=8.5, color=TEXT2)
+    _header(
+        fig,
+        "Leads for the budget spent",
+        f"at {cpus:.0f} CPUs.  the same 4 x 120 units in every arm, so whichever\n"
+        "curve is higher has more leads for the same spend; the intermediate\n"
+        "rungs are drawn faintly between them",
+        [Patch(color=BASE, label="the mini-app"), Patch(color=ADDED, label="AuCaM, steered")],
+        ncol=2,
+        legend_y=0.855,
+    )
     _footer(fig, runs)
     fig.tight_layout(rect=(0, 0.07, 1, 0.80))
     fig.savefig(out / "03_leads_per_unit.png", dpi=160)
@@ -332,12 +474,12 @@ def fig_leads_per_unit(runs, out: Path, cpus: float) -> None:
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument("results", nargs="?", default="results")
     p.add_argument("--out", default="figures")
-    p.add_argument("--cpus", type=float, default=4.0,
-                   help="the capacity the figures show")
+    p.add_argument("--cpus", type=float, default=4.0, help="the capacity the figures show")
     p.add_argument("--note", default="", help="text stamped on every figure's footer")
     a = p.parse_args()
     global NOTE

@@ -28,19 +28,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
-
-from aucam import CampaignDecision, WorkflowReporter
 
 from funnel import Funnel, run_job, run_screen
 
+from aucam import CampaignDecision, WorkflowReporter
+
 logger = logging.getLogger(__name__)
 
-_DURATION = {"ml1": "ml1", "dock": "s1", "esmacs_cg": "cg", "ddmd_round": "s2",
-             "esmacs_fg": "fg"}
+_DURATION = {"ml1": "ml1", "dock": "s1", "esmacs_cg": "cg", "ddmd_round": "s2", "esmacs_fg": "fg"}
 
 
-class _Cancelled(Exception):
+class _CancelledError(Exception):
     pass
 
 
@@ -84,29 +82,39 @@ def make_stage_block(stage: str, funnel: Funnel, *, time_scale: float = 0.0):
                 ests = [snap["fg_mean"]]
             await reporter.emit(
                 score=-min(ests) if ests else None,
-                metrics={**snap, "units_used": funnel.units_used,
-                         "targets_with_lead": funnel.targets_with_lead},
+                metrics={
+                    **snap,
+                    "units_used": funnel.units_used,
+                    "targets_with_lead": funnel.targets_with_lead,
+                },
             )
             signal = await reporter.poll()
             if signal is CampaignDecision.PAUSE:
                 signal = await reporter.wait_for_resume()
             if signal in (CampaignDecision.CANCEL, CampaignDecision.FINISH):
-                raise _Cancelled
+                raise _CancelledError
 
         try:
             target = int(context.get("target", 0))
             if stage == "ml1":
-                result = await run_screen(funnel, target, int(context["batch"]),
-                                          run_task, progress)
+                result = await run_screen(funnel, target, int(context["batch"]), run_task, progress)
             else:
-                result = await run_job(funnel, target, stage, list(context["compounds"]),
-                                       cpus, run_task, progress)
-        except _Cancelled:
+                result = await run_job(
+                    funnel, target, stage, list(context["compounds"]), cpus, run_task, progress
+                )
+        except _CancelledError:
             logger.info("[%s:%s] cancelled", stage, reporter.wf_id)
             return
-        await reporter.emit(score=None, metrics={**result, "cpus_in_use": 0, "done": True,
-                                                 "units_used": funnel.units_used,
-                                                 "targets_with_lead": funnel.targets_with_lead})
+        await reporter.emit(
+            score=None,
+            metrics={
+                **result,
+                "cpus_in_use": 0,
+                "done": True,
+                "units_used": funnel.units_used,
+                "targets_with_lead": funnel.targets_with_lead,
+            },
+        )
 
     block.__name__ = f"impeccable_{stage}"
     return block

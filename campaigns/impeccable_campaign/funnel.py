@@ -120,15 +120,20 @@ class Funnel:
         return round(sum(self.cfg.budget - s.budget_left for s in self.targets.values()), 9)
 
     def units_by_target(self) -> dict[int, float]:
-        return {t: round(self.cfg.budget - s.budget_left, 9)
-                for t, s in self.targets.items()} if not self.pooled else {}
+        return (
+            {t: round(self.cfg.budget - s.budget_left, 9) for t, s in self.targets.items()}
+            if not self.pooled
+            else {}
+        )
 
     # ── what the funnel knows ────────────────────────────────────────────────
 
     def cg_mean(self, t: int, cid: str) -> float | None:
         return self.targets[t]._estimate("CG", cid)
 
-    def fg_stats(self, t: int, cid: str, extra: list[float] | None = None) -> tuple[float, float, int]:
+    def fg_stats(
+        self, t: int, cid: str, extra: list[float] | None = None
+    ) -> tuple[float, float, int]:
         vals = self.targets[t].fg.get(cid, []) + list(extra or [])
         mean, se = chem.mean_se(vals, self.cfg.sigma_fg)
         return mean, se, len(vals)
@@ -150,10 +155,12 @@ class Funnel:
             if key not in self.leads and s.lead_confirmed(cid):
                 mean, se, _ = self.fg_stats(t, cid)
                 self.leads[key] = {
-                    "target": t, "cid": cid,
+                    "target": t,
+                    "cid": cid,
                     "t": round(self.elapsed(), 3),
                     "units": self.units_used,
-                    "dg": mean, "se": se,
+                    "dg": mean,
+                    "se": se,
                     "true_dg": chem.true_dg(self.seeds[t], cid, self.cfg),
                 }
 
@@ -168,7 +175,9 @@ class Funnel:
             b *= c.pose_decay
         return b * c.pose_decay
 
-    def posterior(self, t: int, cid: str, fg: tuple[float, int] | None = None) -> tuple[float, float]:
+    def posterior(
+        self, t: int, cid: str, fg: tuple[float, int] | None = None
+    ) -> tuple[float, float]:
         """Mean and SD of the compound's true dG given every measurement so
         far: the library prior, ML1, docking, its S3-CG sets and -- given as
         (mean, n sets) -- its S3-FG sets.  Gaussian, each stage's own noise."""
@@ -182,11 +191,11 @@ class Funnel:
         meas += [(v, c.sigma_cg) for v in s.cg.get(cid, [])]
         if fg is not None and fg[1] > 0:
             meas.append((fg[0] - self.fg_bias, c.sigma_fg / math.sqrt(fg[1])))
-        prec = 1.0 / c.dg_spread ** 2
+        prec = 1.0 / c.dg_spread**2
         num = c.dg_mean * prec
         for v, sd in meas:
-            prec += 1.0 / sd ** 2
-            num += v / sd ** 2
+            prec += 1.0 / sd**2
+            num += v / sd**2
         return num / prec, math.sqrt(1.0 / prec)
 
     def p_lead(self, t: int, cid: str, fg: tuple[float, int] | None = None) -> float:
@@ -232,14 +241,16 @@ class Funnel:
     def dock_candidates(self, t: int) -> list[str]:
         s = self.targets[t]
         held = self._claims(t, "dock")
-        return [c for c in s.best("ML1", len(s.screened))
-                if c not in s.docked and c not in held]
+        return [c for c in s.best("ML1", len(s.screened)) if c not in s.docked and c not in held]
 
     def cg_candidates(self, t: int) -> list[str]:
         s, c = self.targets[t], self.cfg
         held = self._claims(t, "cg")
-        return [x for x in s.best("S1", len(s.docked))
-                if x not in s.cg and x not in held and s.docked[x] <= c.fx_cg_threshold]
+        return [
+            x
+            for x in s.best("S1", len(s.docked))
+            if x not in s.cg and x not in held and s.docked[x] <= c.fx_cg_threshold
+        ]
 
     def fg_candidates(self, t: int, *, threshold: bool = True) -> list[str]:
         """Compounds with a CG estimate and no fg run.  ``threshold``: only
@@ -255,10 +266,13 @@ class Funnel:
     def claim(self, t: int, stage: str, compounds: list[str]) -> None:
         self._claims(t, stage).update(compounds)
 
+
 # ── one stage job ────────────────────────────────────────────────────────────
 
 
-def _next_calls(funnel: Funnel, job: JobState, cid: str, fg_parallel: int) -> list[tuple[str, dict]]:
+def _next_calls(
+    funnel: Funnel, job: JobState, cid: str, fg_parallel: int
+) -> list[tuple[str, dict]]:
     """The calls ``cid`` needs next, by the mini-app's executor rule.  At most
     one at a time per compound, except a compound's first S3-FG sets: one set
     can never confirm a lead (its SE is the nominal 0.3 > 0.25), so with
@@ -309,8 +323,9 @@ def _task_input(funnel: Funnel, t: int, job: JobState, tool: str, cid: str, args
     return make_input(**common, k=len(s.fg.get(cid, [])) + sets + fly, rounds_done=done)
 
 
-async def run_screen(funnel: Funnel, t: int, batch: int, run_task: RunTask,
-                     progress: Progress) -> dict:
+async def run_screen(
+    funnel: Funnel, t: int, batch: int, run_task: RunTask, progress: Progress
+) -> dict:
     """An ``ml1`` workflow: one batch of target ``t`` through the surrogate."""
     from impeccable.workers import make_input  # noqa: PLC0415
 
@@ -327,8 +342,15 @@ async def run_screen(funnel: Funnel, t: int, batch: int, run_task: RunTask,
     return {"stage": "ml1", "target": t, "batch": batch, "top": len(out["value"]["top"])}
 
 
-async def run_job(funnel: Funnel, t: int, stage: str, compounds: list[str], cpus: int,
-                  run_task: RunTask, progress: Progress) -> dict:
+async def run_job(
+    funnel: Funnel,
+    t: int,
+    stage: str,
+    compounds: list[str],
+    cpus: int,
+    run_task: RunTask,
+    progress: Progress,
+) -> dict:
     """A ``dock``, ``cg`` or ``fg`` workflow on target ``t``: its compounds
     through the stage's rule, at most ``cpus`` tasks at once.  A compound's next
     call starts as soon as its last one is back.  The results are folded into
@@ -360,10 +382,16 @@ async def run_job(funnel: Funnel, t: int, stage: str, compounds: list[str], cpus
     def snapshot() -> dict:
         rep = job.report()
         out: dict[str, Any] = {
-            "stage": stage, "target": t, "compounds": list(compounds), "cpus": cpus,
-            "cpus_in_use": len(running), "running": len(running),
-            "report": {c: {k: round(v, 4) if isinstance(v, float) else v
-                           for k, v in e.items()} for c, e in rep.items()},
+            "stage": stage,
+            "target": t,
+            "compounds": list(compounds),
+            "cpus": cpus,
+            "cpus_in_use": len(running),
+            "running": len(running),
+            "report": {
+                c: {k: round(v, 4) if isinstance(v, float) else v for k, v in e.items()}
+                for c, e in rep.items()
+            },
         }
         if stage == "fg":  # what the controller's cancel rule reads
             c = compounds[0]
