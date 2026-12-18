@@ -61,7 +61,7 @@ reached:
 ## Example campaigns
 
 Each one has its own README in
-[`campaigns/`](https://github.com/radical-cybertools/aucam/tree/main/campaigns):
+[`campaigns/`](https://github.com/radical-cybertools/aucam/tree/devel/campaigns):
 
 | Campaign | Shows |
 |---|---|
