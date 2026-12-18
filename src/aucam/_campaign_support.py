@@ -7,6 +7,7 @@ import inspect
 import json
 import logging
 import math
+import numbers
 import threading
 import time
 from contextlib import suppress
@@ -448,15 +449,22 @@ def _as_finite_float(value: Any) -> float | None:
 
     An int can be too large to convert to a float, and `math.isfinite` raises
     OverflowError on such an int rather than returning False, so the
-    conversion is guarded instead of tested.
+    conversion is guarded instead of tested.  Any real number counts, NumPy
+    scalars included: np.float32 is not a float, unlike np.float64.
     """
-    if not isinstance(value, (int, float)):
+    if not isinstance(value, numbers.Real):
         return None
     try:
         number = float(value)
     except (OverflowError, ValueError):
         return None
     return number if math.isfinite(number) else None
+
+
+def _short_repr(value: Any, limit: int = 80) -> str:
+    """repr(value), cut to fit a log line."""
+    text = repr(value)
+    return text if len(text) <= limit else f"{text[:limit]}…"
 
 
 def _reported_amount(value: Any) -> float | None:
