@@ -36,8 +36,13 @@ fi
 
 args_for() {
     case "$1" in
-        split) echo "--mode split --no-pool --scheduler fifo" ;;
-        pool)  echo "--mode split --scheduler fifo" ;;
+        # --no-cancel on the two baselines: cancel defaults on in config.py and
+        # _cancel() runs before the mode branch, so without it the mini-app arms
+        # would carry AuCaM's P(lead) cancellation -- the rung `rank` adds.  It
+        # never fired in either arm (0 cancels in 60 runs), so the published
+        # numbers are unaffected; this keeps the ladder honest.
+        split) echo "--mode split --no-pool --no-cancel --scheduler fifo" ;;
+        pool)  echo "--mode split --no-cancel --scheduler fifo" ;;
         flood) echo "--mode steer --promote threshold --no-cancel --no-rate-limit --scheduler fifo" ;;
         steer) echo "--mode steer --promote threshold --no-cancel --scheduler fifo" ;;
         rank0) echo "--mode steer --promote rank --no-cancel --scheduler fifo" ;;

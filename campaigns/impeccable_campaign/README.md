@@ -13,6 +13,16 @@ synthetic evidence are kept, imported from your checkout (`IMPECCABLE_DIR`)
 and used unchanged. The evidence is synthetic, so the numbers describe the
 runtime, not the science.
 
+**Three codebases meet here**, so every name below is attributed on first use:
+
+| | what it is | names it owns |
+|---|---|---|
+| the mini-app | the IMPECCABLE funnel being run | `impeccable.chem`, `impeccable.workers.run_tool`, the stage names `ml1`/`dock`/`cg`/`fg`, and the chemistry parameters `dg_mean`, `dg_spread`, `sigma_cg`, `sigma_fg`, `theta_lead` |
+| AuCaM | the manager around it | `CampaignDecision`, `WorkflowReporter`, `LaunchRequest`, `policy_interval_s` |
+| this directory | the glue between them | `ImpeccablePolicy`, `p_admit`, `p_cancel`, `fg_slots`, `ready_keep`, `rate_limit`, `time_scale`, the arm names, and every `*.py` here |
+
+`IMPECCABLE_DIR` points at the mini-app's checkout; nothing here edits it.
+
 ## The workload
 
 The mini-app's own `configs/pilot.yaml`, unchanged: **4 target proteins, each
@@ -27,22 +37,29 @@ afford about four shots at `fg`, and nothing else it does costs enough to
 matter.** So the campaign is decided by one question: which compound goes to
 `fg`, on which target.
 
-**Targets are not equally hard.** In the first five seeds, four targets in
-five reach a lead on their first `fg` compound and leave 40 or more of their
-120 units unspent; the rest need two to thirteen compounds and run out. Which
-is which cannot be known before the run.
+**Targets are not equally hard.** Of the 40 targets the mini-app runs at 4
+CPUs, 30 reach a lead having spent 80 or fewer of their 120 units, 3 reach one
+only after spending nearly all of them, and 7 burn all 120 and fail. Which is
+which cannot be known before the run.
 
-| Units to the first lead | T0 | T1 | T2 | T3 |
+| Units spent of 120 | T0 | T1 | T2 | T3 |
 |---|---|---|---|---|
-| seed 1 | 76 | 72 | 85 | **440** |
-| seed 2 | 72 | 96 | **233** | 76 |
-| seed 3 | 74 | **161** | 72 | 80 |
-| seed 4 | 65 | 59 | 72 | 79 |
-| seed 5 | 75 | 77 | 73 | 73 |
+| seed 1 | 116.3 | 62.3 | 70.8 | **120.0** |
+| seed 2 | 66.9 | **120.0** | **120.0** | 60.3 |
+| seed 3 | 72.5 | **120.0** | 63.0 | 61.3 |
+| seed 4 | 57.8 | 63.6 | 56.2 | 115.2 |
+| seed 5 | 67.8 | 72.2 | 63.6 | 62.5 |
+| seed 6 | **120.0** | 60.5 | 63.4 | 61.2 |
+| seed 7 | 77.0 | 60.9 | **120.0** | 62.0 |
+| seed 8 | 59.4 | 71.2 | 61.9 | **120.0** |
+| seed 9 | 57.1 | 68.2 | 66.6 | 60.8 |
+| seed 10 | 67.7 | 60.8 | 64.0 | 110.6 |
 
-The mini-app gives each target 120 units of its own, so the bold targets fail
-while their neighbours hand back unspent units. That split has to be chosen
-before anyone knows which column is bold.
+Bold is a target that spent its whole budget without a lead
+(`units_by_target` in `results/split-c4-s*.json`). The mini-app gives each
+target 120 units of its own, so the bold targets fail while the targets that
+succeed hand back a mean of 51 units each. That split has to be chosen before
+anyone knows which cell is bold.
 
 ## The campaign
 
@@ -128,7 +145,11 @@ about the same in total (306 of 480 against 311), but they spend it
 differently: the mini-app's units go on targets it then abandons, AuCaM's go
 on finishing them, and it takes about two compounds fewer into `fg` doing it.
 On the seeds the mini-app also finishes, AuCaM uses about a fifth fewer units
-(below). One target — seed 2's third — is never cracked by any arm.
+(below). These are the 4-CPU figures: at 2 and 8 CPUs the mini-app finishes 5
+campaigns in 10 rather than 4, so the gap in finished campaigns is 4 rather
+than 5. One target — seed 7's third — is the single lead the `P(lead)` arms
+never find, at any CPU count, though `steer` finds it on the fixed
+threshold.
 
 **Where the gain comes from**, in leads per step at 4 CPUs:
 
@@ -160,8 +181,10 @@ On the seeds the mini-app also finishes, AuCaM uses about a fifth fewer units
   campaign. By the time an S3-FG set can be judged, the compound's four
   DeepDriveMD rounds — 16 of its 26 units — are already spent. The rule is in
   the controller because it is correct, not because it pays here.
-- **The scheduler buys time, not leads** (`full`): same 39/40, but it is the
-  only AuCaM arm that is not slower than the mini-app (below).
+- **The scheduler buys time, not leads** (`full`): the same 39/40 at 4 CPUs,
+  and it is the only AuCaM arm that is not slower than the mini-app (below).
+  At 8 CPUs it costs one — 38/40 and 8 finished runs against `rank`'s 39 and
+  9 — which is inside the run-to-run noise described under *Limits*.
 
 **AuCaM is slower in wall time.** Paired on the seeds the mini-app finished
 (`summarize.py`'s second table), it uses about a fifth fewer units and takes
@@ -188,6 +211,35 @@ reaches 4 of 4 using 35%. Busy CPUs are not the goal.
 0 to 4 per 40 targets, with no consistent difference between the arms.
 Promoting by `P(lead)` picks better compounds to try; it does not make the
 confirmation test stricter.
+
+## Limits
+
+**The baseline is a reimplementation.** `--mode split` is this controller
+emulating the mini-app's coordinator: the mini-app's chemistry
+(`impeccable.chem`), its fixed CG threshold, one workflow per target and 120
+units each, with no call to `P(lead)`. It reproduces the mini-app's policy,
+not its code.
+
+**`P(lead)` knows the mock's parameters.** Its posterior is built from the
+mini-app's own `dg_mean`, `dg_spread`, `sigma_cg`, `sigma_fg` and pose bias,
+which a real campaign would have to estimate, so promotion is better
+calibrated here than it would be on real tools. It never reads a compound's
+hidden true dG — that is used only to count false leads afterwards.
+
+**The outcome is not deterministic in the CPU count.** Concurrency changes
+which compounds are in flight when the budget runs out. The mini-app finds the
+same 33 of 40 leads at 2, 4 and 8 CPUs but finishes 4 campaigns at 4 and 5 at
+the other two, so a one-lead difference between adjacent rungs is inside this
+noise. Only the pooling step (+3) and `flood`'s collapse (−14) sit well
+outside it.
+
+**Times are mock durations.** Wall-clock figures come from tasks sleeping
+their stage's duration × `time_scale`, and units are the mini-app's own cost
+model, not measured node-hours. The ordering of the arms should survive on
+real tools; the ratios should not be read as speedups.
+
+**10 seeds, 40 targets per row.** Enough to separate the pooling step and
+`flood`, not enough to separate `rank0`, `rank` and `full` from each other.
 
 ## Running it
 
