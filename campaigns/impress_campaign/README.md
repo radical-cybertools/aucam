@@ -201,7 +201,7 @@ giving up the near-free later ones, and cost 2.1 designs under the even split;
 ## Running it
 
 ```bash
-python make_specs.py --from $IMPRESS_DIR/campaigns/mock-small-molecule-binding.yaml --out specs
+python make_specs.py                  # into specs/, from your IMPRESS checkout ($IMPRESS_DIR)
 SPECS_DIR=specs REPEATS=15 BUDGET=2.0 ./run_experiments.sh   # all six arms
 python plot_results.py                                        # redraw only
 ```
@@ -224,7 +224,8 @@ left alone), `policy_interval_s` 0.2 (must be well under a workflow's ~1.4 s;
 `run_campaign.py` warns otherwise), `IMPRESS_A_MOCK_SPREAD` 6 (at 3 `marginal`
 always yields, at 10 `dead_end` starts to).
 
-On Delta, set `--account` in `delta_sbatch.sh` and `sbatch` it.
+On Delta, set `SBATCH_ACCOUNT` and `sbatch delta_sbatch.sh`; the top of that
+script has the steps.
 
 ## Files
 

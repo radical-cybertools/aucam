@@ -9,10 +9,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - `aucam.__version__`.
+- `context["workflow_id"]`: a Python workflow that takes `context` now knows
+  which instance it is, for example to seed each one differently. It replaces
+  any `workflow_id` entry of the launch request's own `context`.
 - A documentation site, with an API reference:
   https://radical-cybertools.github.io/aucam/. It replaces the Markdown guides
   in `docs/`.
 - Links and classifiers on the PyPI page.
+
+### Fixed
+
+- A workflow ended with `FINISH` no longer counts towards its type's learned
+  cost. It stopped early, so it made later workflows of the type look cheaper
+  than they are.
 
 ## [0.2.0] 2026-12-16
 

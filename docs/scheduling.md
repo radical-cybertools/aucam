@@ -33,7 +33,8 @@ For each, the first of these that applies:
 1. the controller's amount for this launch (`LaunchRequest.spending_limit`,
    `resources`);
 2. what AuCaM learned: the type's average cost or peak use **+ 25 %**, once 3
-   workflows of the type have succeeded (`min_cost_samples`);
+   workflows of the type have succeeded (`min_cost_samples`). The cost leaves
+   out workflows ended with `FINISH`, which stopped early;
 3. after a workflow of the type was cancelled at its limit, that limit
    **+ 25 %**;
 4. the type's starting value (`WorkflowConfig.spending_limit`, `resources`).

@@ -12,8 +12,9 @@ any function that declares them **by exactly these names**:
 - `reporter` — reports to AuCaM and receives its signals;
 - `flow` — the AsyncFlow engine. Submit compute steps as `@flow` tasks, so they
   run on the allocation, are cancelled with the workflow and are charged to it;
-- `context` — the `context` of this launch request, plus `spending_limit` and
-  `resources`: what AuCaM gave this workflow.
+- `context` — the `context` of this launch request, plus `workflow_id` (this
+  instance, e.g. to seed it) and what AuCaM gave it: `spending_limit` and
+  `resources`.
 
 ```python
 async def my_worker(reporter: WorkflowReporter, flow=None, context=None) -> None:

@@ -68,5 +68,6 @@ Each one has its own README in
 | `demo_campaign` | Every AuCaM feature in one file; runs on a laptop in seconds |
 | `hpc_campaign` | The same on a cluster: YAML configuration, Dragon, telemetry, SLURM. Copy this one to start your own |
 | `ddsim_aucam` | DeepDriveSim workflows |
+| `impeccable_campaign` | Drug-discovery funnel with IMPECCABLE |
 | `impress_campaign` | Protein design with IMPRESS |
 | `rose_campaign` | Active learning with ROSE |
