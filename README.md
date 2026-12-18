@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/radical-cybertools/aucam/actions/workflows/tests.yml/badge.svg)](https://github.com/radical-cybertools/aucam/actions/workflows/tests.yml)
 [![Docs](https://img.shields.io/badge/docs-latest-brightgreen.svg)](https://radical-cybertools.github.io/aucam/)
-[![Python Version](https://img.shields.io/pypi/pyversions/aucam.svg)](https://pypi.org/project/aucam/)
+[![Python Version](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://pypi.org/project/aucam/)
 [![PyPI Version](https://img.shields.io/pypi/v/aucam.svg)](https://pypi.org/project/aucam/)
 [![License](https://img.shields.io/pypi/l/aucam.svg)](https://github.com/radical-cybertools/aucam/blob/main/LICENSE)
 
