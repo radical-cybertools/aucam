@@ -1,4 +1,4 @@
-"""Bridges to radical.adr (S1): an ADR policy as the campaign's controller, and
+"""Bridges to radical.adr: an ADR policy as the campaign's controller, and
 as its scheduling policy.
 
 An ADR ``Policy`` has one async step, ``decide(obs) -> Decision``: actions
@@ -46,7 +46,7 @@ def _kind(action: Any) -> str:
 
 
 class ADRController(CampaignController):
-    """A campaign controller that decides with a radical.adr ``Policy`` (S1).
+    """A campaign controller that decides with a radical.adr ``Policy``.
 
     Every policy cycle AuCaM awaits ``policy.decide(obs)`` (the controller's
     observation plus ``obs["cycle"]``) and applies the Decision:
@@ -157,7 +157,7 @@ class ADRController(CampaignController):
 
 
 class ADRSchedulingPolicy(RankingSchedulingPolicy):
-    """Ranks queued workflow types from ADR ``directives`` (S1).
+    """Ranks queued workflow types from ADR ``directives``.
 
     The directives are ``{"rank": [type, ...], "value": {type: factor}}``,
     taken from ``controller`` (an ADRController: its last Decision, so no extra

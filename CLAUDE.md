@@ -4,19 +4,12 @@ Guidance for Claude Code in this repository.
 
 ## Read first
 
-- `docs/architecture-overview.md` — what AuCaM does and the
-  **design decisions** behind it. Don't change a decision listed there without
-  asking.
-- `docs/known-gaps.md` — what is planned or not implemented yet, with how it
-  should work. Read it before working on budgets, checkpointing, command-line
-  reporting, cancellation or campaign exit; update it when you implement or
-  fix an entry.
+- `docs/concepts.md` — what AuCaM does and the **design decisions** behind it
+  (the "*Why:*" notes). Don't change one without asking. If a request conflicts
+  with the documented design, point out the conflict instead of silently
+  diverging.
 - `docs/budget.md` — budget and spending behaviour as implemented.
-- The design originals are Google Docs owned by the team
-  ([AuCaM Design](https://docs.google.com/document/d/16oeg4FGlew5XUsdDedk4V3qdui3LhJqB_qwxlIn4C8Q/edit),
-  [Detailed Design](https://docs.google.com/document/d/1aIEElgo-jP7h95SJR1cfMa-pHe4bk-zvnHtNxuryWC8/edit)).
-  If code or a request conflicts with the documented design, point out the
-  conflict instead of silently diverging.
+- `CONTRIBUTING.md` — the public API guard, the changelog and releases.
 
 ## Rules
 
@@ -39,8 +32,7 @@ Guidance for Claude Code in this repository.
   an intended change. Checkpoints and reports written by earlier versions must
   keep loading (`tests/test_compat.py`).
 - Terms: CampaignManager (CM), `run(spec)` → `CampaignOutcome`,
-  CampaignBudget, `declared_spending`,
-  CampaignController, PolicyResult, WorkflowQueue, SchedulingPolicy,
+  CampaignBudget, CampaignController, PolicyResult, WorkflowQueue, SchedulingPolicy,
   WorkflowReporter, DataBackend.
 
 ## Traps
@@ -52,22 +44,21 @@ Guidance for Claude Code in this repository.
   function declares parameters with exactly these names.
 - `_on_done` (in `_launch`) is a synchronous done-callback: it cannot await.
 - Command-line workflows can report only with the Redis or Dragon backend.
-- The built-in `goal_type`/`goal_n` goal ends a campaign with
-  `controller_terminate`; `goals_satisfied` is for `Goal` objects.
+- `terminate=True` ends a campaign with `goals_satisfied` if the controller's
+  `is_goal_reached()` is true (as with the built-in `goal_type`/`goal_n`), else
+  with `controller_terminate`.
 - `max_queue_depth` only warns.
 
 ## Commands
 
 ```bash
 pip install -e ".[dev]"      # Python ≥ 3.11; [redis] for Redis + aucam-report
-pytest                       # tests needing unreleased radical.asyncflow features skip (known-gaps X1)
+pytest                       # tests needing unreleased radical.asyncflow features skip
 pytest -m "not slow"
 ruff check . && ruff format --check .   # lint (fix: ruff check --fix .)
 python docs/figures/src/architecture.py              # redraw the architecture figure
 python campaigns/hpc_campaign/figures/doc_figures.py # redraw the budget/bandit figures (~1 min)
 ```
-
-`docs/code-walkthrough.md` has the module map and main code paths.
 
 ## Campaign experiments (`campaigns/*`)
 
@@ -165,32 +156,8 @@ workload.
 
 ## Campaigns on Delta (NCSA)
 
-`campaigns/ddsim_aucam/README.md` is the quickstart for running the DDSim
-campaign. The key steps:
-
-```bash
-# 1 — set WORK_DIR; three sibling repos must exist under it:
-#     aucam/  DeepDriveSim/  workflow-mini-apps/
-export WORK_DIR=/work/nvme/bdyk/<project>/<username>
-
-# 2 — create the VE once (≈ 5 min; builds mpi4py from source)
-bash campaigns/ddsim_aucam/delta_env_setup.sh
-
-# 3 — activate (sets DDSIM_DIR, MINIAPPS_PYTHON, LD_LIBRARY_PATH, thread limits)
-source campaigns/ddsim_aucam/delta_env_setup.sh
-
-# 4a — run locally (concurrent engine, login node)
-cd campaigns/ddsim_aucam
-python run_campaign.py --engine concurrent \
-    --global-config campaign_configs/global.yaml \
-    --campaign-config campaign_configs/campaign.yaml \
-    --telemetry-dir aucam-tel-local
-
-# 4b — run on HPC via SLURM
-export SBATCH_ACCOUNT=<project>-delta-gpu
-mkdir -p campaigns/ddsim_aucam/logs
-ENGINE=concurrent sbatch campaigns/ddsim_aucam/delta_sbatch.sh
-```
+`campaigns/ddsim_aucam/README.md` and `campaigns/hpc_campaign/README.md` have the
+steps.
 
 **Delta-specific VE requirements** (already handled by `delta_env_setup.sh`):
 

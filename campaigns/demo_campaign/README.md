@@ -1,24 +1,57 @@
 # Demo campaign
 
 One self-contained file, `run_campaign.py`, that uses every AuCaM feature a
-campaign normally needs: two simulation types and an analysis triggered by
-their results, a goal, a spending limit, cancellation, and a scheduling
-policy that learns which type to prefer. Nothing to configure — no YAML, no
-cluster.
+campaign normally needs. It runs in a few seconds: no YAML, no cluster.
 
 ```bash
 cd campaigns/demo_campaign
 python run_campaign.py
 ```
 
-It is documented in full, section by section, in the [demo campaign
-guide](../../docs/demo-campaign-guide.md): the flags that make a workflow
-overspend, overuse its CPUs or misreport (so you can watch AuCaM react), what
-the log lines mean, and what the campaign's own controller and policies do.
+## What it runs
 
-The run leaves `demo_summary.txt` beside it — the summary AuCaM also logs
-(`--summary PATH`, or `--summary ""` to write nothing).
+| Workflow | Behaviour |
+|---|---|
+| `fast_sim` | 6 steps, converges ~70 % of the time. Kept queued by a `LaunchRule`. |
+| `precise_sim` | 10 steps, converges ~90 % of the time. Queued by `decide()`, at HIGH priority once a good score has been seen. |
+| `analysis` | Runs after every successful sim (`WorkflowDependency`). |
 
-For the same campaign set up the way a cluster run is — YAML configuration,
-Dragon, telemetry, a command-line workflow and a SLURM script — see
-[`../hpc_campaign/`](../hpc_campaign/README.md).
+Sims that score below 0.3 are cancelled. The campaign ends after 4 analyses, or
+when a sim reaches a score of 0.99.
+
+## Watch AuCaM react
+
+| Option | What changes |
+|---|---|
+| `--overspend` | `precise_sim` ignores its spending limit; AuCaM cancels it |
+| `--overcpu` | `precise_sim` uses twice its CPUs; AuCaM cancels it, and gives the next one 25 % more |
+| `--bad-reports` | `fast_sim` reports malformed fields; AuCaM drops them with a `[REPORT]` warning |
+| `--bad-score` | `fast_sim` reports the goal metric as text; AuCaM reports a goal without data |
+| `--policy science` | The bandit's reward is the final score, not completion |
+| `--policy bandit_tight` | Less exploration |
+| `--policy custom` | A policy that prefers the type that last succeeded |
+| `--policy fifo` | Queue order, no learning |
+| `--policy learn` | Also learns how much each sim should get |
+| `--goal-analyses`, `--max-concurrent` | The goal, and how many workflows run at once |
+| `--summary PATH` | Where to write the summary (default: here; `""` writes nothing) |
+| `-v` | Every launch and policy cycle |
+
+For example, `--overspend` logs:
+
+```
+[WORKFLOW-demo.precise_sim.…] spending limit exceeded cpu_hours=0.0039 > 0.00375 — auto-cancel
+[WORKFLOW-demo.precise_sim.…] CANCEL signal sent; grace 2s
+[precise] CANCEL received at step 14 — stopping
+[WORKFLOW-demo.precise_sim.…] CANCELLED wall=0.7s rc=-1 cancel=graceful
+```
+
+## Reading the code
+
+- `make_sim()` — a workflow that reads its limit, reports its spending and stops
+  on CANCEL.
+- `ShowcaseController` — every controller hook in use.
+- `scheduler.py` — the policies behind `--policy`.
+
+For the same campaign on a cluster, see
+[`../hpc_campaign/`](../hpc_campaign/README.md). Concepts and API are in the
+[documentation](https://radical-cybertools.github.io/aucam/).

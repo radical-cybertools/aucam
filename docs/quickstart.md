@@ -1,0 +1,73 @@
+# Quick start
+
+This campaign runs a toy simulation until ten of them have succeeded. It needs
+no cluster.
+
+```python
+import asyncio
+import random
+
+from aucam import (
+    CampaignBudget,
+    CampaignController,
+    CampaignManager,
+    CampaignSpec,
+    WorkflowConfig,
+    WorkflowReporter,
+)
+
+
+async def my_sim(reporter: WorkflowReporter) -> None:
+    for step in range(5):
+        await asyncio.sleep(0.05)
+        await reporter.emit(score=random.random(), iteration=step)
+
+
+spec = CampaignSpec(
+    name="my_campaign",
+    budget=CampaignBudget(
+        max_concurrent_workflows=4, max_concurrency_per_workflow=4, capacity={"cpus": 8}
+    ),
+    controller=CampaignController(launch=["sim"], goal_type="sim", goal_n=10),
+    workflows=[
+        WorkflowConfig(
+            name="sim",
+            block=my_sim,
+            spending_limit={"cpu_hours": 0.01},  # most one workflow may spend, at first
+            resources={"cpus": 1},  # what one workflow holds at once
+        )
+    ],
+    policy_interval_s=0.5,
+)
+
+
+async def main() -> None:
+    outcome = await CampaignManager().run(spec)
+    print(outcome.exit_reason, outcome.completed, outcome.spent)
+
+
+asyncio.run(main())
+```
+
+The controller keeps one `sim` request queued (`launch=`) and ends the campaign
+after ten successful workflows (`goal_type`, `goal_n`). The log ends with a line
+like this; `cancelled` counts the workflows still running when the goal was
+reached:
+
+```
+[CM] Campaign my_campaign SUMMARY — exit=goals_satisfied run=13 ok=10 cancelled=3 ...
+```
+
+## Example campaigns
+
+Each one has its own README in
+[`campaigns/`](https://github.com/radical-cybertools/aucam/tree/main/campaigns):
+
+| Campaign | Shows |
+|---|---|
+| `demo_campaign` | Every AuCaM feature in one file; runs on a laptop in seconds |
+| `hpc_campaign` | The same on a cluster: YAML configuration, Dragon, telemetry, SLURM. Copy this one to start your own |
+| `ddsim_aucam` | DeepDriveSim workflows |
+| `impeccable_campaign` | Drug-discovery funnel with IMPECCABLE |
+| `impress_campaign` | Protein design with IMPRESS |
+| `rose_campaign` | Active learning with ROSE |

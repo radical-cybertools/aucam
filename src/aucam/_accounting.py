@@ -1,6 +1,6 @@
 """Spending and resource accounting: costs, telemetry, task events.
 
-A mixin of _CampaignInstance (campaign.py), split out of it (M1); its
+A mixin of _CampaignInstance (campaign.py), split out of it; its
 methods use the instance state that _CampaignInstance.__init__ sets up.
 """
 
@@ -345,7 +345,7 @@ class AccountingMixin:
                 raised_r[k] = max(raised_r.get(k, 0.0), float(math.ceil(v * margin - 1e-9)))
 
     def _record_type_totals(self, result: WorkflowResult, spent: dict[str, float]) -> None:
-        """Add one finished workflow to its type's totals (B1, ``budget["by_type"]``)."""
+        """Add one finished workflow to its type's totals (``budget["by_type"]``)."""
         t = self._type_totals.setdefault(
             result.workflow_type,
             {

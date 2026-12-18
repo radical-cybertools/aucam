@@ -1,0 +1,83 @@
+# Configuration reference
+
+Every setting and result field. Classes and methods are in the
+[API reference](api/aucam/manager.md).
+
+## CampaignSpec
+
+| Field | Default | Meaning |
+|---|---|---|
+| `name`, `budget`, `controller`, `workflows` | — | Required |
+| `dependencies` | `[]` | [Dependencies](workflows.md#dependencies) between workflow types |
+| `policy_interval_s` | 60 | Seconds between policy cycles; one also runs whenever a workflow finishes |
+| `scheduling_policy` | new bandit | [Scheduling](scheduling.md) |
+| `data_backend` | `LocalDictBackend` | [Data backends](workflows.md#data-backends) |
+| `summary_path` | `None` | Where to write the [summary file](running.md#the-summary-file) |
+| `checkpoint_dir` | `None` | Turns on [checkpoints](running.md#checkpoint-and-restart) |
+| `learn_from_last_run` | `False` | After a finished run of the same name, start with what it learned |
+| `cancel_grace_s` | 0 | Default [grace period](running.md#cancelling-gracefully) for all types |
+| `decide_timeout_s` | `None` | Longest `decide()` may take before the built-in rules step in |
+| `idle_exit_s` | `"auto"` | End after this long idle. `"auto"`: 5 s or `policy_interval_s`, whichever is longer; `None`: never |
+| `max_consecutive_failures` | `None` | End after this many failed workflows in a row |
+| `min_cost_samples` | 3 | Successful workflows of a type before AuCaM uses what it learned |
+| `shutdown_timeout_s` | 120 | Longest to wait for running workflows at shutdown |
+| `age_threshold_s` | 300 | NORMAL requests that wait longer become HIGH |
+| `max_queue_depth` | 50 | Warns above this; requests are still queued |
+
+## CampaignBudget
+
+| Field | Default | Meaning |
+|---|---|---|
+| `max_concurrent_workflows`, `max_concurrency_per_workflow` | — | Required: workflows at once, in total and per type |
+| `capacity` | — | Required: the allocation's `cpus` and `gpus` |
+| `spending` | `{}` | Limit per dimension for the whole campaign |
+| `on_limit` | `"cancel"` | At the limit, cancel running workflows, or let them `"finish"` |
+| `target_utilization` | 0.85 | [Load-aware launching](scheduling.md#load-aware-launching); `None` turns it off |
+| `max_waiting_tasks` | `None` | Run fewer workflows above this many waiting tasks. `None`: 2 × `max_concurrent_workflows` |
+| `overcommit` | 1.0 | While nodes have room, give out up to this × `capacity` |
+
+## WorkflowConfig
+
+| Field | Default | Meaning |
+|---|---|---|
+| `name` | — | Required |
+| `block` or `launch_cmd` | — | Required: a Python function, or a command line |
+| `spending_limit` | — | Required: what one workflow may spend, at first |
+| `resources` | — | Required: CPUs / GPUs one workflow holds, at first. A command-line workflow can give `task_description` instead |
+| `task_description` | `{}` | Command line only: the task's resource request |
+| `env` | `{}` | Command line only: extra environment variables |
+| `learn` | `True` | `False` keeps `spending_limit` and `resources` fixed |
+| `budget_floor` | `{}` | Drop launches whose limit is below this |
+| `launch_on_start` | `True` | Queue one request when the campaign starts |
+| `max_running` | `None` | Most of this type at once |
+| `max_wall_time_s` | `None` | Cancel a workflow that runs longer |
+| `max_start_wait_s` | `None` | Cancel a command-line workflow that has not started in time |
+| `stale_timeout_s` | `None` | Cancel a workflow that stops reporting, after its first report |
+| `cancel_grace_s` | spec's | Seconds to save and exit after CANCEL |
+| `supports_pause`, `pause_timeout_s` | `False`, `None` | Handles PAUSE; cancel if it does not react in time |
+| `on_completion` | `None` | Plain function called with each `WorkflowResult`, for side effects |
+
+## WorkflowResult
+
+| Field | Meaning |
+|---|---|
+| `workflow_id`, `workflow_type` | Which workflow |
+| `returncode` | 0 completed, −1 cancelled, anything else failed |
+| `wall_time_s` | Time since launch |
+| `final_score`, `final_metrics` | From the last report |
+| `spent`, `spending_limit`, `resources` | What it was charged, and what it was given |
+| `over_budget`, `over_resources` | Cancelled for going past one of those |
+| `cancel` | `"graceful"`, `"forced"`, or `None` if not cancelled |
+| `finished`, `reason` | Ended by the controller with `FINISH`, and the reason given for `FINISH` or `CANCEL` |
+| `resource_profile` | Measured CPU and memory use, when available |
+
+## CampaignOutcome
+
+| Field | Meaning |
+|---|---|
+| `campaign_name`, `exit_reason`, `goal_reached` | Which campaign, and [how it ended](running.md#how-a-campaign-ends) |
+| `completed`, `cancelled`, `failed`, `finished` | Counts per type; `finished` are completions ended with `FINISH` |
+| `elapsed_s`, `spent`, `model_usage` | Time, spending and tokens |
+| `summary`, `goals` | The controller's summary, and the goals at the end |
+| `budget_cancels`, `resource_cancels`, `unfit_dropped` | Workflows cancelled at a limit; requests that never fitted |
+| `controller_errors`, `report_issues`, `goals_without_data`, `failure_examples` | Problems worth checking |

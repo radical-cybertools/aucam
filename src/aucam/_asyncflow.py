@@ -1,10 +1,10 @@
-"""What AuCaM needs from AsyncFlow's telemetry, in one place (M2).
+"""What AuCaM needs from AsyncFlow's telemetry, in one place.
 
 Everything here goes through public API except reading the raw event log,
 for which radical.asyncflow and rhapsody offer no accessor: ``TelemetryReader``
 serves OTel metrics and traces, not the events AuCaM charges from.  That one
-use is marked below and written up in docs/known-gaps.md; if rhapsody adds a
-public accessor, this module is the only place to change.
+use is marked below; if rhapsody adds a public accessor, this module is the
+only place to change.
 
 Each accessor degrades to "no telemetry" rather than raising, so a release
 that moves something underneath leaves campaigns running, uncharged by task

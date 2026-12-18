@@ -110,6 +110,13 @@ connection, and a workflow finishing while its report is read — which
 nothing else exercises: the Delta campaigns (DDSim, IMPRESS) run over
 Dragon, not Redis.
 
+## Documentation
+
+`mkdocs serve` (from `pip install -e ".[docs]"`) shows the site locally; a push
+to `main` publishes it. Each fact lives on one page, and the others link to it.
+Put signatures and per-argument detail in docstrings: the API reference is
+generated from them.
+
 ## Campaigns
 
 A campaign under `campaigns/` is self-contained: its code, its config, and
@@ -122,14 +129,3 @@ Commit the figures the README actually shows. A sweep usually draws more
 than that, and the rest stay untracked where `git status` can see them —
 which is the point: a figure is committed because a page refers to it, not
 because a run happened to produce it.
-
-## Notes
-
-- `docs/known-gaps.md` is committed: what is not implemented yet, and
-  problems to raise with the AsyncFlow / RHAPSODY teams.
-- Problems in AuCaM's own code that are not public yet are tracked in a file
-  the maintainers keep in their working copy only (`docs/internal-issues.md`,
-  excluded in `.git/info/exclude` rather than `.gitignore`). It is not part
-  of the repository, so nothing a contributor needs lives there: anything
-  that affects the code you can see is in `known-gaps.md`, the changelog, or
-  an issue.

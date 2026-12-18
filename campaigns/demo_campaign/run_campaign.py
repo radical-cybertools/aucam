@@ -95,7 +95,7 @@ def _cpu_limit(context: dict | None) -> float:
     return float((context or {}).get("spending_limit", {}).get("cpu_hours", math.inf))
 
 
-# ── C2 demo: a workflow that reports malformed values ─────────────────────────
+# ── Demo: a workflow that reports malformed values ─────────────────────────
 # A report comes from workflow code, so any field may hold the wrong type.
 # AuCaM used to read reports with bare float() / .split(), so one bad value
 # ended the whole campaign.  Now reporter.clean_report() fixes or drops the
@@ -533,7 +533,7 @@ def main() -> None:
         "--bad-reports",
         action="store_true",
         help="fast_sim reports one malformed field per step; AuCaM cleans each one "
-        "with a [REPORT] warning and the campaign still finishes (issue C2)",
+        "with a [REPORT] warning and the campaign still finishes",
     )
     p.add_argument(
         "--bad-score",

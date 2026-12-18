@@ -1,6 +1,6 @@
 """Launching workflows: futures, the command-line wrapper, sizing.
 
-A mixin of _CampaignInstance (campaign.py), split out of it (M1); its
+A mixin of _CampaignInstance (campaign.py), split out of it; its
 methods use the instance state that _CampaignInstance.__init__ sets up.
 """
 
@@ -290,13 +290,13 @@ class LaunchMixin:
         return alloc
 
     def _type_caps(self) -> dict[str, int]:
-        """Per-type caps of workflow types that set WorkflowConfig.max_running (W1)."""
+        """Per-type caps of workflow types that set WorkflowConfig.max_running."""
         return {w.name: w.max_running for w in self.spec.workflows if w.max_running is not None}
 
     def _free_capacity(self, overcommit: bool = False) -> dict[str, float]:
         """Capacity minus the resources running workflows were given (step 3).
 
-        With ``overcommit``, while the nodes have room (L1), the capacity counts
+        With ``overcommit``, while the nodes have room, the capacity counts
         CampaignBudget.overcommit times.
         """
         f = self.spec.budget.overcommit if overcommit and self._room else 1.0
@@ -341,7 +341,7 @@ class LaunchMixin:
         )
         # Its program may sit in the backend's queue after the block has
         # submitted it, so the run clock starts at the launch and its first
-        # task event or report corrects it (B7).
+        # task event or report corrects it.
         inst.awaits_real_start = wfc.launch_cmd is not None
         self._active[wf_id] = inst
         # A workflow holds its spending limit against the campaign's (like a

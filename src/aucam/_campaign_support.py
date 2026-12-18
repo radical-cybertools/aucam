@@ -1,4 +1,4 @@
-"""Helpers of campaign.py: module-level functions and the per-workflow state (M1)."""
+"""Helpers of campaign.py: module-level functions and the per-workflow state."""
 
 from __future__ import annotations
 
@@ -110,7 +110,7 @@ def _correlate_events(
     overlapped this workflow's window.
     TaskStarted events carry no node, so overlap is counted over all nodes:
     with tasks on other nodes this charges less than the workflow used, never
-    more (B8: CPU used to be charged in full to every overlapping workflow).
+    more (CPU used to be charged in full to every overlapping workflow).
     """
     start_t = end_t = None
     resource_updates: list[dict] = []
@@ -205,7 +205,7 @@ def _correlate_events(
 
 
 def _accepts_keyword(fn: Any, name: str) -> bool:
-    """True if ``fn`` can be called with ``name=...`` (M10).
+    """True if ``fn`` can be called with ``name=...``.
 
     A positional-only parameter of that name cannot be passed by keyword, and
     AuCaM passes reporter, flow and context by keyword; ``**kwargs`` alone does
@@ -252,7 +252,7 @@ def _jsonable(value: Any, what: str) -> Any:
 def _request_record(
     req: LaunchRequest, priority: LaunchPriority | None = None
 ) -> QueuedRequestRecord:
-    """A LaunchRequest as a checkpoint record (R2); ``priority``: as aged in the queue."""
+    """A LaunchRequest as a checkpoint record; ``priority``: as aged in the queue."""
     return QueuedRequestRecord(
         workflow_type=req.workflow_type,
         priority=(priority or req.priority).value,
@@ -343,23 +343,23 @@ class _WorkflowInstance:
         # charged × run time when nothing better is measured (method C).
         self.charge_rate = _charge_rate(self.resources)
         self.over_resources = False
-        # Most CPUs / GPUs seen in use at once (task telemetry or reports), U2.
+        # Most CPUs / GPUs seen in use at once (task telemetry or reports).
         self.peak_use: dict[str, float] = {}
         # The last usable amount the workflow reported, per dimension.  Used
         # for a dimension that cannot be estimated (no charge rate): a broken
         # value in a later report would otherwise charge nothing for it.
         self.reported_spend: dict[str, float] = {}
-        # P1: None until a cancel starts; "graceful" once CANCEL was sent and
+        # None until a cancel starts; "graceful" once CANCEL was sent and
         # the grace period runs, "forced" once AuCaM cancelled the block.
         self.cancel_mode: str | None = None
         self.cancel_handle: asyncio.TimerHandle | None = None
-        # R1: set when a restarted AuCaM adopted this still-running command-line
+        # Set when a restarted AuCaM adopted this still-running command-line
         # workflow (it has no task handle; it ends on its "done" report).
         self.adopted_at: float | None = None
-        # Durations use the monotonic clock (M4); started_at stays wall-clock
+        # Durations use the monotonic clock; started_at stays wall-clock
         # time for checkpoints and for comparing with reports' emitted_at.
         self.launched_mono = time.monotonic() - max(0.0, time.time() - started_at)
-        # B7: when the block began, and when the work itself began running.
+        # When the block began, and when the work itself began running.
         # The run clock starts at the launch, so a workflow sitting in the
         # backend's queue is charged (too much) rather than nothing, and can
         # never outrun max_wall_time_s or its spending limit while it waits.

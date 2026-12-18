@@ -77,7 +77,7 @@ class SchedulingContext:
     budget_left: dict[str, float] = field(default_factory=dict)
 
     def cap(self, workflow_type: str) -> int:
-        """How many workflows of this type may run at once (W1)."""
+        """How many workflows of this type may run at once."""
         return self.max_running_by_type.get(workflow_type, self.max_concurrency_per_type)
 
 
@@ -173,7 +173,7 @@ class SchedulingPolicy:
         pass
 
     def state(self) -> Any:
-        """What this policy has learned, saved in the campaign checkpoint (R1).
+        """What this policy has learned, saved in the campaign checkpoint.
 
         Return something JSON-serializable, or None (default: nothing to save).
         """
@@ -182,7 +182,7 @@ class SchedulingPolicy:
     def restore(self, state: Any) -> None:
         """Load what ``state()`` returned, when a campaign restarts from a checkpoint."""
 
-    # ── AI policies (S1): decide ahead, apply fast ──────────────────────────
+    # ── AI policies: decide ahead, apply fast ──────────────────────────
     # select() and size() run every time a slot frees up, so they must be fast.
     # A policy that needs a slow call (an LLM, ADR) makes it in refresh(), which
     # AuCaM runs in the background once per policy cycle, and when a workflow
@@ -211,7 +211,7 @@ class SchedulingPolicy:
     def value(self, workflow_type: str, ctx: SizingContext) -> float:
         """How much budget to give this type relative to its learned cost (default 1.0).
 
-        Placeholder for value-based sizing (U2): size() multiplies the
+        Placeholder for value-based sizing: size() multiplies the
         learned-cost amount by this factor.  Override it to give more budget to
         types with a better result per unit spent, e.g. from
         ``ctx.by_type[workflow_type]["cost_per_completed"]`` and ``["mean_score"]``.
@@ -323,7 +323,7 @@ class BanditSchedulingPolicy(SchedulingPolicy):
     reward_fn : Callable[[WorkflowResult], float] | None
         Override the default throughput reward.  Must return a value in [0, 1].
     cost_aware : bool
-        Weigh the reward by cost (U2): reward × 1 / (1 + cost_weight × relative
+        Weigh the reward by cost: reward × 1 / (1 + cost_weight × relative
         cost).  A workflow's cost is the share of the campaign's budget left that
         it spent, summed over the limited dimensions, so spending in a scarce
         dimension weighs more and types that spend different dimensions compare
@@ -372,7 +372,7 @@ class BanditSchedulingPolicy(SchedulingPolicy):
         return mean + c_eff * math.sqrt(math.log(self._total_pulls) / n)
 
     def state(self) -> dict:
-        """Arm statistics and cost means, for the checkpoint (R1)."""
+        """Arm statistics and cost means, for the checkpoint."""
         return {
             "arms": {k: dict(v) for k, v in self._arms.items()},
             "total_pulls": self._total_pulls,
@@ -497,7 +497,7 @@ class BanditSchedulingPolicy(SchedulingPolicy):
 
 
 # ---------------------------------------------------------------------------
-# AI policies (S1) — a ranking of workflow types, computed in refresh()
+# AI policies — a ranking of workflow types, computed in refresh()
 # ---------------------------------------------------------------------------
 
 
@@ -640,7 +640,7 @@ def _json_from(text: str) -> Any:
 
 
 class LLMSchedulingPolicy(RankingSchedulingPolicy):
-    """Ranks workflow types with a language model, once per policy cycle (S1).
+    """Ranks workflow types with a language model, once per policy cycle.
 
     In refresh() it sends the model a short summary of the campaign — queued
     and running types, caps, budget, per-type results and learned costs

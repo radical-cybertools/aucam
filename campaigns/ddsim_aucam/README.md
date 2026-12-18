@@ -16,7 +16,7 @@ $WORK_DIR/
 ## 1 — Create the virtual environment (once)
 
 ```bash
-export WORK_DIR=/work/nvme/bdyk/<project>/<username>
+export WORK_DIR=<your_work_dir>
 bash campaigns/ddsim_aucam/delta_env_setup.sh
 ```
 
@@ -26,7 +26,7 @@ AuCaM, DDSim, mpi4py (built against Cray MPICH), and wfMiniAPI.
 ## 2 — Run from the command line (login node, concurrent engine)
 
 ```bash
-export WORK_DIR=/work/nvme/bdyk/<project>/<username>
+export WORK_DIR=<your_work_dir>
 source campaigns/ddsim_aucam/delta_env_setup.sh   # sets env vars + activates VE
 
 cd campaigns/ddsim_aucam
@@ -42,7 +42,7 @@ No GPU required; runs on CPU.
 ## 3 — Run via SLURM (GPU node, HPC scale)
 
 ```bash
-export WORK_DIR=/work/nvme/bdyk/<project>/<username>
+export WORK_DIR=<your_work_dir>
 export SBATCH_ACCOUNT=<project>-delta-gpu
 mkdir -p campaigns/ddsim_aucam/logs
 

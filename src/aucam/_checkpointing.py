@@ -1,6 +1,6 @@
 """Checkpoints, restore, and adopting workflows that outlived a restart.
 
-A mixin of _CampaignInstance (campaign.py), split out of it (M1); its
+A mixin of _CampaignInstance (campaign.py), split out of it; its
 methods use the instance state that _CampaignInstance.__init__ sets up.
 """
 
@@ -123,7 +123,7 @@ class CheckpointMixin:
 
     def _restore_learned(self, ckpt: CampaignCheckpoint) -> None:
         """Only what was learned: per-type costs and resource use, and the
-        scheduling policy's state (B3) — for a new run after a finished one."""
+        scheduling policy's state — for a new run after a finished one."""
         self._type_cost_stats = {k: dict(v) for k, v in ckpt.type_cost_stats.items()}
         self._type_resource_stats = {k: dict(v) for k, v in ckpt.type_resource_stats.items()}
         if ckpt.policy_state is not None and hasattr(self._policy, "restore"):
@@ -164,7 +164,7 @@ class CheckpointMixin:
         self._policy_cancels = ckpt.policy_cancels
         self._policy_cycles = ckpt.policy_cycles
         self._allocator.restore(self.name, ckpt.spent)
-        # What was learned about each workflow type (B3).
+        # What was learned about each workflow type.
         self._type_cost_stats = {k: dict(v) for k, v in ckpt.type_cost_stats.items()}
         self._type_resource_stats = {k: dict(v) for k, v in ckpt.type_resource_stats.items()}
         self._type_totals = {k: dict(v) for k, v in ckpt.type_totals.items()}
@@ -178,7 +178,7 @@ class CheckpointMixin:
         self._type_raised = {k: dict(v) for k, v in (raised.get("spending") or {}).items()}
         self._type_raised_res = {k: dict(v) for k, v in (raised.get("resources") or {}).items()}
         # Goals as they were (with the controller's changes), and what the
-        # scheduling policy and the controller learned (R1).
+        # scheduling policy and the controller learned.
         if ckpt.goals is not None:
             self._goals = [Goal(**known_fields(Goal, g, "goal")) for g in ckpt.goals]
         self._metric_range = self._restore_ranges(ckpt.metric_range, "metric_range")
@@ -273,7 +273,7 @@ class CheckpointMixin:
         )
 
     def _adopt(self, rec: ActiveWorkflowRecord) -> None:
-        """Track a still-running command-line workflow by its reports (R1)."""
+        """Track a still-running command-line workflow by its reports."""
         req = (
             _request_from_record(rec.request)
             if rec.request is not None
