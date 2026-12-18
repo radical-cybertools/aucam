@@ -27,6 +27,20 @@ AuCaM adds two things ROSE does not do:
   bar, as ROSE's criterion works, and many fail. AuCaM waits until the
   learner's trend is under the bar too, so almost every validation passes.
 
+**Three codebases meet here**, so every name below is attributed on first use:
+
+| | what it is | names it owns |
+|---|---|---|
+| ROSE | the active-learning framework being run | `ParallelActiveLearner`, `SequentialActiveLearner`, `AlgorithmSelector`, `LearnerConfig`, `TaskConfig` |
+| AuCaM | the manager around it | `BanditSchedulingPolicy`, `CampaignDecision`, `WorkflowReporter`, `Goal`, `policy_interval_s` |
+| this directory | the glue between them | `kill_after`, `kill_span`, `kill_margin`, `slice_iterations`, `rank_weights`, `reward_scale`, the six strategy names, and every `*.py` here |
+
+One name is used twice, and the two are worth separating. `rose` as an import
+— `from rose import LearnerConfig` — is the framework. `rose` as a config
+section — `cfg.rose.max_iter`, `rose.batch_per_cpu` — is this directory's own
+`RoseConfig` in `config.py`, holding the knobs that drive the mock learners. A
+setting written `rose.something` is ours, not ROSE's.
+
 **Is this algorithm selection?** Partly, and on purpose. The controller's
 stopping rule does what ROSE's `AlgorithmSelector` is for — narrowing each
 target down to the strategies that work — only earlier, from each learner's
@@ -198,7 +212,12 @@ bandit run (slowest: 289 s) finished before every ROSE-alone run (fastest:
   among the rest. It is faster than ROSE alone because no cpu is ever idle:
   ROSE leaves a delivered target's cpus unused, the campaign moves them to
   the targets still open. But most of them go to learners that will never
-  deliver, which is why it wastes *more* simulations than ROSE alone.
+  deliver, which is why it wastes *more* simulations than ROSE alone. The
+  kill rule is not infallible: over the ten runs it made 82 kills, and one —
+  `steep`/`uncertainty`, in a controller + bandit run — was a strategy that
+  does reach steep's bar in other runs. That run still delivered all six
+  targets, as every run in every arm did, but one kill in 82 landed on a
+  learner that could have won.
 - **The bandit** is most of the win. It gives each target's cpus to the
   learners making progress — about half to the best — so the useless ones
   run on slivers.
