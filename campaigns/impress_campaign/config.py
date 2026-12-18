@@ -87,19 +87,19 @@ class ImpressWorkflowsCfg:
     # The three workflow types of the multi-arm experiments, steered by the
     # scheduling policy.  A small per-launch reservation each, so all three
     # fit in the campaign's budget at once.
-    binding_tractable: WorkflowCfg = field(
+    high_yield: WorkflowCfg = field(
         default_factory=lambda: WorkflowCfg(
             spending_limit={"cpu_hours": 0.5, "gpu_hours": 0.5},
             resources={"cpus": 4, "gpus": 1},
         )
     )
-    binding_borderline: WorkflowCfg = field(
+    marginal: WorkflowCfg = field(
         default_factory=lambda: WorkflowCfg(
             spending_limit={"cpu_hours": 0.5, "gpu_hours": 0.5},
             resources={"cpus": 4, "gpus": 1},
         )
     )
-    binding_refractory: WorkflowCfg = field(
+    dead_end: WorkflowCfg = field(
         default_factory=lambda: WorkflowCfg(
             spending_limit={"cpu_hours": 0.5, "gpu_hours": 0.5},
             resources={"cpus": 4, "gpus": 1},

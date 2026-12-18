@@ -65,6 +65,12 @@ class LaunchMixin:
                 call_kwargs["flow"] = self._flow
             if _wants_context(block_fn):
                 ctx = dict(context or {})
+                # Which instance this is. A block that launches a nested
+                # campaign needs it to tell two instances of one workflow type
+                # apart: they are two independent samples, not the same draw
+                # twice, and anything the block seeds from its spec alone is
+                # identical across every instance we launch.
+                ctx["workflow_id"] = wf_id
                 if spending_limit:
                     ctx["spending_limit"] = dict(spending_limit)
                 if resources:
