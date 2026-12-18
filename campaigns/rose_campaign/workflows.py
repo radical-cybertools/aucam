@@ -1,30 +1,34 @@
-"""One AuCaM workflow per ROSE learner class.
+"""The AuCaM campaign's workflows: slices of ROSE learners, and the validation stage.
 
-Each builder returns a block function AuCaM launches as one workflow, which
-builds a ROSE learner on **AuCaM's own** AsyncFlow engine: AuCaM passes
-``flow=`` to any block declaring a ``flow`` parameter, and that is the same
-argument ROSE's learners take, so ROSE's tasks register on the engine already
-running the campaign.  No second engine, no nesting.
+ROSE's tasks on the mock and the validation itself are shared with the ROSE
+baseline (rose_tasks.py); this file holds what only the campaign has.
 
-* ``make_sequential_learner`` — one learner, one iteration at a time.
-* ``make_parallel_learner`` — several learners in one workflow, each yielding
-  its own states (``state.learner_id``).
-* ``make_algorithm_selector`` — ROSE races several algorithms and picks one.
+Every builder returns a block function AuCaM launches as one workflow.  A
+block builds its ROSE learner on **AuCaM's own** AsyncFlow engine: AuCaM
+passes ``flow=`` to any block declaring a ``flow`` parameter, the same
+argument ROSE's learners take, so ROSE's tasks run on the engine already
+running the campaign.
 
-**Steerability differs.**  The first two ``start()`` methods are async
-iterators, so the block sees every iteration: it emits a score and checks for
-a CANCEL signal between them.  ``AlgorithmSelector.start()`` is a plain
-coroutine, so nothing is observable until it finishes.
+* ``make_learner`` — one slice of one learner (a target and a strategy): a
+  ``SequentialActiveLearner`` run for ``context["iterations"]``, continuing
+  from the learner's previous slice (``context["warm_start"]``), with a
+  batch sized by the cpus AuCaM gave it (``context["resources"]``).  Every
+  iteration it reports its error and its curve so far (best error against
+  points labelled), from which the controller fits the **floor it is
+  levelling off at** (``projected_floor``), which ROSE does not compute.
+* ``make_validator`` — scores a converged slice's surrogate on fresh data
+  (the true curve, without the criterion's noise).  AuCaM launches it after
+  a slice converges — its reading and its fitted trend both under its
+  threshold (``WorkflowDependency``) — with that slice's id as
+  ``context["source"]``; the other learners carry on meanwhile.
 
 **Score polarity.**  The criterion metric is MSE, where lower is better, but
 AuCaM reads a score as higher-is-better, so a block emits
-``score=-log10(mse)`` for the policy and the raw value as ``metrics["mse"]``
-for a ``Goal(direction="minimize")``.  Read the goal off the metric.
+``score=-log10(mse)`` and the raw values under ``metrics``.
 
 **No block calls ``learner.shutdown()``.**  ROSE's is
 ``await self.asyncflow.shutdown()``, which tears down the engine it was handed
-— here AuCaM's, shared by the whole campaign.  One workflow calling it shut
-every other learner down with it.
+— here AuCaM's, shared by the whole campaign.
 """
 
 from __future__ import annotations
@@ -33,207 +37,222 @@ import logging
 import math
 from typing import Any
 
+import numpy as np
+from mock_learner import labelled
+from rose_tasks import fit_score as _fit_score
+from rose_tasks import register_tasks, validate
+
 from aucam import CampaignDecision, WorkflowReporter
 
 logger = logging.getLogger(__name__)
 
-# ── helpers ──────────────────────────────────────────────────────────────────
+__all__ = [
+    "fit_curve",
+    "fitted_mse",
+    "labelled",
+    "make_learner",
+    "make_validator",
+    "projected_floor",
+]
 
 
-def _fit_score(mse: Any) -> float | None:
-    """MSE as a higher-is-better score, or None if unusable.
+def improvement_rate(history: list[tuple[int, float]], window: int = 1) -> float | None:
+    """Decades of error per 100 simulations over the last `window` iterations,
+    from a learner's best-so-far curve [(points labelled, best mse), ...].
 
-    ``-log10(mse)``: one unit per decade of error, so a step of 0.02 is a 5%
-    cut in MSE anywhere on the curve.  The obvious ``1/(1+mse)`` maps every
-    MSE here into [0.999, 1.0], where a whole iteration of progress moves the
-    score by ~0.0005 and every learner looks stalled.  None at an MSE of 0,
-    which would otherwise be an unbeatable best.
-    """
-    try:
-        value = float(mse)
-    except (TypeError, ValueError):
+    Reported with every iteration, for the record; per simulation, not per
+    iteration, so learners on different batch sizes compare fairly.  The
+    controller decides on ``projected_floor``."""
+    if len(history) <= window:
         return None
-    if value != value or value <= 0:  # NaN, or not an error measure
+    (n0, m0), (n1, m1) = history[-1 - window], history[-1]
+    if n1 <= n0 or m0 <= 0 or m1 <= 0:
         return None
-    return -math.log10(value)
+    return 100 * math.log10(m0 / m1) / (n1 - n0)
 
 
-def _register_tasks(
-    learner: Any, cfg: Any, workdir: Any, algorithms: Any = None, strategy: str | None = None
-) -> None:
-    """Register ROSE's four task slots as shell commands.
+def fit_curve(history: list[tuple[int, float]]) -> tuple[float, float, float] | None:
+    """Fit a power law with a floor, ``mse = f + exp(a) * points**-b``, to a
+    learner's best-so-far curve [(points labelled, best mse), ...]: the
+    floor ``f`` of the best least-squares fit of ``log(mse - f) = a - b·log(points)``,
+    and ``a``, ``b``.  None with fewer than four points.
 
-    Everything is scoped to `workdir`, this workflow's own directory: the task
-    scripts chain through pickle files, so concurrent learners sharing one
-    directory would overwrite each other.
+    A common model of learning curves, and not the mock's (mock_learner.py
+    draws stretched exponentials with stalls): the controller sees only
+    what the learners report.
+    """
+    if len(history) < 4:
+        return None
+    n = np.array([h[0] for h in history], float)
+    m = np.array([h[1] for h in history], float)
+    if (m <= 0).any() or (n <= 0).any():
+        return None
+    x = np.vstack([np.ones_like(n), np.log(n)]).T
+    best: tuple[float, float, float, float] | None = None
+    for f in np.linspace(0.0, 0.98 * m.min(), 50):
+        y = np.log(m - f)
+        coef, *_ = np.linalg.lstsq(x, y, rcond=None)
+        if coef[1] >= 0:  # not falling: no curve of this shape fits
+            continue
+        err = float(np.sum((x @ coef - y) ** 2))
+        if best is None or err < best[0]:
+            best = (err, float(f), float(coef[0]), float(-coef[1]))
+    return None if best is None else best[1:]
+
+
+def projected_floor(history: list[tuple[int, float]]) -> float | None:
+    """The error a learner's curve is levelling off at, by ``fit_curve``: the
+    signal the controller kills on."""
+    fit = fit_curve(history)
+    return None if fit is None else fit[0]
+
+
+def fitted_mse(history: list[tuple[int, float]]) -> float | None:
+    """The error the fitted curve gives at the learner's last point: its
+    trend, rather than one noisy reading."""
+    fit = fit_curve(history)
+    if fit is None:
+        return None
+    f, a, b = fit
+    return f + math.exp(a - b * math.log(history[-1][0]))
+
+
+def make_learner(cfg: Any, target: Any, strategy: str):
+    """One slice of the learner for (`target`, `strategy`).
+
+    ``context``: ``iterations`` in this slice; ``warm_start``, the learner's
+    previous slice to continue from (none for its first); ``criterion``,
+    the learner's threshold if stricter than the bar; ``history``, its best-so-far curve so
+    far; and, from AuCaM, ``resources`` — the cpus this slice was given,
+    which set its batch.
     """
 
-    @learner.simulation_task
-    async def simulation(*args, task_description={"shell": True}, **kwargs):  # noqa: B006
-        return cfg.task_cmd("sim", workdir, **{**cfg.sim_kwargs(), **kwargs})
-
-    @learner.training_task
-    async def training(*args, task_description={"shell": True}, **kwargs):  # noqa: B006
-        return cfg.task_cmd("train", workdir, **kwargs)
-
-    if algorithms:
-        # AlgorithmSelector: one active-learning task per competing algorithm.
-        for name in algorithms:
-
-            @learner.active_learn_task(name=name)
-            async def _algo(*args, task_description={"shell": True}, _n=name, **kwargs):  # noqa: B006
-                return cfg.task_cmd("active", workdir, **{**cfg.active_kwargs(_n), **kwargs})
-    else:
-
-        @learner.active_learn_task
-        async def active_learn(*args, task_description={"shell": True}, **kwargs):  # noqa: B006
-            return cfg.task_cmd("active", workdir, **{**cfg.active_kwargs(strategy), **kwargs})
-
-    # ROSE's own criterion, far stricter than the campaign's, so the learner
-    # keeps going until AuCaM decides the campaign has enough.
-    @learner.as_stop_criterion(metric_name=cfg.metric_name, threshold=cfg.criterion_threshold)
-    async def criterion(*args, task_description={"shell": True}, **kwargs):  # noqa: B006
-        return cfg.task_cmd("check_mse", workdir, **{**cfg.criterion_kwargs(), **kwargs})
-
-
-async def _stream_states(
-    states: Any,
-    reporter: WorkflowReporter,
-    wf_label: str,
-) -> tuple[int, float | None]:
-    """Consume a learner's IterationState stream, reporting each one.
-
-    Returns the iterations seen and the best (lowest) MSE, and honours a
-    CANCEL signal between iterations.
-    """
-    iterations = 0
-    best: float | None = None
-
-    async for state in states:
-        signal = await reporter.poll()
-        if signal is CampaignDecision.PAUSE:
-            logger.info("[%s] PAUSE at iteration %s", wf_label, state.iteration)
-            if await reporter.wait_for_resume() is CampaignDecision.CANCEL:
-                logger.info("[%s] CANCEL while paused — stopping", wf_label)
-                break
-        elif signal is CampaignDecision.CANCEL:
-            logger.info("[%s] CANCEL at iteration %s — stopping", wf_label, state.iteration)
-            break
-
-        iterations += 1
-        mse = state.metric_value
-        score = _fit_score(mse)
-        if score is not None and (best is None or float(mse) < best):
-            best = float(mse)
-
-        await reporter.emit(
-            score=score,
-            metrics={
-                "mse": float(mse) if score is not None else None,
-                "best_mse": best,
-                "iteration": state.iteration,
-                "learner_id": getattr(state, "learner_id", 0),
-                "should_stop": bool(getattr(state, "should_stop", False)),
-            },
-            iteration=state.iteration,
-        )
-        logger.info(
-            "[%s] iteration %s: %s=%s (best %s)",
-            wf_label,
-            state.iteration,
-            getattr(state, "metric_name", "metric"),
-            mse,
-            best,
-        )
-
-    return iterations, best
-
-
-# ── the three adapters ───────────────────────────────────────────────────────
-
-
-def make_sequential_learner(cfg: Any):
-    """One SequentialActiveLearner per workflow."""
-
-    async def sequential_al(reporter: WorkflowReporter, context: dict, flow) -> None:
+    async def learner_block(reporter: WorkflowReporter, context: dict, flow) -> None:
         from rose.al.active_learner import SequentialActiveLearner  # noqa: PLC0415
 
-        workdir = cfg.workdir(reporter.wf_id)
+        rose = cfg.rose
+        warm = context.get("warm_start")
+        cpus = float((context.get("resources") or {}).get("cpus", 1))
+        batch = rose.batch_for(cpus)
+        iterations = int(context.get("iterations") or rose.max_iter)
+        workdir = rose.workdir(reporter.wf_id)
+        inherited = labelled(warm) if warm else 0
+        history = [tuple(h) for h in (context.get("history") or [])]
+        tag = f"{target.name}/{strategy}:{reporter.wf_id}"
+
+        threshold = float(context.get("criterion") or target.mse_threshold)
         learner = SequentialActiveLearner(flow)
-        _register_tasks(learner, cfg, workdir, strategy=cfg.strategy_for("sequential_al"))
+        # ROSE's criterion task reads the error every iteration; its threshold
+        # is 0, never met: the slice decides convergence itself, below.
+        register_tasks(
+            learner,
+            rose,
+            target,
+            workdir,
+            strategy=strategy,
+            warm_start=warm,
+            batch=batch,
+            threshold=0.0,
+        )
+        common = {
+            "target": target.name,
+            "strategy": strategy,
+            "warm_start": warm,
+            "cpus": cpus,
+            "batch": batch,
+            "mse_before": context.get("mse_before"),
+        }
+
+        best = min((m for _, m in history), default=None)
+        first: float | None = None
+        done, met = 0, False
         # No learner.shutdown(): it would tear down AuCaM's shared engine.
-        iterations, best = await _stream_states(
-            learner.start(max_iter=cfg.max_iter), reporter, f"seq:{reporter.wf_id}"
+        async for state in learner.start(max_iter=iterations):
+            done += 1
+            mse = state.metric_value
+            if _fit_score(mse) is not None:
+                first = float(mse) if first is None else first
+                best = float(mse) if best is None else min(best, float(mse))
+            history.append((labelled(workdir), best))
+            rate = improvement_rate(history)
+            await reporter.emit(
+                score=_fit_score(best),
+                metrics={
+                    **common,
+                    "threshold": threshold,
+                    "mse": mse,
+                    "best_mse": best,
+                    "labelled": history[-1][0],
+                    "improvement_rate": rate,
+                    "history": history,
+                    "iteration": done,
+                },
+                iteration=done,
+            )
+            # Converged: the reading is under the threshold, and so is the
+            # trend (the fitted curve) — not on one lucky reading.
+            trend = fitted_mse(history)
+            if (
+                _fit_score(mse) is not None
+                and float(mse) <= threshold
+                and trend is not None
+                and trend <= threshold
+            ):
+                met = True
+                break
+            if await reporter.poll() is CampaignDecision.CANCEL:
+                logger.info("[%s] CANCEL after iteration %s", tag, done)
+                break
+
+        # The last report is the workflow's final_metrics.
+        await reporter.emit(
+            score=_fit_score(best),
+            metrics={
+                **common,
+                "best_mse": best,
+                "first_mse": first,
+                "criterion_met": met,
+                "iteration": done,
+                "history": history,
+                "improvement_rate": improvement_rate(history),
+                "workdir": str(workdir),
+                "labelled": labelled(workdir),
+                "new_labels": max(0, labelled(workdir) - inherited),
+            },
+            iteration=done,
+        )
+
+    learner_block.__name__ = f"learn_{target.name}_{strategy}"
+    return learner_block
+
+
+def make_validator(cfg: Any, target: Any):
+    """Score the surrogate of the slice that released this workflow."""
+
+    async def validator_block(reporter: WorkflowReporter, context: dict) -> None:
+        source = context.get("source") or ""
+        # The slice's id holds its workflow type, learn_<target>_<strategy>.
+        prefix = f"learn_{target.name}_"
+        wtype = next((p for p in source.split(".") if p.startswith(prefix)), prefix)
+        strategy = wtype[len(prefix) :]
+        val = validate(cfg.rose, target, strategy, cfg.rose.workdir(source))
+        await reporter.emit(
+            score=_fit_score(val),
+            metrics={
+                "target": target.name,
+                "source": source,
+                "val_mse": val,
+                f"val_mse_{target.name}": val,  # what the target's Goal reads
+            },
         )
         logger.info(
-            "[seq:%s] done after %s iterations, best mse %s", reporter.wf_id, iterations, best
+            "[validate %s] %s: %.2e (bar %s) — %s",
+            target.name,
+            source,
+            val,
+            target.mse_threshold,
+            "passed" if val <= target.mse_threshold else "FAILED",
         )
 
-    return sequential_al
-
-
-def make_parallel_learner(cfg: Any):
-    """One ParallelActiveLearner per workflow, several learners inside it."""
-
-    async def parallel_al(reporter: WorkflowReporter, context: dict, flow) -> None:
-        from rose.al import ParallelActiveLearner  # noqa: PLC0415
-
-        workdir = cfg.workdir(reporter.wf_id)
-        learner = ParallelActiveLearner(flow)
-        _register_tasks(learner, cfg, workdir, strategy=cfg.strategy_for("parallel_al"))
-        # No learner.shutdown(): it would tear down AuCaM's shared engine.
-        iterations, best = await _stream_states(
-            learner.start(
-                parallel_learners=cfg.parallel_learners,
-                max_iter=cfg.max_iter,
-                learner_configs=cfg.learner_configs(workdir),
-            ),
-            reporter,
-            f"par:{reporter.wf_id}",
-        )
-        logger.info("[par:%s] done after %s states, best mse %s", reporter.wf_id, iterations, best)
-
-    return parallel_al
-
-
-def make_algorithm_selector(cfg: Any):
-    """One AlgorithmSelector per workflow: ROSE races the algorithms itself.
-
-    Unsteerable by design — start() returns only when it is finished, so the
-    single emit below is the first and last thing AuCaM hears.  AuCaM still
-    bounds what it may spend; it cannot cancel it early.
-    """
-
-    async def algo_select(reporter: WorkflowReporter, context: dict, flow) -> None:
-        from rose.al.selector import AlgorithmSelector  # noqa: PLC0415
-
-        workdir = cfg.workdir(reporter.wf_id)
-        selector = AlgorithmSelector(flow)
-        _register_tasks(selector, cfg, workdir, algorithms=cfg.algorithms)
-        # No selector.shutdown(): it would tear down AuCaM's shared engine.
-        result = await selector.start(max_iter=cfg.max_iter)
-
-        best_name = result.get("best_algorithm")
-        stats = result.get("best_stats") or {}
-        # AlgorithmSelector stores a pipeline's criterion value under
-        # "last_result" ({"iterations": n, "last_result": value}), not under
-        # the metric's name.
-        mse = stats.get("last_result", stats.get(cfg.metric_name, stats.get("metric_value")))
-        score = _fit_score(mse)
-        await reporter.emit(
-            score=score,
-            # best_mse as well as mse: the controller reads best_mse, which for
-            # the streaming learners is the best over a run's iterations and
-            # here is simply the winning pipeline's value.
-            metrics={
-                "mse": float(mse) if score is not None else None,
-                "best_mse": float(mse) if score is not None else None,
-                "best_algorithm": best_name,
-                "iterations": stats.get("iterations"),
-                "algorithms_tried": len(result.get("algorithm_results") or {}),
-            },
-            iteration=cfg.max_iter,
-        )
-        logger.info("[sel:%s] best algorithm %s at mse %s", reporter.wf_id, best_name, mse)
-
-    return algo_select
+    validator_block.__name__ = f"validate_{target.name}"
+    return validator_block

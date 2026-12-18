@@ -1,32 +1,31 @@
 #!/usr/bin/env bash
-# Three campaigns, repeated, then the figure.
+# The four arms, repeated, then the figure.
 #
-#   ./run_experiments.sh              # 3 repeats of each
-#   REPEATS=5 ./run_experiments.sh    # more
+#   ./run_experiments.sh              # 5 repeats of each
+#   REPEATS=10 ./run_experiments.sh   # more
 #
-# What does AuCaM add to ROSE that ROSE cannot already do for itself?
+# Every arm gets the same targets, capacity and learners, and repeat i uses
+# seed i in every arm, which sets the criterion's noise and the stalls:
 #
-# The baseline is ROSE at FULL capability: its own stop criterion switched on
-# at the same threshold the campaign is aiming for (campaign.yaml sets
-# criterion_threshold = mse_threshold), so every learner that converges stops
-# itself with no campaign manager involved.  Anything AuCaM saves on top of
-# that is a real saving.
+#   rose                 ROSE alone (run_rose_baseline.py, no AuCaM): a
+#                        ParallelActiveLearner per target on an equal static
+#                        share of the cpus; a learner whose reading is under
+#                        its threshold is validated in the background, and the
+#                        target stops once a surrogate passes
+#   campaign-controller  AuCaM: equal cpus, the controller kills learners
+#                        whose curve levels off above the bar
+#   campaign-bandit      AuCaM: the bandit sizes each learner's cpus
+#   campaign-both        AuCaM: the bandit sizes, the controller kills
 #
-#   rose      ROSE alone — one learner of each kind, each stopping itself
-#   goal      + AuCaM ends the campaign once the science is in
-#
-# Compared on cpu-hours spent *and* on the surrogate they came back with,
-# since spending less only counts if the goal was still reached.  Repeats
-# matter: which learner crosses first varies, so one run cannot tell a saving
-# from noise.
-#
-# Results land in results/, logs in logs/, the figure in figures/;
-# runs/ is the learners' own working state.
+# A target counts as delivered only if its surrogate passes the same
+# validation in every arm.  Results land in results/, logs in logs/, AuCaM's
+# summaries in summaries/, the figure in figures/; runs/ is the learners' own
+# working state.
 set -u
 cd "$(dirname "$0")"
-mkdir -p results logs figures
+mkdir -p results logs figures summaries
 
-REPEATS="${REPEATS:-3}"
+REPEATS="${REPEATS:-5}"
 
 # Archive any previous sweep first: results are averaged by filename, so a
 # run left over from older settings would quietly change the result.
@@ -38,22 +37,29 @@ if [ -z "${KEEP_RESULTS:-}" ] && compgen -G "results/*.json" > /dev/null; then
     echo "archived the previous sweep to $archive"
 fi
 
-run() {  # run NAME REPEAT [extra args...]
-    local name=$1 i=$2; shift 2
-    local tag="${name}-r${i}"
-    printf '%s  %-16s ' "$(date +%T)" "$tag"
-    if python run_campaign.py --name "$tag" "$@" \
+run() {  # run SCRIPT TAG REPEAT ARGS...
+    local script="$1" tag="$2-r$3"; shift 3
+    printf '%s  %-24s ' "$(date +%T)" "$tag"
+    if python "$script" "$@" --name "$tag" \
         --results-out "results/$tag.json" > "logs/$tag.log" 2>&1; then
-        grep -oE 'spent=\{[^}]*\}' "logs/$tag.log" | tail -1
+        grep -oE '(exit_reason=[a-z_]+ )?(delivered=\{[^}]*\} )?spent=\{[^}]*\} wall=[0-9.]+' \
+            "logs/$tag.log" | tail -1
     else
         echo "FAILED — see logs/$tag.log"
         grep -E 'exit=|Error|Traceback' "logs/$tag.log" | tail -2 | sed 's/^/    /'
     fi
 }
 
+# ARMS picks which to run (default: all four), e.g. to rerun the campaign
+# alone: KEEP_RESULTS=1 ARMS="controller bandit both" ./run_experiments.sh
+ARMS="${ARMS:-rose controller bandit both}"
+
 for i in $(seq 1 "$REPEATS"); do
-    run rose "$i" --mode none
-    run goal "$i"
+    case " $ARMS " in *" rose "*) run run_rose_baseline.py rose "$i" --seed "$i" ;; esac
+    for policy in controller bandit both; do
+        case " $ARMS " in *" $policy "*) ;; *) continue ;; esac
+        run run_campaign.py "campaign-$policy" "$i" --policy "$policy" --seed "$i"
+    done
 done
 
 python plot_results.py

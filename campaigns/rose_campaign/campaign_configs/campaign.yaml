@@ -1,115 +1,140 @@
 # ROSE campaign — local / dev defaults.
 #
-# Three workflow types, one per kind of ROSE learner:
-#   sequential_al  — SequentialActiveLearner, one iteration at a time
-#   parallel_al    — ParallelActiveLearner, parallel_learners inside one workflow
-#   algo_select    — AlgorithmSelector, races the strategies in `algorithms` below
-#
-# Each iteration is four short scikit-learn tasks: about 11 s of wall clock
-# and 0.0033 cpu-h per cpu the learner holds.
+# Six surrogates to deliver on one allocation, built by ROSE active learners
+# on mock learning curves (mock_learner.py).  Read by both run_campaign.py
+# (AuCaM) and run_rose_baseline.py (ROSE alone).
 
-controller:
-  goal_n: 6                 # end anyway once this many learners have finished
+# The targets, and how each of six strategies learns each one (see
+# mock_learner.py): iterations to reach the bar at batch 10 (one cpu),
+# before stalls, or null if its error levels off above the bar (floor).
+# Every target has, in a different order of strategies:
+#   two that get there — in 20 and 32 iterations at batch 10;
+#   two hopeless ones, levelling off at 1.5x and 2x the bar;
+#   two deceptive ones: faster than the best at first (pace 0.5), then they
+#   level off at 1.2x and 1.3x the bar.
+# Nobody knows in advance which strategy plays which part on which target.
+# A large workload on purpose: 36 learners, two in three of them useless,
+# too many to give each its fair cpus, so the campaign has to choose.
+targets:
+  - name: smooth
+    mse_threshold: 0.0005
+    curves:
+      random:      {iterations_to_bar: null, floor: 0.00075}
+      coverage:    {iterations_to_bar: null, floor: 0.001}
+      uncertainty: {iterations_to_bar: null, floor: 0.0006, pace: 0.5, shape: 0.8}
+      greedy:      {iterations_to_bar: null, floor: 0.00065, pace: 0.5, shape: 0.8}
+      qbc:         {iterations_to_bar: 20,   floor: 0.0001}
+      hybrid:      {iterations_to_bar: 32,   floor: 0.0001}
+  - name: front
+    mse_threshold: 0.0005
+    curves:
+      random:      {iterations_to_bar: null, floor: 0.00065, pace: 0.5, shape: 0.8}
+      coverage:    {iterations_to_bar: null, floor: 0.0006, pace: 0.5, shape: 0.8}
+      uncertainty: {iterations_to_bar: 32,   floor: 0.0001}
+      greedy:      {iterations_to_bar: null, floor: 0.001}
+      qbc:         {iterations_to_bar: 20,   floor: 0.0001}
+      hybrid:      {iterations_to_bar: null, floor: 0.00075}
+  - name: steep
+    mse_threshold: 0.00025
+    curves:
+      random:      {iterations_to_bar: null, floor: 0.000375}
+      coverage:    {iterations_to_bar: null, floor: 0.0005}
+      uncertainty: {iterations_to_bar: 20,   floor: 5e-05}
+      greedy:      {iterations_to_bar: null, floor: 0.0003, pace: 0.5, shape: 0.8}
+      qbc:         {iterations_to_bar: null, floor: 0.000325, pace: 0.5, shape: 0.8}
+      hybrid:      {iterations_to_bar: 32,   floor: 5e-05}
+  - name: wake
+    mse_threshold: 0.0005
+    curves:
+      random:      {iterations_to_bar: null, floor: 0.0006, pace: 0.5, shape: 0.8}
+      coverage:    {iterations_to_bar: null, floor: 0.00065, pace: 0.5, shape: 0.8}
+      uncertainty: {iterations_to_bar: null, floor: 0.001}
+      greedy:      {iterations_to_bar: 32,   floor: 0.0001}
+      qbc:         {iterations_to_bar: null, floor: 0.00075}
+      hybrid:      {iterations_to_bar: 20,   floor: 0.0001}
+  - name: shock
+    mse_threshold: 0.0005
+    curves:
+      random:      {iterations_to_bar: null, floor: 0.0006, pace: 0.5, shape: 0.8}
+      coverage:    {iterations_to_bar: null, floor: 0.00065, pace: 0.5, shape: 0.8}
+      uncertainty: {iterations_to_bar: null, floor: 0.00075}
+      greedy:      {iterations_to_bar: 20,   floor: 0.0001}
+      qbc:         {iterations_to_bar: 32,   floor: 0.0001}
+      hybrid:      {iterations_to_bar: null, floor: 0.001}
+  - name: plume
+    mse_threshold: 0.00025
+    curves:
+      random:      {iterations_to_bar: null, floor: 0.0005}
+      coverage:    {iterations_to_bar: 32,   floor: 5e-05}
+      uncertainty: {iterations_to_bar: null, floor: 0.000375}
+      greedy:      {iterations_to_bar: null, floor: 0.0003, pace: 0.5, shape: 0.8}
+      qbc:         {iterations_to_bar: 20,   floor: 5e-05}
+      hybrid:      {iterations_to_bar: null, floor: 0.000325, pace: 0.5, shape: 0.8}
+
+controller:                 # run_campaign.py only; see controller.py
+  # Each learner (a target and a strategy) runs in slices of this many
+  # iterations; the last repeats.
+  slice_iterations: [2, 3, 3]
+  # controller | bandit | both — who sizes the slices and who stops learners.
+  policy: both
+  # controller, both: kill a learner once its curve has 6 points over a 3-fold
+  # growth of its data, if the floor it is levelling off at (fitted) is above
+  # 1.1x the bar: it will never get there.
+  kill_after: 6
+  kill_span: 3.0
+  kill_margin: 1.1
+  seconds_per_iteration: 30   # a slice's spending limit: cpus × iterations × this
+  # After a failed validation, that learner's threshold is 0.8× what it was
+  # (run_rose_baseline.py does the same).
+  stricter_after_failed_validation: 0.8
+  # The bandit: UCB exploration constant, and the reward scale — a slice
+  # that covers half the way to its bar per 100 simulations scores 1 - 1/e.
+  exploration: 0.5
+  reward_scale: 0.5
+  # bandit, both: a target's cpus split between its learners by the bandit's
+  # rank, best first (normalised; the last weight repeats).
+  rank_weights: [0.6, 0.25, 0.1, 0.05]
 
 budget:
-  # Deliberately less capacity than the queue wants: the LaunchRules keep
-  # requesting learners, so AuCaM has to choose which type gets the next slot
-  # rather than running everything at once.  Raising it does not help: the
-  # goal needs one learner to cross the threshold, so every extra learner
-  # running alongside adds cpu-hours without bringing that moment closer.
-  max_concurrent: 3
-  max_concurrency_per_workflow: 2
+  # The same for every arm.  ROSE alone gives each target an equal 2 cpus
+  # for as long as it runs; the campaign moves them between learners and targets.
+  max_concurrent: 48
+  max_concurrency_per_workflow: 48
   capacity:
-    cpus: 4
-  # What a goal-seeking run may spend.  Enough for the single-batch arm to run
-  # its three learners to the end: 0.040 for the 1-cpu sequential learner and
-  # 0.079 each for the two 2-cpu ones.
+    cpus: 12
+  # A safety limit, the same for every arm, that no arm should reach.
   spending:
-    cpu_hours: 0.4
-  # What a run with no goal gets (--mode budget), where the allocation is the
-  # only thing that ends the campaign rather than a safety limit.  0.8 cpu-h
-  # buys a dozen or more learners.
-  spending_fixed:
-    cpu_hours: 0.8
+    cpu_hours: 6.0
 
 rose:
   metric_name: mean_squared_error_mse
-  # The threshold: good enough for the science, and the single number the
-  # whole experiment turns on.
-  #
-  # It has to be measured against the *field* the campaign sees, not against
-  # one learner.  Three workflows run at once and parallel_al reports the best
-  # of its two internal learners, so the goal is reading the minimum of about
-  # four draws — and the minimum of a field is far below the mean of one.
-  # Measured that way, the best-of-field crosses 0.0025 at iteration 2 of 12
-  # (the campaign ends before it has steered anything) and 0.0005 at
-  # iteration 5 to 7, which is mid-run, reached on every run, and still twenty
-  # times above the 2.5e-5 noise floor.
-  mse_threshold: 0.0005
-  # ROSE's own stop criterion, set to the SAME value as mse_threshold.
-  #
-  # This is the experiment's whole premise: ROSE already stops a learner whose
-  # surrogate is good enough, so a comparison that leaves this out of reach is
-  # not measuring a campaign manager, it is measuring a stopping threshold —
-  # something ROSE has had all along.  With it on, every learner that converges
-  # stops itself, and what is left for AuCaM is only what ROSE's criterion
-  # structurally cannot do: stop the OTHER learners once the campaign has what
-  # it needed, and give up on one that is never going to get there.
-  criterion_threshold: 0.0005
-  # Far enough that a learner has a visible dead tail for the cancel rule to
-  # find, short enough that the strategies have not all converged on the floor
-  # — past about 12 the three of them bunch up and no bar separates them.
-  max_iter: 12
-  parallel_learners: 2
-  # The most important number in this file.  The response is 1-D, so 100
-  # starting points resolve it to the noise floor and every learner was
-  # already under the goal at iteration 1 — nothing left to steer.  At 30 the
-  # error starts near 0.008 and falls over a dozen iterations.
-  n_labeled: 30
-  n_features: 1
-  pool: 500                 # unlabelled candidates to query from
-  batch: 10                 # points labelled per iteration
-  n_eval: 500               # held-out points the criterion scores on
-  # Response noise.  The MSE floor is about noise^2, so this sets how much
-  # room the learning curve has: at 0.02 the floor is 0.0004, every strategy
-  # was sitting on it by iteration 12, and no bar could tell them apart.  At
-  # 0.005 the floor is 2.5e-5 and they finish a factor of three apart.
-  noise: 0.005
-  algorithms: [coverage, uncertainty]
-  # One strategy per learner type.  A user running ROSE does not know which
-  # acquisition suits their response surface, so they run a field of them —
-  # blind sampling included, since it is the control every active-learning
-  # study carries.  Measured over 40 seeds at these settings, against the
-  # 0.0005 threshold in 12 iterations:
-  #
-  #   uncertainty  reaches it in 40/40 runs, first at iteration 6.6
-  #   coverage     reaches it in 38/40 runs, first at iteration 9.8
-  #   random       reaches it in 19/40 runs — the rest never get there
-  #
-  # So the field contains learners that converge quickly, slowly, and not at
-  # all, which is the honest situation and the only one where a campaign
-  # manager has anything to decide.  `random` on the cheap 1-cpu type: it is
-  # the one ROSE's criterion can never stop, because that criterion only ever
-  # fires on success.
-  strategies:
-    sequential_al: random
-    parallel_al: uncertainty
-  python: ""                # empty → the interpreter running the campaign
+  max_iter: 250             # per learner, for ROSE alone; slices are shorter
+  n_labeled: 30             # points a learner starts with ...
+  initial_mse: 0.008        # ... and its error then
+  # An iteration simulates batch_per_cpu × cpus points side by side in
+  # sim_seconds: more cpus, more data in the same time.
+  batch_per_cpu: 10
+  sim_seconds: 5.0
+  # Lognormal noise on ROSE's criterion reading: a learner can stop on a
+  # lucky pass, which validation then catches.
+  criterion_noise: 0.03
+  # Stalls: up to 2 per learner, 30-90 points each, starting in its first
+  # 250 points; drawn from the seed and the learner, the same in every arm.
+  stalls: 2
+  stall_length: [30, 90]
+  stall_within: 250
+  strategies: [random, coverage, uncertainty, greedy, qbc, hybrid]
+  seed: ~                   # the criterion's noise and the stalls; ~ draws fresh
   run_dir: ""               # empty → campaigns/rose_campaign/runs
 
-workflows:
-  sequential_resources: {cpus: 1}
-  parallel_resources:   {cpus: 2}
-  selector_resources:   {cpus: 2}
-  # Per-learner spending limits. AuCaM cancels a learner that goes past its own.
-  # Sized to let a learner reach max_iter: 0.0033 cpu-h per cpu-iteration, so
-  # 12 iterations costs 0.040 on one cpu and 0.079 on two, plus headroom.
-  sequential_spending_limit: {cpu_hours: 0.07}
-  parallel_spending_limit:   {cpu_hours: 0.13}
-  selector_spending_limit:   {cpu_hours: 0.13}
-  stale_timeout_s: 300.0
+workflows:                  # run_campaign.py only
+  learner_resources:   {cpus: 1}
+  learner_spending_limit: {cpu_hours: 0.3}
+  validator_resources: {cpus: 0.1}             # from the cpus its converged slice frees
+  validator_spending_limit: {cpu_hours: 0.01}
+  stale_timeout_s: 600.0
 
 policy_interval_s: 1.0
 shutdown_timeout_s: 30.0
 checkpoint_dir: ~
-summary_path: "."   # the campaign summary is written here as <campaign>_summary.txt (~ = nowhere)
+summary_path: "summaries/"  # <campaign>_summary.txt, in this directory (~ = nowhere)
