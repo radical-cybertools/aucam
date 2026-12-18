@@ -338,5 +338,5 @@ state in the funnel; anything the campaign decides is a few lines in the
 controller, where the baseline's version of the same decision sits next to
 it.
 
-[1] Al Saadi et al., *IMPECCABLE: Integrated Modeling PipelinE for COVID Cure
-by Assessing Better LEads*, ICPP '21. https://arxiv.org/abs/2010.06574
+[1] Al Saadi et al., *IMPECCABLE: Integrated Modeling Pipeline for COVID Cure
+by Assessing Better Leads*, ICPP '21. https://arxiv.org/abs/2010.06574

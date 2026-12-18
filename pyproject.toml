@@ -85,14 +85,6 @@ pythonVersion = "3.11"
 include = ["."]
 extraPaths = ["src"]
 
-# The IMPECCABLE paper's title is spelled "PipelinE" -- it is an acronym
-# (Integrated Modeling PipelinE for COVID Cure by Assessing Better LEads),
-# so the citation in campaigns/impeccable_campaign/README.md is not a typo.
-[tool.typos.default.extend-words]
-# typos splits "PipelinE" at the case boundary and flags "Pipelin".
-Pipelin = "Pipelin"
-PipelinE = "PipelinE"
-
 [tool.ruff]
 line-length = 100
 target-version = "py311"
