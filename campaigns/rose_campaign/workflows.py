@@ -38,11 +38,11 @@ import math
 from typing import Any
 
 import numpy as np
-from aucam import CampaignDecision, WorkflowReporter
-
 from mock_learner import labelled
 from rose_tasks import fit_score as _fit_score
 from rose_tasks import register_tasks, validate
+
+from aucam import CampaignDecision, WorkflowReporter
 
 logger = logging.getLogger(__name__)
 

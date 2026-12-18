@@ -27,15 +27,6 @@ from pathlib import Path
 # Run from anywhere: the campaign imports aucam from the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from aucam import (  # noqa: E402
-    CampaignBudget,
-    CampaignManager,
-    CampaignSpec,
-    FIFOSchedulingPolicy,
-    WorkflowConfig,
-    WorkflowDependency,
-)
-
 from config import (  # noqa: E402
     HERE,
     CampaignConfig,
@@ -54,6 +45,15 @@ from controller import (  # noqa: E402
 )
 from ranked_bandit import RankedBanditPolicy  # noqa: E402
 from workflows import make_learner, make_validator  # noqa: E402
+
+from aucam import (  # noqa: E402
+    CampaignBudget,
+    CampaignManager,
+    CampaignSpec,
+    FIFOSchedulingPolicy,
+    WorkflowConfig,
+    WorkflowDependency,
+)
 
 logger = logging.getLogger("rose_campaign")
 

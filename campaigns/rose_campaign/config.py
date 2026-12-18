@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any, get_type_hints
 
 import yaml
-
 from mock_learner import Curve, draw_stalls, make_curve
 
 logger = logging.getLogger(__name__)

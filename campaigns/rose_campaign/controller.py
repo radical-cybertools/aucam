@@ -45,6 +45,8 @@ import math
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from workflows import labelled
+
 from aucam import (
     CampaignController,
     CampaignDecision,
@@ -53,8 +55,6 @@ from aucam import (
     PolicyResult,
     WorkflowResult,
 )
-
-from workflows import labelled
 
 logger = logging.getLogger(__name__)
 
