@@ -281,7 +281,7 @@ def fig_units(runs, out: Path, cpus: float) -> None:
     arms = _arms(runs, [cpus])
     fig, (ax_f, ax_d, ax_u) = plt.subplots(3, 1, figsize=(6.8, 9.6), sharex=True)
     rows = []
-    xs, cs, hit, miss, dup, un, ue = [], [], [], [], [], [], []
+    xs, cs, hit, miss, dup, units_mean, units_sd = [], [], [], [], [], [], []
     avail = 0
     for i, arm in enumerate(arms):
         rr = runs.get((arm, cpus), {})
@@ -301,8 +301,8 @@ def fig_units(runs, out: Path, cpus: float) -> None:
         hit.append(first)
         miss.append(fgc - first)
         dup.append(allleads - first)
-        un.append(st.mean(us))
-        ue.append(st.stdev(us) if len(us) > 1 else 0.0)
+        units_mean.append(st.mean(us))
+        units_sd.append(st.stdev(us) if len(us) > 1 else 0.0)
         rows.append(
             [
                 arm,
@@ -347,7 +347,7 @@ def fig_units(runs, out: Path, cpus: float) -> None:
 
     for ax, vals, fmt, label in (
         (ax_d, dup, "{:.0f}", "duplicate leads (a target already solved)"),
-        (ax_u, un, "{:.0f}", "IMPECCABLE units spent"),
+        (ax_u, units_mean, "{:.0f}", "IMPECCABLE units spent"),
     ):
         hi = max(vals) if max(vals) else 1
         ax.bar(
@@ -356,7 +356,7 @@ def fig_units(runs, out: Path, cpus: float) -> None:
             0.62,
             color=cs,
             zorder=3,
-            yerr=ue if ax is ax_u else None,
+            yerr=units_sd if ax is ax_u else None,
             error_kw=dict(ecolor=TEXT2, lw=1, capsize=3),
         )
         for x, y in zip(xs, vals, strict=True):
