@@ -162,6 +162,36 @@ def test_a_goal_that_does_get_data_is_not_listed():
     assert out.goals_without_data == {}
 
 
+def _n_of(count: int, **kw) -> Goal:
+    return Goal("n", metric="sim_score", threshold=0.9, direction="maximize", count=count, **kw)
+
+
+def test_a_count_goal_without_data_is_listed_too(caplog):
+    with caplog.at_level(logging.WARNING, logger="aucam"):
+        out = _run(_spec(no_metric_at_all, UpTo(6, goals=[_n_of(2)])))
+    assert "no report" in out.goals_without_data.get("sim_score", "")
+    assert caplog.text.count("this goal cannot be reached") == 1  # not once per cycle
+
+
+def test_a_count_goal_with_data_is_not_listed_while_unmet():
+    # The metric arrives; too few workflows have met the threshold so far.
+    out = _run(_spec(reports_well, UpTo(6, goals=[_n_of(50)])))
+    assert out.goals_without_data == {}
+
+
+def test_a_goal_after_an_unmet_one_is_listed():
+    unmet = Goal("unmet", metric="something_else", threshold=99.0, direction="maximize")
+    out = _run(_spec(no_metric_at_all, UpTo(6, goals=[unmet, _goal()])))
+    assert set(out.goals_without_data) == {"sim_score"}
+
+
+def test_a_goal_on_a_type_that_has_not_finished_yet_is_not_listed():
+    # e.g. an analysis that starts after the simulations
+    goals = [_n_of(2, workflows=("analysis",))]
+    out = _run(_spec(no_metric_at_all, UpTo(6, goals=goals)))
+    assert out.goals_without_data == {}
+
+
 # ── failure_examples ────────────────────────────────────────────────────────
 
 

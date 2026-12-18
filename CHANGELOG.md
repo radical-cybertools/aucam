@@ -22,6 +22,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A workflow ended with `FINISH` no longer counts towards its type's learned
   cost. It stopped early, so it made later workflows of the type look cheaper
   than they are.
+- A goal whose metric never gets a usable value, for example because its name is
+  misspelled, is now always in `CampaignOutcome.goals_without_data` and logged
+  as a warning. Goals with `count` above 1, and any goal listed after an unmet
+  one, were left out, so a campaign could run on without saying that its goal
+  was out of reach.
 
 ## [0.2.0] 2026-12-16
 
