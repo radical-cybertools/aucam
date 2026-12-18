@@ -203,6 +203,13 @@ GPU_SAMPLE="${CAMPAIGN_DIR}/logs/asd_${SLURM_JOB_ID:-local}.gpusample.csv"
 # minutes while `campaign.log` kept growing. Same directory and same reason as the three above.
 POOL_STATE="${CAMPAIGN_DIR}/logs/asd_${SLURM_JOB_ID:-local}.poolstate.json"
 export ASD_POOL_STATE="${POOL_STATE}"
+# asteer Q3b: each surrogate stream's own process writes `<prefix>.<stream>.<index>.json` every
+# 5 s (`rome.StreamHeartbeat`): the loop's step and its age, and the loop thread's stack beside
+# it once a step is stuck 60 s. In `25249809` the stream stopped answering at 28.4 min with zero
+# failed reads and nothing said where. The DRIVER reads this variable (`streams.STREAM_STATE_ENV`)
+# and carries the prefix to the stream in its pickled config. Same directory, same reason.
+STREAM_STATE="${CAMPAIGN_DIR}/logs/asd_${SLURM_JOB_ID:-local}.stream"
+export ASD_STREAM_STATE="${STREAM_STATE}"
 CONFIG="${CONFIG:-campaign_configs/campaign.yaml}"
 # `${CAMPAIGN_DIR}/logs` is in the list because all four instruments above write there and
 # NOTHING created it: it has existed only because `--output` points at it and the submitter
@@ -456,6 +463,29 @@ fi
 # `sed` so the watchdog spawns no interpreter. The AGE is computed here, from the oldest task's
 # absolute start: during a wedge nothing starts or ends to rewrite the file, so a written age
 # would freeze at onset exactly when it matters. `q` is the count at the file's last write.
+# One token per stream heartbeat file: `<stream>:<STATUS>:<step>@<age>s:hb<since>s`, where
+# <age> is how long the loop has been in <step> (live, from the absolute start, so it keeps
+# growing through a hang nobody rewrites) and <since> is how old the file is -- a stale file
+# means the stream's process stopped writing. `stream=-` when there is none.
+_stream_col() {
+    local f s name st step since at now out="" age hb
+    now="$(date +%s)"
+    for f in "${STREAM_STATE:-/nonexistent}".*.json; do
+        [ -s "${f}" ] || continue
+        s="$(head -c 4096 "${f}" 2>/dev/null || true)"
+        name="$(printf '%s' "${s}" | sed -n 's/.*"stream": "\([^"]*\)".*/\1/p')"
+        st="$(printf '%s' "${s}" | sed -n 's/.*"status": "\([^"]*\)".*/\1/p')"
+        step="$(printf '%s' "${s}" | sed -n 's/.*"step": "\([^"]*\)".*/\1/p')"
+        since="$(printf '%s' "${s}" | sed -n 's/.*"step_started_at": \([0-9]*\).*/\1/p')"
+        at="$(printf '%s' "${s}" | sed -n 's/.*"at": \([0-9]*\).*/\1/p')"
+        case "${since}" in (''|*[!0-9]*) age="-" ;; (*) age="$(( now - since ))" ;; esac
+        case "${at}" in (''|*[!0-9]*) hb="-" ;; (*) hb="$(( now - at ))" ;; esac
+        name="${name//[^A-Za-z0-9_.-]/_}"; st="${st//[^A-Za-z_]/_}"; step="${step//[^A-Za-z_]/_}"
+        out="${out:+${out},}${name:--}:${st:--}:${step:--}@${age}s:hb${hb}s"
+    done
+    echo "stream=${out:--}"
+}
+
 _pool_col() {
     local f="${POOL_STATE:-}" s="" busy wk q old since sat age="-"
     if [ -z "${f}" ] || [ ! -s "${f}" ]; then
@@ -569,7 +599,7 @@ _watchdog() {
              "${lines}" \
              "$(df -k /dev/shm 2>/dev/null | awk 'NR==2 {print $3}')" \
              "${work}" "${work_age}" "${act}" "${gpubusy}" "${wstall}" \
-             "$(_pool_col)" \
+             "$(_pool_col)" "$(_stream_col)" \
             >> "${WATCHDOG_LOG}"
         # Never before the log has grown at all: an empty log is startup, not silence.
         if [ "${lines}" -gt 0 ] && [ "${lines}" -eq "${prev_lines}" ]; then
@@ -652,6 +682,7 @@ _watchdog &
 WATCHDOG_PID=$!
 echo "WATCHDOG   : ${WATCHDOG_LOG} (pid ${WATCHDOG_PID}, 30 s samples -- asteer row 166)"
 echo "STACKS     : ${STACK_DUMP} (on SIGUSR1 from the watchdog -- asteer rows 166, 176)"
+echo "STREAMSTATE: ${STREAM_STATE}.<stream>.<index>.json (written every 5 s by each stream's own process, sampled by the watchdog -- asteer Q3b)"
 echo "POOLSTATE  : ${POOL_STATE} (written by the local pool on change, sampled by the watchdog -- asteer row 198)"
 # ON EVERY PATH, AND THE `TIMEOUT` PATH IS THE ONE THAT MATTERS: five of the six
 # silent runs ended at the wall or at a cancel, so a cleanup that only runs after
