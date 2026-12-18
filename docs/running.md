@@ -72,7 +72,7 @@ it again with the same spec and directory:
 ## On a cluster
 
 Copy
-[`campaigns/hpc_campaign`](https://github.com/radical-cybertools/aucam/tree/main/campaigns/hpc_campaign):
+[`campaigns/hpc_campaign`](https://github.com/radical-cybertools/aucam/tree/devel/campaigns/hpc_campaign):
 it has the Dragon set-up, YAML configuration, telemetry and a SLURM script. Its
 README covers NCSA Delta.
 

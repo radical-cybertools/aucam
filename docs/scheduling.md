@@ -100,5 +100,5 @@ and the **progress** it brought. Progress is the controller's `progress()` for
 the workflow itself, plus credit for the progress of later workflows it led to.
 Skip records that are still `pending`, and treat `cancelled_at_limit` as "the
 limit was too low". `AllocationLearner` in
-[`campaigns/demo_campaign/scheduler.py`](https://github.com/radical-cybertools/aucam/blob/main/campaigns/demo_campaign/scheduler.py)
+[`campaigns/demo_campaign/scheduler.py`](https://github.com/radical-cybertools/aucam/blob/devel/campaigns/demo_campaign/scheduler.py)
 is a working example.

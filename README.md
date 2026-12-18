@@ -68,9 +68,9 @@ print(outcome.exit_reason, outcome.completed, outcome.spent)
 ## Documentation
 
 - [Documentation and API reference](https://radical-cybertools.github.io/aucam/)
-- [Example campaigns](https://github.com/radical-cybertools/aucam/tree/main/campaigns),
+- [Example campaigns](https://github.com/radical-cybertools/aucam/tree/devel/campaigns),
   from a laptop demo to SLURM runs
-- [Contributing](https://github.com/radical-cybertools/aucam/blob/main/CONTRIBUTING.md)
+- [Contributing](https://github.com/radical-cybertools/aucam/blob/devel/CONTRIBUTING.md)
   and [issues](https://github.com/radical-cybertools/aucam/issues)
 
 ## License
