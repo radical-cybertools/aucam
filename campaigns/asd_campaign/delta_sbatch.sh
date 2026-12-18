@@ -196,8 +196,15 @@ STACK_DUMP="${CAMPAIGN_DIR}/logs/asd_${SLURM_JOB_ID:-local}.stacks"
 # flight; THIS campaign has never sampled it at all, so the same figure for the anchored chain
 # is unknown. Same directory and the same reason as the two above: outside the run root.
 GPU_SAMPLE="${CAMPAIGN_DIR}/logs/asd_${SLURM_JOB_ID:-local}.gpusample.csv"
+# asteer row 198: the engine's `local` thread pool writes its own state here on each change
+# (`impress_a.exec.backend.SaturationPool`, which reads `ASD_POOL_STATE`), and the watchdog
+# prints it on every sample. That pool holds every tool adapter of every inner campaign for its
+# whole life, so it is the campaign's concurrency ceiling, and in `25179321` it was full for 22
+# minutes while `campaign.log` kept growing. Same directory and same reason as the three above.
+POOL_STATE="${CAMPAIGN_DIR}/logs/asd_${SLURM_JOB_ID:-local}.poolstate.json"
+export ASD_POOL_STATE="${POOL_STATE}"
 CONFIG="${CONFIG:-campaign_configs/campaign.yaml}"
-# `${CAMPAIGN_DIR}/logs` is in the list because all three instruments above write there and
+# `${CAMPAIGN_DIR}/logs` is in the list because all four instruments above write there and
 # NOTHING created it: it has existed only because `--output` points at it and the submitter
 # was told to `mkdir` it (line 10). A backgrounded `nvidia-smi > ...` into a missing directory
 # fails silently, which is the "armed and writing nothing" shape item 176 already met once.
@@ -443,13 +450,35 @@ if [ -z "${SLURM_JOB_ID:-}" ]; then
     _WD_WORK_MAX="${ASD_WD_WORK_MAX:-${_WD_WORK_MAX}}"
     _WD_GPU_ROWS="${ASD_WD_GPU_ROWS:-${_WD_GPU_ROWS}}"
 fi
+# asteer row 198: one sample of the `local` pool's state file, as four tokens so the column count
+# never changes -- `pool=<busy>/<workers> q=<queued> oldest=<task>@<age>s sat=<0|1>`, or all `-`
+# before the first write. The file is flat one-line JSON written by `SaturationPool`, read with
+# `sed` so the watchdog spawns no interpreter. The AGE is computed here, from the oldest task's
+# absolute start: during a wedge nothing starts or ends to rewrite the file, so a written age
+# would freeze at onset exactly when it matters. `q` is the count at the file's last write.
+_pool_col() {
+    local f="${POOL_STATE:-}" s="" busy wk q old since sat age="-"
+    if [ -z "${f}" ] || [ ! -s "${f}" ]; then
+        echo "pool=- q=- oldest=- sat=-"; return 0
+    fi
+    s="$(head -c 4096 "${f}" 2>/dev/null || true)"
+    busy="$(printf '%s' "${s}" | sed -n 's/.*"busy": \([0-9]*\).*/\1/p')"
+    wk="$(printf '%s' "${s}" | sed -n 's/.*"workers": \([0-9]*\).*/\1/p')"
+    q="$(printf '%s' "${s}" | sed -n 's/.*"queued": \([0-9]*\).*/\1/p')"
+    old="$(printf '%s' "${s}" | sed -n 's/.*"oldest": "\([^"]*\)".*/\1/p')"
+    old="${old//[^A-Za-z0-9_.:-]/_}"   # one token, whatever a task was called
+    since="$(printf '%s' "${s}" | sed -n 's/.*"oldest_started_at": \([0-9]*\).*/\1/p')"
+    case "${s}" in (*'"saturated": true'*) sat=1 ;; (*'"saturated": false'*) sat=0 ;; (*) sat="-" ;; esac
+    case "${since}" in (''|*[!0-9]*) ;; (*) age="$(( $(date +%s) - since ))" ;; esac
+    echo "pool=${busy:--}/${wk:--} q=${q:--} oldest=${old:--}@${age}s sat=${sat}"
+}
 _watchdog() {
     local pid="" waited=0 line
     {
         echo "# asd watchdog, backlog 166 -- 30 s samples, job ${SLURM_JOB_ID:-local}"
         echo "# started $(date -Is) on $(hostname)"
         echo "# columns: iso_time pid stat etimes cputime pcpu rss_kb threads wchan log_lines shm_kb" \
-             "work_mtime work_age_s active gpu_busy wstall"
+             "work_mtime work_age_s active gpu_busy wstall pool q oldest sat"
         echo "# thresholds: poll=${_WD_POLL_S}s work_fire=${_WD_WORK_FIRE} work_hard=${_WD_WORK_HARD}" \
              "work_again=${_WD_WORK_AGAIN} work_max=${_WD_WORK_MAX} gpu_idle_rows=${_WD_GPU_ROWS}"
     } >> "${WATCHDOG_LOG}"
@@ -530,6 +559,7 @@ _watchdog() {
              "${lines}" \
              "$(df -k /dev/shm 2>/dev/null | awk 'NR==2 {print $3}')" \
              "${work}" "${work_age}" "${act}" "${gpubusy}" "${wstall}" \
+             "$(_pool_col)" \
             >> "${WATCHDOG_LOG}"
         # Never before the log has grown at all: an empty log is startup, not silence.
         if [ "${lines}" -gt 0 ] && [ "${lines}" -eq "${prev_lines}" ]; then
@@ -612,6 +642,7 @@ _watchdog &
 WATCHDOG_PID=$!
 echo "WATCHDOG   : ${WATCHDOG_LOG} (pid ${WATCHDOG_PID}, 30 s samples -- asteer row 166)"
 echo "STACKS     : ${STACK_DUMP} (on SIGUSR1 from the watchdog -- asteer rows 166, 176)"
+echo "POOLSTATE  : ${POOL_STATE} (written by the local pool on change, sampled by the watchdog -- asteer row 198)"
 # ON EVERY PATH, AND THE `TIMEOUT` PATH IS THE ONE THAT MATTERS: five of the six
 # silent runs ended at the wall or at a cancel, so a cleanup that only runs after
 # a clean return is a cleanup that never runs on the case being studied.
