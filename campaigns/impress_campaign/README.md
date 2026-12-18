@@ -48,6 +48,14 @@ It is deliberately neither of the two things it could be mistaken for:
   lives on here as `quality.front_margin`, used only to tell whether a run is
   still improving — never as a success test.
 
+**Checked against IMPRESS-A's own records.** For one campaign kept with
+`IMPRESS_A_RUN_ROOT`, IMPRESS-A logged 72 / 63 / 24 designs clearing every
+objective bar for `high_yield` / `marginal` / `dead_end`, against 40 / 23 / 0
+reported here. The first two are lower because only designs on the Pareto
+front are counted and the log includes ones that cleared the bars without
+reaching it; all 24 `dead_end` designs are marked `qc: "fail"`, below the
+structural integrity floor, so none of them reach the front at all.
+
 ## The experiment
 
 Three workflow types — `high_yield` (~100% of runs return a design),
@@ -157,55 +165,38 @@ what it gives up on runs that would have returned a cheap second design.
 
 ## Limits
 
-**The chemistry is simulated; the campaign around it is not.** All six
-IMPRESS-A stages run with `toolkit: mock`: they return numbers drawn from a
-generator seeded on their inputs, so a "design" here has no chemical meaning.
-The chain of stages, its parameters and every acceptance threshold are copied
-from the specs that run on real hardware. So what AuCaM does — which runs it
-starts, which it stops, where the budget goes — is what it would do on the
-real campaign; how many designs come back is not.
+**Everything the mock changes.** All six IMPRESS-A stages run with
+`toolkit: mock` and return seeded draws, so a "design" here has no chemical
+meaning; what is copied from the specs that run on real hardware is the chain
+of stages, its parameters and every acceptance threshold, so what AuCaM *does*
+carries over while how many designs come back does not. Three consequences
+follow from that. Billing is the declared cost, which counts graph nodes
+rather than compute and is blind to `batch_size`. A mock workflow lasts
+0.77 s, so the controller gets about 4 looks at a run at a 0.2 s policy
+interval and about 15 at 0.05 s, and by the time it acts the run has spent
+some three quarters of its cost — cancelling saves 28% where the rule aims at
+75%, whereas on a cluster, hours per run against seconds per cycle, it would
+act far earlier than either column here shows. And the arms cannot share
+draws, because `--seed` makes every instance of a type identical and is
+therefore left unset: every contrast is a Welch test rather than a paired one,
+which reports cancellation at p = 0.05 where pairing would say p = 0.02. The
+scheduler is untouched by all of this — it decides before a run starts.
 
-**"GPU-hours" means cycles executed.** AuCaM is billed the *declared* cost and
-the estimator reads no parameters, so the budget counts graph nodes, not
-compute, and is blind to `batch_size`. This is not what makes a run's extra
-designs nearly free: those arrive in the *same* cycles from the same batch of
-8, so a run returning 3 designs costs 1.08x one returning 1. Charging per
-candidate instead would leave that ratio intact.
+**The effective budget is 1.51, not 2.0.** The per-workflow limit of 0.5
+strands ~0.49 gpu_h once too little remains to launch. Identical in every arm,
+so comparisons are unaffected.
 
-**The effective budget is 1.51, not 2.0.** The per-workflow limit is 0.5, so
-once less than that remains nothing can launch and ~0.49 gpu_h is stranded.
-Identical in every arm (spread 0.4%), so comparisons are unaffected.
+**Cancellation's value is specific to this workload.** It pays by stopping
+runs that would have returned nothing, so what it is worth depends on how many
+of those get launched in the first place. Under an even split 28% of launches
+are `dead_end` and cancelling gains 3.2 designs; under the bandit only 13% are
+and the gain disappears. A different mix of types, or a third launch policy,
+could land anywhere between — only these two were tested, on one workload.
 
-**Neither polling interval resembles real hardware.** At 0.2 s a cancelled run
-has already spent 0.017 gpu_h against the ~0.006 the rule aims at — 28% of a
-run's cost saved where the policy intends 75%. On a cluster a run takes hours
-and a policy cycle seconds, so a cancel would land with margin neither column
-gives it. The scheduler is unaffected: it decides before a run starts.
+**The finish rule is off by default.** It ends a run at its first design,
+giving up the near-free later ones, and cost 2.1 designs under the even split;
+`--finish` and the `controller` and `both` arms turn it on.
 
-**The controller's verdict is workload-shaped.** What cancellation recovers is
-bounded by how much of a run is unspent when it becomes identifiably hopeless,
-and by how much hopeless work the launch policy admits at all. Two points on
-that space are tested, not the space.
-
-**The arms are unpaired.** `--seed` is deliberately unset, so repeats differ
-but arm *i* and arm *j* do not face the same draws: every contrast is a Welch
-test. Pairing by repeat index would report the cancellation result as t = 2.5
-(p = 0.02) rather than t = 2.0 (p = 0.05); that pairing is not justified, so
-the weaker figure is the one quoted. The scheduler's contrast is t = 11.9
-either way.
-
-**Two capabilities are off by default.** The finish rule (`finish_on_deliver`,
-turned on by `--finish` and by the `controller` and `both` arms) ends a run at
-its first design, forfeiting the near-free later ones: it costs 2.1 designs
-under the even split, cost 3.3 at 0.2 s, and its +4.5 with the scheduler is
-noise. Cost learning (`learn`) is off in every arm, so AuCaM's allocation
-sizing is not exercised here.
-
-**The metric is verified against IMPRESS-A's own records.** For one campaign
-kept with `IMPRESS_A_RUN_ROOT`, its `results.jsonl` holds 72 / 63 / 24 designs
-clearing every bar for the three types, against 40 / 23 / 0 reported: front
-membership makes the reported figure a subset, and all 24 `dead_end` designs
-carry `qc: "fail"`, below the integrity floor, so they never reach the front.
 
 ## Running it
 

@@ -127,9 +127,8 @@ LADDER: dict[str, dict] = {
     "both":       dict(policy="bandit", prune=True,  adapt=1.0, cost_aware=True,
                        goal=False, per_wf=True, learn=False, finish=True),
 }
-#: `learn` is off everywhere: cost learning shrinks a type's limit until it
-#: falls under budget_floor and every launch is refused. Fix it before adding
-#: it to the scheduler arm.
+#: `learn` is off everywhere: no arm varies allocation sizing, so the cost
+#: model only records.
 for _r in LADDER.values():
     _r.setdefault("adapt", 0.0)
 for _rung in LADDER.values():
