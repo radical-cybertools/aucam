@@ -33,14 +33,14 @@ import tempfile
 import yaml
 
 
-def pass_rate(base_spec: pathlib.Path, difficulty: float, steps: int,
-              trials: int, toolkits: str | None) -> tuple[int, int]:
+def pass_rate(
+    base_spec: pathlib.Path, difficulty: float, steps: int, trials: int, toolkits: str | None
+) -> tuple[int, int]:
     """How many of `trials` runs cleared every bounded objective."""
     spec = yaml.safe_load(base_spec.read_text())
     params = spec.setdefault("params", {})
     params.setdefault("mock_rfd3_design", {})["difficulty"] = difficulty
     params["mock_rfd3_design"]["diffusion_steps"] = steps
-    bars = {o["name"]: float(o["min"]) for o in spec.get("objectives", []) if "min" in o}
 
     cleared = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -55,7 +55,8 @@ def pass_rate(base_spec: pathlib.Path, difficulty: float, steps: int,
                 env["IMPRESS_A_TOOLKITS"] = toolkits
             proc = subprocess.run(
                 ["impress-a", "run", str(path), "--model", "D"],
-                capture_output=True, text=True,
+                capture_output=True,
+                text=True,
                 env={**__import__("os").environ, **env},
             )
             # A cleared run prints its front; "front: 0" is a run that found
@@ -76,12 +77,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--specs-dir", required=True)
     ap.add_argument("--base", default="mock-yield-marginal.yaml")
-    ap.add_argument("--difficulty", type=float, nargs="+",
-                    default=[0.40, 0.42, 0.45, 0.48, 0.50])
+    ap.add_argument("--difficulty", type=float, nargs="+", default=[0.40, 0.42, 0.45, 0.48, 0.50])
     ap.add_argument("--steps", type=int, nargs="+", default=[50])
     ap.add_argument("--trials", type=int, default=20)
-    ap.add_argument("--toolkits", default=None,
-                    help="IMPRESS_A_TOOLKITS, if a non-editable install needs it")
+    ap.add_argument(
+        "--toolkits", default=None, help="IMPRESS_A_TOOLKITS, if a non-editable install needs it"
+    )
     ap.add_argument("--out", default=None, help="write the grid as JSON")
     args = ap.parse_args()
 
@@ -97,8 +98,15 @@ def main() -> int:
             rate = got / n if n else 0.0
             flag = "  <-- marginal" if 0.3 <= rate <= 0.7 else ""
             print(f"{difficulty:>11.2f}{steps:>8}{f'{got}/{n}':>10}{rate:>7.0%}{flag}")
-            grid.append({"difficulty": difficulty, "diffusion_steps": steps,
-                         "cleared": got, "trials": n, "rate": rate})
+            grid.append(
+                {
+                    "difficulty": difficulty,
+                    "diffusion_steps": steps,
+                    "cleared": got,
+                    "trials": n,
+                    "rate": rate,
+                }
+            )
     if args.out:
         pathlib.Path(args.out).write_text(json.dumps(grid, indent=1))
         print(f"\nwrote {args.out}")

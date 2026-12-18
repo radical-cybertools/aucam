@@ -105,27 +105,73 @@ DEFAULT_QUALITY_BAR = 0.05
 #: `both` is the configuration a user would actually run, and the arm that says
 #: whether the two interact or merely add up.
 LADDER: dict[str, dict] = {
-    "none":       dict(policy="even",   prune=False, adapt=0.0, cost_aware=False,
-                       goal=False, per_wf=True, learn=False),
-    "controller": dict(policy="even",   prune=True,  adapt=1.0, cost_aware=False,
-                       goal=False, per_wf=True, learn=False, finish=True),
+    "none": dict(
+        policy="even",
+        prune=False,
+        adapt=0.0,
+        cost_aware=False,
+        goal=False,
+        per_wf=True,
+        learn=False,
+    ),
+    "controller": dict(
+        policy="even",
+        prune=True,
+        adapt=1.0,
+        cost_aware=False,
+        goal=False,
+        per_wf=True,
+        learn=False,
+        finish=True,
+    ),
     # The controller as it ships: cancellation alone. `controller` below is
     # this plus the finish rule, which ends runs that are still paying and is
     # off by default because it loses designs.
-    "cancel":     dict(policy="even",   prune=True,  adapt=1.0, cost_aware=False,
-                       goal=False, per_wf=True, learn=False, finish=False),
-    "scheduler":  dict(policy="bandit", prune=False, adapt=0.0, cost_aware=True,
-                       goal=False, per_wf=True, learn=False),
+    "cancel": dict(
+        policy="even",
+        prune=True,
+        adapt=1.0,
+        cost_aware=False,
+        goal=False,
+        per_wf=True,
+        learn=False,
+        finish=False,
+    ),
+    "scheduler": dict(
+        policy="bandit",
+        prune=False,
+        adapt=0.0,
+        cost_aware=True,
+        goal=False,
+        per_wf=True,
+        learn=False,
+    ),
     # Cancellation without truncation, steered. In `both` the bandit does
     # reallocate the freed budget toward high_yield, but the finish rule cuts
     # those runs short, so each one is worth fewer designs than it would have
     # been. This arm frees budget the same way without devaluing what the
     # budget then buys. (Figures move with the polling interval; the README
     # carries them, deliberately not this comment.)
-    "both_cancel": dict(policy="bandit", prune=True, adapt=1.0, cost_aware=True,
-                        goal=False, per_wf=True, learn=False, finish=False),
-    "both":       dict(policy="bandit", prune=True,  adapt=1.0, cost_aware=True,
-                       goal=False, per_wf=True, learn=False, finish=True),
+    "both_cancel": dict(
+        policy="bandit",
+        prune=True,
+        adapt=1.0,
+        cost_aware=True,
+        goal=False,
+        per_wf=True,
+        learn=False,
+        finish=False,
+    ),
+    "both": dict(
+        policy="bandit",
+        prune=True,
+        adapt=1.0,
+        cost_aware=True,
+        goal=False,
+        per_wf=True,
+        learn=False,
+        finish=True,
+    ),
 }
 #: `learn` is off everywhere: no arm varies allocation sizing, so the cost
 #: model only records.
@@ -616,8 +662,7 @@ async def run(
             cost_aware=rung["cost_aware"] if rung else None,
             per_wf_budget=rung["per_wf"] if rung else True,
             learn=rung["learn"] if rung else False,
-            adapt=(args.adapt_k if args.adapt_k is not None
-                   else (rung["adapt"] if rung else 0.0)),
+            adapt=(args.adapt_k if args.adapt_k is not None else (rung["adapt"] if rung else 0.0)),
             wf_gpu_limit=args.wf_gpu_limit,
             no_design=args.no_design,
             patience=args.patience,
@@ -689,8 +734,11 @@ def _write_results(path: str, *, rung: str | None, outcome, elapsed: float) -> N
     completed = dict(getattr(outcome, "completed", {}) or {})
     cancelled = dict(getattr(outcome, "cancelled", {}) or {})
     failed = dict(getattr(outcome, "failed", {}) or {})
-    best = [v.get("best_progress") for v in ctrl.values()
-            if isinstance(v, dict) and v.get("best_progress") is not None]
+    best = [
+        v.get("best_progress")
+        for v in ctrl.values()
+        if isinstance(v, dict) and v.get("best_progress") is not None
+    ]
     record = {
         "rung": rung,
         "exit": str(getattr(outcome, "exit_reason", "")),
@@ -825,32 +873,32 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         type=float,
         default=None,
         help="cancel a run once it has spent this multiple of what a design costs "
-             "the campaign's cheapest type (overrides the rung's own value)",
+        "the campaign's cheapest type (overrides the rung's own value)",
     )
     p.add_argument(
         "--wf-gpu-limit",
         type=float,
         default=None,
         help="per-workflow gpu_hours limit, for every type. The config ships 0.5 "
-             "against a typical run cost of 0.06, so it never binds and no "
-             "allocation decision has a consequence; set it near the cliff",
+        "against a typical run cost of 0.06, so it never binds and no "
+        "allocation decision has a consequence; set it near the cliff",
     )
     p.add_argument(
         "--budget-gpu-hours",
         type=float,
         default=None,
         help="the allocation every arm gets. The baseline has no campaign goal, "
-             "so this is the only thing that stops it",
+        "so this is the only thing that stops it",
     )
     p.add_argument(
         "--seed",
         type=int,
         default=None,
         help="pin the mock's draws to this seed. WARNING: it writes one seed into "
-             "every workflow's spec, which overrides the per-workflow replica seed "
-             "and makes every instance of a type identical -- `marginal` then "
-             "yields 100%% or 0%% and never in between. Leave it off for an "
-             "experiment; use it only to reproduce one exact campaign",
+        "every workflow's spec, which overrides the per-workflow replica seed "
+        "and makes every instance of a type identical -- `marginal` then "
+        "yields 100%% or 0%% and never in between. Leave it off for an "
+        "experiment; use it only to reproduce one exact campaign",
     )
     p.add_argument(
         "--results-out",
@@ -862,8 +910,8 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         choices=list(LADDER),
         default=None,
         help="one arm of the 2x2 (--multi-arm): none, controller, scheduler, both. "
-             "Sets --policy/--quality-bar/--goal-n together and overrides them, so "
-             "an arm cannot be half-configured",
+        "Sets --policy/--quality-bar/--goal-n together and overrides them, so "
+        "an arm cannot be half-configured",
     )
     p.add_argument(
         "--goal-n",
@@ -912,8 +960,8 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         action="store_true",
         default=False,
         help="end a run as soon as it delivers a design. Off by default: it "
-             "forfeits the run's near-free later designs and costs about 2 "
-             "designs per campaign (the `controller` and `both` arms set it)",
+        "forfeits the run's near-free later designs and costs about 2 "
+        "designs per campaign (the `controller` and `both` arms set it)",
     )
     p.add_argument(
         "--no-stops",
@@ -1035,7 +1083,8 @@ def main() -> None:
             "controller may never observe a running workflow, and every per-cycle "
             "capability (FINISH/CANCEL) would then do nothing while still reporting "
             "a result. Pass --policy-interval-s well below a workflow's duration.",
-            ccfg.policy_interval_s, args.report_interval_s,
+            ccfg.policy_interval_s,
+            args.report_interval_s,
         )
 
     ccfg.controller.goal_n = args.goal_n

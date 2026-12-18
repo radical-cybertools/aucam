@@ -132,8 +132,9 @@ def _set_scalar(text: str, key: str, value: object, where: str) -> str:
     return pattern.sub(lambda m: f"{m.group('indent')}{key}: {value}", text, count=1)
 
 
-def _write_arm(base: str, base_path: Path, out: Path, arm: str,
-               difficulty: float, steps: int | None = None) -> Path:
+def _write_arm(
+    base: str, base_path: Path, out: Path, arm: str, difficulty: float, steps: int | None = None
+) -> Path:
     """One arm's spec: the base spec with four lines changed.
 
     A textual edit rather than a YAML round-trip, so the base spec's own

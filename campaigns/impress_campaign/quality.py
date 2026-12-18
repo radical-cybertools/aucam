@@ -207,8 +207,9 @@ class QualityController(MultiArmController):
         res.terminate = self.is_goal_reached()
         return res
 
-    def _track(self, wf_id: str, wf_type: str, q: float | None, spent: float,
-               n_designs: int = 0) -> dict:
+    def _track(
+        self, wf_id: str, wf_type: str, q: float | None, spent: float, n_designs: int = 0
+    ) -> dict:
         """Update one run's best margin and design count, and record a trajectory point."""
         run = self._runs.setdefault(wf_id, {"best": None, "at": 0.0, "last": None, "n": 0})
         run["n"] = max(run["n"], n_designs)  # the front only grows within a run
@@ -217,8 +218,14 @@ class QualityController(MultiArmController):
         if spent != run["last"]:
             run["last"] = spent
             self.record(
-                {"event": "progress", "wf_id": wf_id, "wf_type": wf_type, DIM: spent,
-                 "margin": q, "designs": run["n"]}
+                {
+                    "event": "progress",
+                    "wf_id": wf_id,
+                    "wf_type": wf_type,
+                    DIM: spent,
+                    "margin": q,
+                    "designs": run["n"],
+                }
             )
         return run
 
@@ -356,7 +363,8 @@ class QualityController(MultiArmController):
                 "designs": n_designs,
                 "good": good,
                 # The bandit's reward, for figure 2: IMPRESS's own progress.
-                "progress": min(1.0, n_designs / t) if (t := int(metrics.get("target_front") or 0))
+                "progress": min(1.0, n_designs / t)
+                if (t := int(metrics.get("target_front") or 0))
                 else (1.0 if n_designs else 0.0),
                 "rc": result.returncode,
                 "how": how,
