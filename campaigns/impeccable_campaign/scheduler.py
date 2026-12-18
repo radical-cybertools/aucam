@@ -56,8 +56,10 @@ class ImpeccablePolicy(SchedulingPolicy):
         self.capacity = float(capacity_cpus)
         self._queued_fg = 0
         # For the analysis: the last sizing of each request.  size() runs again
-        # each time a request that did not fit is retried, so this is keyed.
-        self._sized: dict[int, dict] = {}
+        # each time a request that did not fit is retried, so this is keyed --
+        # on what identifies the request, not id(), which CPython reuses once a
+        # dropped request is collected and which would merge two rows into one.
+        self._sized: dict[tuple, dict] = {}
 
     @property
     def decisions(self) -> list[dict]:
@@ -83,7 +85,9 @@ class ImpeccablePolicy(SchedulingPolicy):
         else:
             cpus = 1.0
         cpus = max(1.0, min(cpus, free)) if free >= 1 else 1.0
-        self._sized[id(request)] = {"stage": stage, "cpus": cpus, "free": free,
+        key = (request.workflow_type, request.enqueued_at,
+               tuple((request.context or {}).get("compounds") or ()))
+        self._sized[key] = {"stage": stage, "cpus": cpus, "free": free,
                                     "queued_fg": self._queued_fg,
                                     "score": (request.context or {}).get("score")}
         return Allocation(spending_limit=base.spending_limit, resources={"cpus": cpus})

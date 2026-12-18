@@ -206,7 +206,16 @@ class Funnel:
         sets = max(0, 2 - len(s.fg.get(cid, [])))
         return left * c.cost_s2 + sets * c.cost_fg
 
-    # ── what may be launched (claims stop two workflows taking one compound) ──
+    # ── what may be launched ─────────────────────────────
+    #
+    # A claim stops two workflows taking one compound, and is never given
+    # back: a compound sent to a stage is spent, whether the run completed or
+    # the controller cancelled it.  That matters for a cancelled `fg` run,
+    # which often leaves no `fg` reading behind -- without the claim the
+    # compound would look untried and be promoted again, straight back into
+    # the rule that just stopped it.  Releasing a claim would need a reason to
+    # believe the compound is worth retrying; there is none, so there is no
+    # release.
 
     def _claims(self, t: int, stage: str) -> set[str]:
         return self.claimed.setdefault((t, stage), set())
@@ -245,10 +254,6 @@ class Funnel:
 
     def claim(self, t: int, stage: str, compounds: list[str]) -> None:
         self._claims(t, stage).update(compounds)
-
-    def release(self, t: int, stage: str, compounds: list[str]) -> None:
-        self._claims(t, stage).difference_update(compounds)
-
 
 # ── one stage job ────────────────────────────────────────────────────────────
 

@@ -27,6 +27,15 @@ from pathlib import Path
 
 ORDER = ("split", "pool", "flood", "steer", "rank0", "rank", "full")
 
+#: Run, but not shown.  Both are measured and both earn a sentence in the
+#: README rather than a row.  `rank` is `rank0` plus cancelling a hopeless
+#: `fg` run, which moves no target on any seed at any CPU count.  `full` is
+#: `rank0` plus this directory's scheduling policy, which ties `rank0` on
+#: targets, campaigns and units at every CPU count and loses to it on `fg`
+#: runs; its one advantage is wall time, and wall time here is tasks sleeping
+#: a mock duration, so the campaign does not claim it.  `--all` shows both.
+HIDDEN = frozenset({"rank", "full"})
+
 
 def ms(xs, fmt="{:.1f}"):
     xs = [x for x in xs if x is not None]
@@ -36,10 +45,10 @@ def ms(xs, fmt="{:.1f}"):
     return s + (" ± " + fmt.format(st.stdev(xs)) if len(xs) > 1 else "")
 
 
-def paired(runs, base: str = "split") -> None:
+def paired(runs, base: str = "split", hide=frozenset()) -> None:
     """Every arm against the baseline, on the seeds the baseline finished."""
     cpus_list = sorted({c for _, c in runs})
-    head = (f"{'arm':6s} {'cpus':>4s} {'n':>2s} {'time s':>13s} {'vs base':>8s} "
+    head = (f"{'arm':6s} {'cpus':>4s} {'n':>3s} {'time s':>13s} {'vs base':>8s} "
             f"{'units':>15s} {'vs base':>8s}")
     print(f"paired with '{base}', on the seeds it finished")
     print(head)
@@ -51,8 +60,8 @@ def paired(runs, base: str = "split") -> None:
             continue
         bt = st.mean([bs[s]["impeccable"]["time_to_goal_s"] for s in seeds])
         bu = st.mean([bs[s]["impeccable"]["units_total"] for s in seeds])
-        for arm in [a for a in ORDER if (a, cpus) in runs] + sorted(
-                {a for a, c in runs if c == cpus and a not in ORDER}):
+        for arm in [a for a in ORDER if (a, cpus) in runs and a not in hide] + sorted(
+                {a for a, c in runs if c == cpus and a not in ORDER and a not in hide}):
             rs = runs[(arm, cpus)]
             got = [s for s in seeds if s in rs]
             if not got:
@@ -60,14 +69,21 @@ def paired(runs, base: str = "split") -> None:
             t = [rs[s]["impeccable"]["time_to_goal_s"] for s in got
                  if rs[s]["impeccable"]["goal_met"]]
             u = [rs[s]["impeccable"]["units_total"] for s in got]
-            print(f"{arm:6s} {cpus:4.0f} {len(got):2d} {ms(t):>13s} "
+            # `n` counts the seeds the time column averages, not the seeds
+            # compared: an arm that did not finish one of them is timed on
+            # fewer, and len(got) would overstate that sample.
+            n = str(len(t)) if len(t) == len(got) else f"{len(t)}/{len(got)}"
+            print(f"{arm:6s} {cpus:4.0f} {n:>3s} {ms(t):>13s} "
                   f"{(f'{st.mean(t) / bt:.2f}x' if t else '-'):>8s} "
                   f"{ms(u):>15s} {st.mean(u) / bu:7.2f}x")
         print()
 
 
 def main(argv: list[str]) -> int:
+    show_all = "--all" in argv
+    argv = [a for a in argv if a != "--all"]
     root = Path(argv[1] if len(argv) > 1 else "results")
+    hide = frozenset() if show_all else HIDDEN
     runs: dict[tuple[str, float], dict[int, dict]] = defaultdict(dict)
     for f in sorted(root.glob("*.json")):
         d = json.loads(f.read_text())
@@ -82,8 +98,8 @@ def main(argv: list[str]) -> int:
     print(head)
     print("-" * len(head))
     for cpus in sorted({c for _, c in runs}):
-        for arm in [a for a in ORDER if (a, cpus) in runs] + sorted(
-                {a for a, c in runs if c == cpus and a not in ORDER}):
+        for arm in [a for a in ORDER if (a, cpus) in runs and a not in hide] + sorted(
+                {a for a, c in runs if c == cpus and a not in ORDER and a not in hide}):
             rs = runs[(arm, cpus)]
             imp = [r["impeccable"] for r in rs.values()]
             got = sum(i["targets_with_lead"] for i in imp)
@@ -97,7 +113,7 @@ def main(argv: list[str]) -> int:
                   f"{ms([i['workflows'].get('fg', {}).get('cut', 0) for i in imp]):>11s} "
                   f"{sum(i['false_leads'] for i in imp):5d}")
         print()
-    paired(runs)
+    paired(runs, hide=hide)
     return 0
 
 

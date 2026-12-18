@@ -18,9 +18,10 @@ higher-is-better: the negated best estimate.  Between tasks it polls for PAUSE
 and CANCEL; on CANCEL it stops submitting, its running tasks are cancelled, and
 what came back is still folded into the funnel.
 
-**Tasks.**  Every stage call is one ``flow.function_task`` on AuCaM's engine,
-running the mini-app's ``impeccable.workers.run_tool`` unchanged, in a thread
-so a kernel burn or a sleep never blocks the event loop.
+**Tasks.**  A stage is a workflow; each tool call inside it is one
+``flow.function_task`` on AuCaM's engine, running the mini-app's
+``impeccable.workers.run_tool`` unchanged, in a thread so a kernel burn or a
+sleep never blocks the event loop.
 """
 
 from __future__ import annotations
