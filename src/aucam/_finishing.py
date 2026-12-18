@@ -361,10 +361,11 @@ class FinishMixin:
                 spend_method = "none"
                 spend_source = "not_measured"
         # Update the per-type cost model (B3) only from runs that ran to
-        # completion on their own: cancelled, failed and FINISHed runs are all
-        # partial and would bias the mean.  A FINISHed run needs excluding
-        # explicitly -- the controller stopped it early, but it carries rc == 0
-        # because it counts as a completion, so the returncode alone lets it in.
+        # completion on their own: a run that was cancelled, failed, or stopped
+        # by FINISH is partial and would bias the mean.  The FINISH case needs
+        # excluding explicitly -- the controller stopped it early, but it
+        # carries rc == 0 because it counts as a completion, so the returncode
+        # alone lets it in.
         if rc == 0 and not _inst.finish and actual_spent:
             self._update_type_cost(_inst.workflow_type, actual_spent)
         self._note_peak_use(_inst)

@@ -1,6 +1,6 @@
 """B3 cost model: a run the controller ended early is not a cost sample.
 
-A FINISHed run is stopped by policy before it would have ended on its own, so
+A run stopped by FINISH ends before it would have on its own, so
 its spending is not evidence of what a run of that type costs.  It carries
 returncode 0 (it counts as a completion), which is why it has to be excluded
 explicitly rather than by the returncode check alone.
@@ -26,7 +26,7 @@ CAPACITY = {"cpus": 64, "gpus": 8}
 
 
 class FinishTruncated(CampaignController):
-    """Launches one run of each type and FINISHes the `truncated` one."""
+    """Launches one run of each type and sends FINISH to the `truncated` one."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -100,6 +100,6 @@ def test_a_finished_run_is_not_a_cost_sample() -> None:
 
     assert "natural" in ctl.learned, "a run that ended on its own should be a cost sample"
     assert "truncated" not in ctl.learned, (
-        "a controller-FINISHed run was averaged into the type's learned cost; "
+        "a run stopped by FINISH was averaged into the type's learned cost; "
         "it was stopped early, so its spend is not what a run of this type costs"
     )
