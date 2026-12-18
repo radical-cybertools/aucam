@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Environment for the IMPECCABLE campaign on Delta (NSF ACCESS, NCSA).
+#
+#   source delta_env_setup.sh
+#
+# Sets the variables campaign_hpc.yaml expands: IMPECCABLE_DIR (the mini-app's
+# example folder, which holds the `impeccable` package) and IMPECCABLE_RUN_DIR.
+
+set -u
+
+module reset >/dev/null 2>&1 || true
+module load anaconda3_cpu >/dev/null 2>&1 || true
+
+# The venv holding aucam, radical.asyncflow, rhapsody, numpy, pyyaml and
+# wfMiniAPI (the kernel).  Flowgentic is NOT needed: nothing agentic runs.
+: "${IMPECCABLE_VENV:=$HOME/ve/impeccable-campaign}"
+if [ ! -d "$IMPECCABLE_VENV" ]; then
+    echo "creating $IMPECCABLE_VENV"
+    python3 -m venv "$IMPECCABLE_VENV"
+fi
+# shellcheck disable=SC1091
+source "$IMPECCABLE_VENV/bin/activate"
+
+export IMPECCABLE_DIR="${IMPECCABLE_DIR:-$HOME/workflow-mini-apps/examples/agentic-impeccable}"
+export IMPECCABLE_RUN_DIR="${IMPECCABLE_RUN_DIR:-$SCRATCH/impeccable-campaign}"
+mkdir -p "$IMPECCABLE_RUN_DIR"
+
+echo "IMPECCABLE_DIR     = $IMPECCABLE_DIR"
+echo "IMPECCABLE_RUN_DIR = $IMPECCABLE_RUN_DIR"
+PYTHONPATH="$IMPECCABLE_DIR${PYTHONPATH:+:$PYTHONPATH}" python - <<'PY'
+import importlib
+for name in ("impeccable.state", "impeccable.workers", "radical.asyncflow", "rhapsody",
+             "wfMiniAPI.kernels", "numpy", "yaml"):
+    try:
+        importlib.import_module(name)
+        print(f"  ok      {name}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"  MISSING {name}: {exc}")
+PY

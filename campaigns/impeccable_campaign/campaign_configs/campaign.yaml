@@ -1,0 +1,64 @@
+# IMPECCABLE campaign — local / dev defaults.
+#
+# The mini-app's own workload (configs/pilot.yaml): `targets` protein targets,
+# each with its own 100,000-compound library and `budget` units (120), and four
+# stage workflow types (ml1, dock, cg, fg).  The goal: a confirmed lead for
+# every target -- S3-FG mean <= -10.0 kcal/mol with SE <= 0.25.
+#
+# One compound through fg costs about 26 of the 120 units, against 0.05 for a
+# dock: which compound is promoted to fg, on which target, is what the units go
+# on, so it is what the campaign is judged by.
+
+controller:
+  # split: the mini-app -- a coordinator and 120 units per target, no lending.
+  # steer: AuCaM's controller on one pool of targets x 120 units.
+  mode: steer
+  pooled: true
+  # threshold: promote every compound past the mini-app's fx_fg_threshold.
+  # rank:      promote by P(lead), the neediest target first.
+  promote: rank
+  p_admit: 0.05              # never promote a compound below this P(lead)
+  fg_slots: 1                # fg runs at a time per target (a sequential search)
+  ready_keep: 2              # compounds worth promoting kept ready per target
+  cancel: true
+  p_cancel: 0.02             # cancel an fg run once its P(lead) is below this
+  lookahead: 2               # dock workflows kept ahead of cg, per target
+
+# fifo:       queue order, each stage's fixed resources below (the baseline)
+# impeccable: closest-to-a-lead first, CPUs sized to what is free (scheduler.py)
+scheduler: impeccable
+
+budget:
+  max_concurrent: 16
+  max_concurrency_per_workflow: 16
+  # The resource the arms compete for.  Small enough that work queues.
+  capacity:
+    cpus: 8
+  spending:
+    cpu_hours: 4.0           # a safety limit; the goal or the units end the campaign
+
+impeccable:
+  dir: "${IMPECCABLE_DIR}"   # workflow-mini-apps/examples/agentic-impeccable
+  workload: configs/pilot.yaml
+  overrides:
+    # No wfMiniAPI kernel on a laptop: each task sleeps its stage's duration
+    # x time_scale (S3-FG 5 s -> 0.25 s).  The evidence does not change.
+    kernel: none
+    work_scale: 0
+    kernel_size: 0
+    kernel_s_per_rep: 0.0
+  time_scale: 0.05
+
+# Each stage type.  `resources` is what it gets under --scheduler fifo; the
+# impeccable scheduler sizes it itself.  A workflow runs at most that many
+# tasks at once.
+stages:
+  ml1:  {resources: {cpus: 1}, spending_limit: {cpu_hours: 0.5}, stale_timeout_s: 600}
+  dock: {resources: {cpus: 4}, spending_limit: {cpu_hours: 0.5}, stale_timeout_s: 600}
+  cg:   {resources: {cpus: 2}, spending_limit: {cpu_hours: 0.5}, stale_timeout_s: 600}
+  fg:   {resources: {cpus: 2}, spending_limit: {cpu_hours: 0.5}, stale_timeout_s: 600}
+
+policy_interval_s: 0.2
+shutdown_timeout_s: 30.0
+checkpoint_dir: ~
+summary_path: "summaries"

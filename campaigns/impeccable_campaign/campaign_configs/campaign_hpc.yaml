@@ -1,0 +1,50 @@
+# IMPECCABLE campaign — Delta (NSF ACCESS) defaults.
+#
+# Launched by delta_sbatch.sh (run_campaign.py --hpc --engine dragon).  The
+# tasks burn the real wfMiniAPI kernel: set kernel_s_per_rep to one
+# repetition's time on the node (in the mini-app's folder:
+#   python -c "from impeccable.workers import kernel_once; print(kernel_once(256))")
+
+controller:
+  mode: steer
+  pooled: true
+  promote: rank
+  p_admit: 0.05
+  fg_slots: 1
+  ready_keep: 2
+  cancel: true
+  p_cancel: 0.02
+  lookahead: 3
+
+scheduler: impeccable
+
+budget:
+  max_concurrent: 64
+  max_concurrency_per_workflow: 32
+  capacity:
+    cpus: 64
+  spending:
+    cpu_hours: 40.0
+
+impeccable:
+  dir: "${IMPECCABLE_DIR}"
+  workload: configs/pilot.yaml
+  overrides:
+    # The mini-app's own targets and per-target budget (pilot.yaml): the pool
+    # is targets x budget.  Raise `targets` for a bigger campaign.
+    kernel: matMulSimple2D
+    kernel_size: 256
+    kernel_s_per_rep: 0.01   # PLACEHOLDER: calibrate on the node
+    work_scale: 1
+  time_scale: 0.0
+
+stages:
+  ml1:  {resources: {cpus: 1}, spending_limit: {cpu_hours: 1.0}, stale_timeout_s: 1800}
+  dock: {resources: {cpus: 8}, spending_limit: {cpu_hours: 1.0}, stale_timeout_s: 1800}
+  cg:   {resources: {cpus: 4}, spending_limit: {cpu_hours: 1.0}, stale_timeout_s: 1800}
+  fg:   {resources: {cpus: 2}, spending_limit: {cpu_hours: 1.0}, stale_timeout_s: 1800}
+
+policy_interval_s: 1.0
+shutdown_timeout_s: 120.0
+checkpoint_dir: "${IMPECCABLE_RUN_DIR}/checkpoints"
+summary_path: "summaries"

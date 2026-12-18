@@ -1,0 +1,6 @@
+arm,cpus,seeds,fg_runs,fg_found_first_lead,duplicate_leads,fg_found_nothing,units_mean
+split,4.0,10,96,33,15,48,310.6
+pool,4.0,10,117,36,15,66,371.4
+flood,4.0,10,132,19,20,93,480.0
+steer,4.0,10,81,37,0,44,308.4
+rank0,4.0,10,74,39,0,35,304.1

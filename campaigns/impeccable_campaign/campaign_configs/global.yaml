@@ -1,0 +1,9 @@
+# Global CampaignManager configuration.
+# verbose and telemetry.enabled can be overridden with --verbose / --telemetry-dir.
+
+engine: concurrent          # concurrent | dragon
+verbose: false
+
+telemetry:
+  enabled: false
+  dir: ~

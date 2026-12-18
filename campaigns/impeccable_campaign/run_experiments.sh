@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# IMPECCABLE with and without AuCaM: the same target, the same stage rules,
+# the same evidence per compound, the same CPUs -- only what AuCaM decides
+# differs.  Repeated over seeds (each seed is another target protein).
+#
+#   ./run_experiments.sh                    # 5 seeds, 8 CPUs
+#   REPEATS=10 CPUS="2 4 8" ./run_experiments.sh
+#
+#   split  the mini-app: a coordinator and 120 units per target, no lending
+#   pool   the same coordinators, sharing one pool of targets x 120 units
+#   flood  + AuCaM launches: stages side by side, every qualifying compound at once
+#   steer  + one compound at a time per target (a search), still the fixed threshold
+#   rank0  + AuCaM promotes by P(lead) instead of the fixed threshold
+#   rank   + the controller cancels fg runs that cannot pay off
+#   full   + AuCaM scheduler: closest-to-a-lead first, CPUs sized to what is free
+#
+# Every arm has the same units, the same stage rules and the same evidence, and
+# ends with a confirmed lead for every target.  Results in results/, logs in logs/,
+# the table on stdout, the figures in figures/ (plot_results.py).
+set -u
+cd "$(dirname "$0")"
+: "${IMPECCABLE_DIR:?set IMPECCABLE_DIR to workflow-mini-apps/examples/agentic-impeccable}"
+PY="${PYTHON:-python}"
+mkdir -p results logs
+
+REPEATS="${REPEATS:-5}"
+CPUS="${CPUS:-8}"
+ARMS="${ARMS:-split pool flood steer rank0 rank full}"
+
+if [ -z "${KEEP_RESULTS:-}" ] && compgen -G "results/*.json" > /dev/null; then
+    archive="results/archive-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$archive"
+    mv results/*.json "$archive"/
+    echo "archived the previous sweep to $archive"
+fi
+
+args_for() {
+    case "$1" in
+        # --no-cancel on the two baselines: cancel defaults on in config.py and
+        # _cancel() runs before the mode branch, so without it the mini-app arms
+        # would carry AuCaM's P(lead) cancellation -- the rung `rank` adds.  It
+        # never fired in either arm (0 cancels in 60 runs), so the published
+        # numbers are unaffected; this keeps the ladder honest.
+        split) echo "--mode split --no-pool --no-cancel --scheduler fifo" ;;
+        pool)  echo "--mode split --no-cancel --scheduler fifo" ;;
+        flood) echo "--mode steer --promote threshold --no-cancel --no-rate-limit --scheduler fifo" ;;
+        steer) echo "--mode steer --promote threshold --no-cancel --scheduler fifo" ;;
+        rank0) echo "--mode steer --promote rank --no-cancel --scheduler fifo" ;;
+        rank)  echo "--mode steer --promote rank --scheduler fifo" ;;
+        full)  echo "--mode steer --promote rank --scheduler impeccable" ;;
+    esac
+}
+
+for cpus in $CPUS; do
+  for seed in $(seq 1 "$REPEATS"); do
+    for arm in $ARMS; do
+      tag="${arm}-c${cpus}-s${seed}"
+      if [ -s "results/$tag.json" ]; then continue; fi   # resume a stopped sweep
+      printf '%s  %-20s ' "$(date +%T)" "$tag"
+      # shellcheck disable=SC2046
+      if "$PY" run_campaign.py --name "$tag" $(args_for "$arm") --seed "$seed" \
+          --cpus "$cpus" --summary '' \
+          --results-out "results/$tag.json" > "logs/$tag.log" 2>&1; then
+        grep -oE "'targets_with_lead': [0-9]+|'units_total': [0-9.]+|'time_to_goal_s': [0-9.]+" \
+            "logs/$tag.log" | tr '\n' ' '
+        echo
+      else
+        echo "FAILED — see logs/$tag.log"
+        grep -E 'Error|Traceback' "logs/$tag.log" | tail -2 | sed 's/^/    /'
+      fi
+    done
+  done
+done
+
+"$PY" summarize.py results
+"$PY" plot_results.py results --out figures --cpus "$(echo "$CPUS" | awk '{print $1}')" \
+    || echo "plot_results.py failed (pip install matplotlib?)"
