@@ -12,9 +12,9 @@ CampaignBudget(
 )
 ```
 
-A spending dimension is `cpu_hours`, `gpu_hours`, or any other quantity your
-workflows report. Limit run time with `max_wall_time_s`, not a `wall_hours`
-dimension.
+You can limit `cpu_hours`, `gpu_hours`, or anything else that your workflows
+report, such as `llm_tokens`. To limit how long a workflow runs, use
+`WorkflowConfig.max_wall_time_s`.
 
 Each workflow also gets its own spending limit and resources when it starts; see
 [how much each workflow gets](scheduling.md#how-much-each-workflow-gets).
@@ -46,9 +46,10 @@ To charge a workflow, AuCaM uses the best source it has:
 
 ## How limits are enforced
 
-**Before a workflow starts.** It launches only if
-`spent + in flight + its own limit ≤ campaign limit`, where *in flight* is what
-the running workflows are held at.
+**Before a workflow starts.** AuCaM sets its whole spending limit aside, and
+starts it only if that fits the campaign's limit. Say the campaign may spend 100
+CPU-hours, has spent 60, and has set 30 aside for running workflows: a workflow
+with a limit of 10 can start, one with a limit of 20 has to wait.
 
 **While it runs.** The workflow can read its own limit, in
 `context["spending_limit"]` or `CM_SPENDING_LIMIT_<DIM>`. Every policy cycle,
@@ -64,13 +65,13 @@ example for logging or to decide what to launch next.
 
 ![Per-workflow spending limit](figures/aucam_run_limit.png)
 
-*Two types with a 3 CPU·s limit per workflow. `steady` sizes its work to fit;
-`runaway` ignores the limit and is cancelled as it passes it.*
+*Two workflow types with a limit of 3 CPU-seconds each. `steady` plans its work to
+stay within the limit. `runaway` ignores it, and is cancelled as it passes it.*
 
 !!! warning "A workflow can overshoot its limit"
-    AuCaM checks once per policy cycle, so a workflow can pass its limit by what
-    it spends in one `policy_interval_s` plus its grace period, and the campaign
-    by as much. A workflow that must stay within its limit should check it
+    AuCaM checks only once per policy cycle. Until the next check, and during its
+    grace period, a workflow can spend more than its limit, and so can the
+    campaign. A workflow that must not do this should read its limit and stop by
     itself, as the example campaigns do.
 
 **For the whole campaign.** If the campaign's total spending passes its limit,
@@ -87,20 +88,21 @@ campaign limits `llm_tokens`, name `llm_tokens` in each workflow's
 
 ![Campaign spending limit](figures/aucam_budget_burn.png)
 
-*The same workflows against a 24 CPU·s limit. A: each workflow's limit is held
-against the campaign, which ends at 23.0. B: the workflows' limits do not name
-CPU-hours, so AuCaM steps in only once spending passes the limit; it ends at
-24.4.*
+*Two campaigns with a limit of 24 CPU-seconds. In A, the workflows have CPU
+limits, so AuCaM sets them aside, and the campaign ends below its limit, at 23.0.
+In B they have none, so AuCaM can only step in once the limit is passed, and the
+campaign ends at 24.4.*
 
 ## What the controller sees
 
-`obs["budget"]` holds the ledger every policy cycle:
+In every policy cycle, `obs["budget"]` tells the controller where the budget
+stands:
 
 | Key | Content |
 |---|---|
-| `limits`, `spent`, `in_flight` | Per dimension |
+| `limits`, `spent`, `in_flight` | The limit, what is spent, and what is set aside for running workflows |
 | `capacity` | `total`, `in_use` and `free`, per resource |
-| `burn` | Per limited dimension: `remaining`, `fraction_left`, `rate_per_hour`, `projected` (with the queued requests), `hours_to_limit` |
+| `burn` | How fast the budget is used: `remaining`, `fraction_left`, `rate_per_hour`, `hours_to_limit`, and `projected`, the spending if everything queued runs too |
 | `by_type` | Per type: counts, `spent`, `avg_cost`, `cost_per_completed`, `mean_score` |
 
 After the campaign, spending is in `CampaignOutcome.spent` and
@@ -112,7 +114,7 @@ After the campaign, spending is in `CampaignOutcome.spent` and
 |---|---|
 | `[SPEND] wf_done … method=…` | What a finished workflow was charged, and how it was measured |
 | `[SPEND] campaign=… budget_used=…%` | The campaign so far, every policy cycle |
-| `[SCHEDULER-…] WAIT <type>` | A request does not fit yet |
-| `[SCHEDULER-…] DROP <type>` | A request will never fit, or is below its `budget_floor` |
+| `[SCHEDULER-…] WAIT <type>` | A request does not fit yet, and waits |
+| `[SCHEDULER-…] DROP <type>` | A request can no longer fit, or would get less than its `budget_floor` |
 | `[WORKFLOW-…] spending limit exceeded` / `resources exceeded` | AuCaM cancels a workflow past its own limit |
 | `[SCHEDULER-…] campaign spending limit exceeded` | AuCaM cancels the running workflows |

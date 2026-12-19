@@ -10,7 +10,7 @@ Every setting and result field. Classes and methods are in the
 | `name`, `budget`, `controller`, `workflows` | — | Required |
 | `dependencies` | `[]` | [Dependencies](workflows.md#dependencies) between workflow types |
 | `policy_interval_s` | 60 | Seconds between policy cycles; one also runs whenever a workflow finishes |
-| `scheduling_policy` | new bandit | [Scheduling](scheduling.md) |
+| `scheduling_policy` | `BanditSchedulingPolicy` | [Scheduling](scheduling.md) |
 | `data_backend` | `LocalDictBackend` | [Data backends](workflows.md#data-backends) |
 | `summary_path` | `None` | Where to write the [summary file](running.md#the-summary-file) |
 | `checkpoint_dir` | `None` | Turns on [checkpoints](running.md#checkpoint-and-restart) |
@@ -21,7 +21,7 @@ Every setting and result field. Classes and methods are in the
 | `max_consecutive_failures` | `None` | End after this many failed workflows in a row |
 | `min_cost_samples` | 3 | Successful workflows of a type before AuCaM uses what it learned |
 | `shutdown_timeout_s` | 120 | Longest to wait for running workflows at shutdown |
-| `age_threshold_s` | 300 | NORMAL requests that wait longer become HIGH |
+| `age_threshold_s` | 300 | `NORMAL` requests that wait longer become `HIGH` |
 | `max_queue_depth` | 50 | Warns above this; requests are still queued |
 
 ## CampaignBudget
@@ -34,7 +34,7 @@ Every setting and result field. Classes and methods are in the
 | `on_limit` | `"cancel"` | At the limit, cancel running workflows, or let them `"finish"` |
 | `target_utilization` | 0.85 | [Load-aware launching](scheduling.md#load-aware-launching); `None` turns it off |
 | `max_waiting_tasks` | `None` | Run fewer workflows above this many waiting tasks. `None`: 2 × `max_concurrent_workflows` |
-| `overcommit` | 1.0 | While nodes have room, give out up to this × `capacity` |
+| `overcommit` | 1.0 | Give out up to this × `capacity` while the nodes are not busy. 1.2 means 20 % more |
 
 ## WorkflowConfig
 
@@ -49,12 +49,13 @@ Every setting and result field. Classes and methods are in the
 | `learn` | `True` | `False` keeps `spending_limit` and `resources` fixed |
 | `budget_floor` | `{}` | Drop launches whose limit is below this |
 | `launch_on_start` | `True` | Queue one request when the campaign starts |
-| `max_running` | `None` | Most of this type at once |
+| `max_running` | `None` | Most workflows of this type at once. `None`: `max_concurrency_per_workflow` |
 | `max_wall_time_s` | `None` | Cancel a workflow that runs longer |
 | `max_start_wait_s` | `None` | Cancel a command-line workflow that has not started in time |
 | `stale_timeout_s` | `None` | Cancel a workflow that stops reporting, after its first report |
 | `cancel_grace_s` | spec's | Seconds to save and exit after CANCEL |
-| `supports_pause`, `pause_timeout_s` | `False`, `None` | Handles PAUSE; cancel if it does not react in time |
+| `supports_pause` | `False` | The workflow handles PAUSE and RESUME |
+| `pause_timeout_s` | `None` | Cancel a workflow that does not react to PAUSE in time |
 | `on_completion` | `None` | Plain function called with each `WorkflowResult`, for side effects |
 
 ## WorkflowResult
@@ -79,5 +80,9 @@ Every setting and result field. Classes and methods are in the
 | `completed`, `cancelled`, `failed`, `finished` | Counts per type; `finished` are completions ended with `FINISH` |
 | `elapsed_s`, `spent`, `model_usage` | Time, spending and tokens |
 | `summary`, `goals` | The controller's summary, and the goals at the end |
-| `budget_cancels`, `resource_cancels`, `unfit_dropped` | Workflows cancelled at a limit; requests that never fitted |
-| `controller_errors`, `report_issues`, `goals_without_data`, `failure_examples` | Problems worth checking |
+| `budget_cancels`, `resource_cancels` | How many workflows were cancelled at their spending or resource limit |
+| `unfit_dropped` | How many requests were dropped because they did not fit the budget |
+| `controller_errors` | How often `decide()` failed or timed out |
+| `report_issues` | Reported values that AuCaM had to ignore |
+| `goals_without_data` | Goal metrics that never had a number, and why |
+| `failure_examples` | The first error of each workflow type |

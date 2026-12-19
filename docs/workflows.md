@@ -53,11 +53,11 @@ WorkflowConfig(
 )
 ```
 
-The program runs as one task. `task_description` is its resource request in the
-backend's own terms (RADICAL-Pilot: `ranks`, `cores_per_rank`,
-`gpus_per_rank`; Dragon: `process_template(s)`), and AuCaM takes `resources`
-from it. Its exit code becomes `WorkflowResult.returncode` where the installed
-AsyncFlow reports it, else 1 for any failure.
+The program runs as one task. `task_description` says what the task needs, in the
+terms of the backend that runs it: `ranks`, `cores_per_rank` and `gpus_per_rank`
+for RADICAL-Pilot, `process_template(s)` for Dragon. AuCaM works out `resources`
+from it, here 4 × 8 = 32 CPUs. A program that exits with 0 has succeeded; with
+anything else, it has failed.
 
 | Variable the program gets | Value |
 |---|---|
@@ -71,9 +71,9 @@ by `_`: `my-key` becomes `CM_CTX_MY_KEY`.
 
 ## Reporting
 
-A report has a **score** (any value) and optional **metrics** (a dict). Each
-report replaces the previous one, so include everything every time. A workflow
-that never reports still runs; AuCaM then only tracks its lifecycle.
+A report has a **score** and optional **metrics**, a dictionary of other values.
+Each report replaces the previous one, so include everything every time. A
+workflow that never reports still runs, but AuCaM cannot steer it by its results.
 
 === "Python"
 
@@ -101,12 +101,13 @@ Some metric names mean something to AuCaM:
 
 | Metric | Use |
 |---|---|
-| `cpu_hours`, `gpu_hours`, any other budget dimension | Spending so far, cumulative ([Budgets](budget.md#how-spending-is-measured)) |
+| `cpu_hours`, `gpu_hours`, `llm_tokens`, or anything else the budget limits | What the workflow has spent since it started ([Budgets](budget.md#how-spending-is-measured)) |
 | `cpus_in_use`, `gpus_in_use` | Checked against what the workflow was given |
 | `node_id` | Matches the workflow to node telemetry |
 
-AuCaM drops a malformed value with a warning instead of failing the campaign,
-and lists it in `CampaignOutcome.report_issues`.
+If one of these has a value that makes no sense, such as text where a number
+belongs, AuCaM ignores it, logs a warning and lists it in
+`CampaignOutcome.report_issues`. The campaign goes on.
 
 ## Responding to signals
 
@@ -134,8 +135,8 @@ period (`cancel_grace_s`), PAUSE only with `supports_pause=True`:
     [ "$signal" = PAUSE ] && [ "$(aucam-report wait-resume)" = CANCEL ] && exit 0
     ```
 
-Give a grace period only to workflows that check for CANCEL. The others keep
-running, and keep their spending held against the campaign, until it ends.
+Give a grace period only to workflows that check for CANCEL. Any other workflow
+just keeps running, and spending, until the period is over.
 
 ## Data backends
 
@@ -168,6 +169,7 @@ CampaignSpec(
 )
 ```
 
-The target needs `launch_on_start=False`, or it starts right away. Each `sim`
-that passes the condition adds one `analysis`. For anything more complex, such
-as all of several sources, launch from the [controller](controller.md).
+Each `sim` that passes the condition adds one `analysis` to the queue. Set
+`launch_on_start=False` on the target, or one `analysis` also starts right away.
+For anything more complex, such as waiting for several workflows, launch from the
+[controller](controller.md).

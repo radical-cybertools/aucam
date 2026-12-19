@@ -1,91 +1,96 @@
 # Running campaigns
 
+`CampaignManager.run()` runs one campaign and returns its
+[outcome](reference.md#campaignoutcome):
+
 ```python
-async def main() -> None:
-    cm = CampaignManager()
-    spec = first_spec()
-    while spec is not None:
-        outcome = await cm.run(spec)
-        print(outcome.exit_reason, outcome.goal_reached, outcome.spent, outcome.summary)
-        spec = next_spec(outcome)  # e.g. drop types that never completed
+cm = CampaignManager()
+outcome = await cm.run(spec)
+print(outcome.exit_reason, outcome.goal_reached, outcome.spent)
 ```
 
-- One `run()` at a time; a second call meanwhile raises `RuntimeError`.
-- `cm.stop()` ends the running campaign gracefully.
-- Without `backend=`, each campaign starts and stops a local backend. With
-  `CampaignManager(backend=...)`, AuCaM uses yours (e.g. Dragon) and leaves it
-  running.
+To run several campaigns, call `run()` again: read one outcome, then decide what
+the next campaign should do. A manager runs one campaign at a time.
+
+By default, AuCaM runs tasks on the local machine. To run them elsewhere, for
+example with Dragon on a cluster, pass a RHAPSODY backend:
+`CampaignManager(backend=...)`. AuCaM leaves your backend running when the
+campaign ends, so you can use it again.
 
 ## How a campaign ends
 
-| `exit_reason` | When |
+`outcome.exit_reason` says why it ended:
+
+| `exit_reason` | The campaign ended because |
 |---|---|
-| `goals_satisfied` | The goal is reached |
-| `controller_terminate` | The controller returned `terminate=True` with the goal not reached |
-| `spending_limit` | The budget is used up, or no queued request fits what is left |
-| `campaign_idle` | Nothing queued or running for `idle_exit_s`. Set it to `None` for a controller that waits on purpose |
+| `goals_satisfied` | It reached its goal |
+| `controller_terminate` | The controller stopped it before the goal was reached |
+| `spending_limit` | The budget is used up, or too little is left for any queued workflow |
+| `campaign_idle` | Nothing was queued or running for `idle_exit_s` |
 | `consecutive_failures` | `max_consecutive_failures` workflows failed in a row (off by default) |
-| `signal` | SIGTERM, SIGINT or `cm.stop()` |
+| `signal` | It was told to stop: by `cm.stop()`, Ctrl+C, or SIGTERM, which a cluster sends before it ends a job |
 
-AuCaM then clears the queue, cancels the running workflows, writes a final
-checkpoint and returns the outcome.
+AuCaM then stops what is still running, saves a final checkpoint if checkpoints
+are on, and returns the outcome.
 
-On SIGTERM and SIGINT, AuCaM shuts the campaign down. A host application that
-handles these signals itself passes
-`CampaignManager(install_signal_handlers=False)` and calls `stop()`.
+If AuCaM runs inside a program that handles SIGINT and SIGTERM itself, use
+`CampaignManager(install_signal_handlers=False)` and call `cm.stop()` from that
+program.
 
 ## The summary file
 
-Set `CampaignSpec.summary_path` to a directory or a file to keep a readable
-summary: counts per type, goals, spending, failures with their first error, and
-reports AuCaM had to drop. Do this on a cluster, because under Dragon a workflow
-that reconfigures logging can lose AuCaM's own log lines.
-`format_campaign_summary(outcome)` returns the same text.
+Set `CampaignSpec.summary_path` to a file or a directory, and AuCaM writes a
+readable summary there when the campaign ends: how many workflows ran, goals,
+spending, and what went wrong. This is the easiest way to see what happened in a
+cluster job. `format_campaign_summary(outcome)` returns the same text.
 
 ## Cancelling gracefully
 
-With `cancel_grace_s` (on a workflow type, or on the spec for all types), AuCaM
-first sends CANCEL so the workflow can save its state, and stops it by force only
-if it is still running when the period ends. It applies to every cancel: by the
-controller, at a limit, or at shutdown. Workflows must
+By default, a cancelled workflow is stopped at once. To give it time to save its
+work, set `cancel_grace_s`, for one workflow type or for the whole campaign.
+AuCaM then sends CANCEL first, and stops the workflow only if it is still running
+after that many seconds. The workflow must
 [check for the signal](workflows.md#responding-to-signals).
 
 ## Checkpoint and restart
 
-Set `checkpoint_dir` and AuCaM saves the campaign after every policy cycle. Start
-it again with the same spec and directory:
+Set `CampaignSpec.checkpoint_dir`, and AuCaM saves the campaign after every
+policy cycle. To restart it, run the same spec with the same directory. What
+happens depends on how the last run ended:
 
-- **After an interruption** (signal, crash), it continues: queue, counters,
-  spending, goals and everything learned.
-    - A command-line workflow that reports through Redis or Dragon may still be
-      running. AuCaM adopts it and follows its reports until
-      `aucam-report done`. If no report arrives within `stale_timeout_s`
-      (by default 60 s or three policy cycles, whichever is longer), AuCaM
-      assumes it died and runs it again. It can stop an adopted program only by
-      sending CANCEL.
-    - Any other workflow died with AuCaM. It is charged for what it had spent,
-      and runs again from the start.
-- **After it finished on its own**, the old checkpoint is moved aside and a new
-  run starts. With `learn_from_last_run=True`, the new run keeps the learned
-  costs and the scheduling policy's state.
+**It was interrupted**, by a signal or a crash. The campaign continues with its
+queue, spending, goals and everything it learned. For the workflows that were
+running:
+
+- Python workflows stopped with AuCaM. They are charged for what they had spent
+  and start again from the beginning.
+- A command-line workflow that reports through Redis or Dragon may still be
+  running. If it keeps reporting, AuCaM carries on with it. If it stays silent for
+  `stale_timeout_s` (by default 60 s or three policy cycles, whichever is
+  longer), AuCaM starts it again. Such a program must end with
+  `aucam-report done`, so that AuCaM knows it has finished.
+
+**It had finished.** A new campaign starts. With `learn_from_last_run=True`, it
+keeps what the last one learned: the cost of each type, and what the scheduling
+policy knows.
 
 ## On a cluster
 
-Copy
-[`campaigns/hpc_campaign`](https://github.com/radical-cybertools/aucam/tree/devel/campaigns/hpc_campaign):
-it has the Dragon set-up, YAML configuration, telemetry and a SLURM script. Its
-README covers NCSA Delta.
+Start from a copy of
+[`campaigns/hpc_campaign`](https://github.com/radical-cybertools/aucam/tree/devel/campaigns/hpc_campaign).
+It has a Dragon set-up, configuration files, telemetry and a SLURM script, and
+its README goes through the steps on NCSA Delta.
 
 ## Troubleshooting
 
-| Symptom | Cause |
+| Problem | What to do |
 |---|---|
-| The workflow never gets a reporter | The function must have a parameter named `reporter` |
-| A command-line workflow's reports never arrive | It needs the Redis or Dragon [data backend](workflows.md#data-backends) |
-| A dependency target starts immediately | Set `launch_on_start=False` on it |
-| The campaign ends with `campaign_idle` too early | Raise `idle_exit_s`, or set it to `None` |
-| It ends with `spending_limit` right after it starts | A type's `spending_limit` is more than the campaign's, so no run fits |
-| Every run fails and is launched again | Set `max_consecutive_failures`; the first error per type is in `CampaignOutcome.failure_examples` |
-| PAUSE has no effect | Set `supports_pause=True`, and have the workflow call `poll()` |
-| Every cancel takes `cancel_grace_s` | The workflow does not check for CANCEL; set its `cancel_grace_s` to 0 |
-| `llm_tokens` stays 0 | The workflow must report it |
+| The workflow does not get a reporter | Name the function's parameter exactly `reporter` |
+| Reports of a command-line workflow do not arrive | Use the Redis or Dragon [data backend](workflows.md#data-backends) |
+| A dependent workflow starts too early | Set `launch_on_start=False` on it |
+| The campaign ends with `campaign_idle` too early | Raise `idle_exit_s`, or set it to `None` to never end for this reason |
+| The campaign ends with `spending_limit` right away | Lower the workflows' `spending_limit`, or raise the campaign's: one workflow may not be allowed more than the whole campaign |
+| Every workflow fails and is launched again | See the errors in `CampaignOutcome.failure_examples`, and set `max_consecutive_failures` to stop early |
+| PAUSE has no effect | Set `supports_pause=True`, and call `poll()` in the workflow |
+| Cancelling takes as long as `cancel_grace_s` | Check for CANCEL in the workflow, or set its `cancel_grace_s` to 0 |
+| `llm_tokens` stays 0 | Report it from the workflow |
