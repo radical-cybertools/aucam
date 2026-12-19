@@ -574,6 +574,8 @@
       
         
       
+        
+      
     
     
     
@@ -849,6 +851,34 @@
     
   
     Running Campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../campaigns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Science Campaigns
   
 
     
@@ -1719,8 +1749,21 @@ that wait longer than <code>age_threshold_s</code> become HIGH.</p>
 </tr>
 </tbody>
 </table>
-<p>Pass an instance as <code>CampaignSpec.scheduling_policy</code>. Reuse the instance in the
-next campaign's spec to keep what it learned.</p>
+<p>Pass one as <code>CampaignSpec.scheduling_policy</code>. To keep what it learned:</p>
+<ul>
+<li>
+<p><strong>for the next campaign in the same script</strong>, pass the same policy object again:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">policy</span> <span class="o">=</span> <span class="n">BanditSchedulingPolicy</span><span class="p">()</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="k">await</span> <span class="n">cm</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">CampaignSpec</span><span class="p">(</span><span class="o">...</span><span class="p">,</span> <span class="n">scheduling_policy</span><span class="o">=</span><span class="n">policy</span><span class="p">))</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="k">await</span> <span class="n">cm</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">CampaignSpec</span><span class="p">(</span><span class="o">...</span><span class="p">,</span> <span class="n">scheduling_policy</span><span class="o">=</span><span class="n">policy</span><span class="p">))</span>  <span class="c1"># starts with what it learned</span>
+</span></code></pre></div>
+</li>
+<li>
+<p><strong>for a later run of the script</strong>, set <code>checkpoint_dir</code> and
+  <code>learn_from_last_run=True</code>. This also keeps the learned cost of each type. See
+  <a href="../running/#checkpoint-and-restart">Checkpoint and restart</a>.</p>
+</li>
+</ul>
 <h2 id="the-bandit">The bandit<a class="headerlink" href="#the-bandit" title="Permanent link">&para;</a></h2>
 <p>The default is a UCB1 bandit over workflow types. It balances trying types it
 knows little about with launching those that do best, and explores less as the
@@ -1732,14 +1775,26 @@ budget runs down. A completed workflow earns a reward of 1, any other 0.</p>
 </ul>
 <p><img alt="Bandit and budget" src="../figures/aucam_bandit_budget.png" /></p>
 <h2 id="how-much-each-workflow-gets">How much each workflow gets<a class="headerlink" href="#how-much-each-workflow-gets" title="Permanent link">&para;</a></h2>
-<p>When a workflow starts it gets a spending limit and the CPUs / GPUs it may use.
-For each, the first of these that applies:</p>
+<p>When a workflow starts, it gets:</p>
+<ul>
+<li>a <strong>spending limit</strong> — how much it may spend in total: CPU-hours, GPU-hours,
+  LLM tokens, or anything else the workflow
+  <a href="../budget/#how-spending-is-measured">reports</a>;</li>
+<li><strong>resources</strong> — how many CPUs and GPUs it may use at once.</li>
+</ul>
+<p>AuCaM sets each amount separately, using the first of these that applies:</p>
 <ol>
 <li>the controller's amount for this launch (<code>LaunchRequest.spending_limit</code>,
    <code>resources</code>);</li>
-<li>what AuCaM learned: the type's average cost or peak use <strong>+ 25 %</strong>, once 3
-   workflows of the type have succeeded (<code>min_cost_samples</code>). The cost leaves
-   out workflows ended with <code>FINISH</code>, which stopped early;</li>
+<li>what AuCaM learned, once 3 workflows of the type have succeeded
+   (<code>min_cost_samples</code>):<ul>
+<li>spending limit: what they spent on average, <strong>+ 25 %</strong>. Workflows ended
+  with <code>FINISH</code> are left out, because they stopped early;</li>
+<li>resources: each one's peak use, averaged over those workflows, <strong>+ 25 %</strong>
+  and rounded up. This needs workflows that report <code>cpus_in_use</code> /
+  <code>gpus_in_use</code>;</li>
+</ul>
+</li>
 <li>after a workflow of the type was cancelled at its limit, that limit
    <strong>+ 25 %</strong>;</li>
 <li>the type's starting value (<code>WorkflowConfig.spending_limit</code>, <code>resources</code>).</li>
@@ -1749,25 +1804,18 @@ what is left waits while other workflows run, and is dropped once nothing else
 runs; AuCaM never shrinks an amount to make it fit. Set <code>budget_floor</code> on a type
 to drop launches too small to do useful work.</p>
 <h2 id="ai-policies">AI policies<a class="headerlink" href="#ai-policies" title="Permanent link">&para;</a></h2>
-<p>Policies that ask a model do so in the background, once per policy cycle, so
-launches never wait for an answer. Until a ranking arrives, or after errors, the
-<code>fallback</code> policy decides (by default a bandit).</p>
-<p><code>LLMSchedulingPolicy</code> works with any OpenAI-compatible endpoint. It sends a short
-JSON summary of the campaign and reads back a ranking:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">LLMSchedulingPolicy</span><span class="p">(</span><span class="n">model</span><span class="o">=</span><span class="s2">&quot;llama3&quot;</span><span class="p">,</span> <span class="n">endpoint</span><span class="o">=</span><span class="s2">&quot;http://localhost:11434/v1&quot;</span><span class="p">)</span>
-</span></code></pre></div>
-<p>The key comes from <code>api_key=</code>, <code>$AUCAM_LLM_API_KEY</code> or <code>$OPENAI_API_KEY</code>.</p>
-<p>An ADR policy can make the campaign's decisions and rank the types in one call:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">adr</span> <span class="o">=</span> <span class="n">ADRController</span><span class="p">(</span><span class="n">MyADRPolicy</span><span class="p">(),</span> <span class="n">goal_type</span><span class="o">=</span><span class="s2">&quot;analysis&quot;</span><span class="p">,</span> <span class="n">goal_n</span><span class="o">=</span><span class="mi">50</span><span class="p">)</span>
-</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">spec</span> <span class="o">=</span> <span class="n">CampaignSpec</span><span class="p">(</span>
-</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>    <span class="o">...</span><span class="p">,</span>
-</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>    <span class="n">controller</span><span class="o">=</span><span class="n">adr</span><span class="p">,</span>
-</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>    <span class="n">scheduling_policy</span><span class="o">=</span><span class="n">ADRSchedulingPolicy</span><span class="p">(</span><span class="n">controller</span><span class="o">=</span><span class="n">adr</span><span class="p">),</span>
-</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>    <span class="n">decide_timeout_s</span><span class="o">=</span><span class="mf">30.0</span><span class="p">,</span>
-</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="p">)</span>
-</span></code></pre></div>
-<p>The tokens these use are in <code>CampaignOutcome.model_usage</code>. They are charged to
-the budget only if the campaign limits <code>llm_tokens</code>.</p>
+<p>A language model or an agent can take part in a campaign's decisions, in two
+places:</p>
+<ul>
+<li><strong>the controller</strong> — what to launch or cancel, what the goals are, and when to
+  stop;</li>
+<li><strong>the scheduling policy</strong> — which workflow type starts next, and how much
+  budget it gets.</li>
+</ul>
+<p>If the model fails, AuCaM's built-in rules and the default scheduler take over,
+so the campaign keeps running.</p>
+<p>Use <a href="../api/aucam/scheduler/"><code>LLMSchedulingPolicy</code></a> for language models, and
+<a href="../api/aucam/adr/"><code>ADRController</code> and <code>ADRSchedulingPolicy</code></a> for radical.adr.</p>
 <h2 id="load-aware-launching">Load-aware launching<a class="headerlink" href="#load-aware-launching" title="Permanent link">&para;</a></h2>
 <p>With telemetry on, the number of workflows that may run follows the allocation,
 between 1 and <code>max_concurrent_workflows</code>: fewer when tasks back up in the

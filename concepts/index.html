@@ -600,17 +600,6 @@
   
 </li>
       
-        <li class="md-nav__item">
-  <a href="#one-policy-cycle" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        One policy cycle
-      
-    </span>
-  </a>
-  
-</li>
-      
     </ul>
   
 </nav>
@@ -635,6 +624,8 @@
   
     
     
+      
+        
       
         
       
@@ -816,6 +807,34 @@
     
   
     Running Campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../campaigns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Science Campaigns
   
 
     
@@ -1590,17 +1609,6 @@
   
 </li>
       
-        <li class="md-nav__item">
-  <a href="#one-policy-cycle" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        One policy cycle
-      
-    </span>
-  </a>
-  
-</li>
-      
     </ul>
   
 </nav>
@@ -1691,17 +1699,6 @@ another AuCaM campaign.</p>
 <li><strong>Execution</strong> — every workflow runs as one AsyncFlow block on a RHAPSODY
   backend, so both kinds are launched, cancelled and charged the same way.</li>
 </ul>
-<h2 id="one-policy-cycle">One policy cycle<a class="headerlink" href="#one-policy-cycle" title="Permanent link">&para;</a></h2>
-<ol>
-<li>Three simulations are running. A cycle starts, because <code>policy_interval_s</code>
-   has passed or a workflow has just finished.</li>
-<li>AuCaM collects each simulation's latest report, the queue and the budget, and
-   passes them to the controller.</li>
-<li>The controller cancels a simulation scoring 0.1, below its 0.4 threshold, and
-   requests a new one.</li>
-<li>Once the cancelled simulation has ended and its spending is recorded, the
-   scheduler starts the new one in its place.</li>
-</ol>
 
 
 

@@ -574,6 +574,8 @@
       
         
       
+        
+      
     
     
     
@@ -860,6 +862,34 @@
     
   
     Running Campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../campaigns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Science Campaigns
   
 
     
@@ -1720,10 +1750,16 @@
 <code>spending_limit</code>, <code>resources</code>, and either <code>block</code> (Python) or <code>launch_cmd</code> (a
 program). All fields are in the <a href="../reference/#workflowconfig">reference</a>.</p>
 <h2 id="python-workflows">Python workflows<a class="headerlink" href="#python-workflows" title="Permanent link">&para;</a></h2>
-<p>An <code>async def</code> that runs inside AuCaM's process. AuCaM passes these arguments to
-any function that declares them <strong>by exactly these names</strong>:</p>
+<p>An <code>async def</code> that runs in AuCaM's own process and event loop, next to the
+campaign's other Python workflows. Blocking code stalls all of them, so submit
+heavy work as <code>@flow</code> tasks and wrap other blocking calls in
+<code>await asyncio.to_thread(...)</code>.</p>
+<p>AuCaM passes these arguments to any function that declares them <strong>by exactly
+these names</strong>:</p>
 <ul>
-<li><code>reporter</code> — reports to AuCaM and receives its signals;</li>
+<li><code>reporter</code> — the workflow's link to AuCaM. The workflow calls <code>emit()</code> to
+  <a href="#reporting">send its score and metrics</a>, and <code>poll()</code> to
+  <a href="#responding-to-signals">find out if it should pause or stop</a>;</li>
 <li><code>flow</code> — the AsyncFlow engine. Submit compute steps as <code>@flow</code> tasks, so they
   run on the allocation, are cancelled with the workflow and are charged to it;</li>
 <li><code>context</code> — the <code>context</code> of this launch request, plus <code>workflow_id</code> (this
