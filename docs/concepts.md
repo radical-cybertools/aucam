@@ -36,14 +36,3 @@ another AuCaM campaign.
   Redis or Dragon for multi-node runs. See [Workflows](workflows.md).
 - **Execution** — every workflow runs as one AsyncFlow block on a RHAPSODY
   backend, so both kinds are launched, cancelled and charged the same way.
-
-## One policy cycle
-
-1. Three simulations are running. A cycle starts, because `policy_interval_s`
-   has passed or a workflow has just finished.
-2. AuCaM collects each simulation's latest report, the queue and the budget, and
-   passes them to the controller.
-3. The controller cancels a simulation scoring 0.1, below its 0.4 threshold, and
-   requests a new one.
-4. Once the cancelled simulation has ended and its spending is recorded, the
-   scheduler starts the new one in its place.
