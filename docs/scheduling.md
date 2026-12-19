@@ -10,8 +10,19 @@ that wait longer than `age_threshold_s` become HIGH.
 | `FIFOSchedulingPolicy` | Queue order |
 | `LLMSchedulingPolicy`, `ADRSchedulingPolicy` | A language model or an ADR policy ranks the types |
 
-Pass an instance as `CampaignSpec.scheduling_policy`. Reuse the instance in the
-next campaign's spec to keep what it learned.
+Pass one as `CampaignSpec.scheduling_policy`. To keep what it learned:
+
+- **for the next campaign in the same script**, pass the same policy object again:
+
+    ```python
+    policy = BanditSchedulingPolicy()
+    await cm.run(CampaignSpec(..., scheduling_policy=policy))
+    await cm.run(CampaignSpec(..., scheduling_policy=policy))  # starts with what it learned
+    ```
+
+- **for a later run of the script**, set `checkpoint_dir` and
+  `learn_from_last_run=True`. This also keeps the learned cost of each type. See
+  [Checkpoint and restart](running.md#checkpoint-and-restart).
 
 ## The bandit
 
@@ -27,14 +38,24 @@ budget runs down. A completed workflow earns a reward of 1, any other 0.
 
 ## How much each workflow gets
 
-When a workflow starts it gets a spending limit and the CPUs / GPUs it may use.
-For each, the first of these that applies:
+When a workflow starts, it gets:
+
+- a **spending limit** — how much it may spend in total: CPU-hours, GPU-hours,
+  LLM tokens, or anything else the workflow
+  [reports](budget.md#how-spending-is-measured);
+- **resources** — how many CPUs and GPUs it may use at once.
+
+AuCaM sets each amount separately, using the first of these that applies:
 
 1. the controller's amount for this launch (`LaunchRequest.spending_limit`,
    `resources`);
-2. what AuCaM learned: the type's average cost or peak use **+ 25 %**, once 3
-   workflows of the type have succeeded (`min_cost_samples`). The cost leaves
-   out workflows ended with `FINISH`, which stopped early;
+2. what AuCaM learned, once 3 workflows of the type have succeeded
+   (`min_cost_samples`):
+    - spending limit: what they spent on average, **+ 25 %**. Workflows ended
+      with `FINISH` are left out, because they stopped early;
+    - resources: each one's peak use, averaged over those workflows, **+ 25 %**
+      and rounded up. This needs workflows that report `cpus_in_use` /
+      `gpus_in_use`;
 3. after a workflow of the type was cancelled at its limit, that limit
    **+ 25 %**;
 4. the type's starting value (`WorkflowConfig.spending_limit`, `resources`).
@@ -46,33 +67,19 @@ to drop launches too small to do useful work.
 
 ## AI policies
 
-Policies that ask a model do so in the background, once per policy cycle, so
-launches never wait for an answer. Until a ranking arrives, or after errors, the
-`fallback` policy decides (by default a bandit).
+A language model or an agent can take part in a campaign's decisions, in two
+places:
 
-`LLMSchedulingPolicy` works with any OpenAI-compatible endpoint. It sends a short
-JSON summary of the campaign and reads back a ranking:
+- **the controller** — what to launch or cancel, what the goals are, and when to
+  stop;
+- **the scheduling policy** — which workflow type starts next, and how much
+  budget it gets.
 
-```python
-LLMSchedulingPolicy(model="llama3", endpoint="http://localhost:11434/v1")
-```
+If the model fails, AuCaM's built-in rules and the default scheduler take over,
+so the campaign keeps running.
 
-The key comes from `api_key=`, `$AUCAM_LLM_API_KEY` or `$OPENAI_API_KEY`.
-
-An ADR policy can make the campaign's decisions and rank the types in one call:
-
-```python
-adr = ADRController(MyADRPolicy(), goal_type="analysis", goal_n=50)
-spec = CampaignSpec(
-    ...,
-    controller=adr,
-    scheduling_policy=ADRSchedulingPolicy(controller=adr),
-    decide_timeout_s=30.0,
-)
-```
-
-The tokens these use are in `CampaignOutcome.model_usage`. They are charged to
-the budget only if the campaign limits `llm_tokens`.
+Use [`LLMSchedulingPolicy`](api/aucam/scheduler.md) for language models, and
+[`ADRController` and `ADRSchedulingPolicy`](api/aucam/adr.md) for radical.adr.
 
 ## Load-aware launching
 

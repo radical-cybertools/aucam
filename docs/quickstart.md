@@ -60,14 +60,14 @@ reached:
 
 ## Example campaigns
 
-Each one has its own README in
-[`campaigns/`](https://github.com/radical-cybertools/aucam/tree/devel/campaigns):
+Each one has its own README. For what AuCaM adds to the last three, see
+[Science campaigns](campaigns.md).
 
 | Campaign | Shows |
 |---|---|
-| `demo_campaign` | Every AuCaM feature in one file; runs on a laptop in seconds |
-| `hpc_campaign` | The same on a cluster: YAML configuration, Dragon, telemetry, SLURM. Copy this one to start your own |
-| `ddsim_aucam` | DeepDriveSim workflows |
-| `impeccable_campaign` | Drug-discovery funnel with IMPECCABLE |
-| `impress_campaign` | Protein design with IMPRESS |
-| `rose_campaign` | Active learning with ROSE |
+| [`demo_campaign`](https://github.com/radical-cybertools/aucam/tree/devel/campaigns/demo_campaign) | Every AuCaM feature in one file; runs on a laptop in seconds |
+| [`hpc_campaign`](https://github.com/radical-cybertools/aucam/tree/devel/campaigns/hpc_campaign) | The same on a cluster: YAML configuration, Dragon, telemetry, SLURM. Copy this one to start your own |
+| [`ddsim_aucam`](https://github.com/radical-cybertools/aucam/tree/devel/campaigns/ddsim_aucam) | DeepDriveSim workflows |
+| [`impeccable_campaign`](https://github.com/radical-cybertools/aucam/tree/devel/campaigns/impeccable_campaign) | Drug-discovery funnel with IMPECCABLE |
+| [`impress_campaign`](https://github.com/radical-cybertools/aucam/tree/devel/campaigns/impress_campaign) | Protein design with IMPRESS |
+| [`rose_campaign`](https://github.com/radical-cybertools/aucam/tree/devel/campaigns/rose_campaign) | Active learning with ROSE |

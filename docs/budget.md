@@ -21,25 +21,28 @@ Each workflow also gets its own spending limit and resources when it starts; see
 
 ## How spending is measured
 
-For each workflow, AuCaM uses the best source it has:
+AuCaM runs every workflow as one AsyncFlow *block*, so AsyncFlow's telemetry can
+show what each workflow is doing and what it uses. Turn it on with
+`CampaignManager(enable_telemetry=True)`.
 
-| Source | What is charged | When |
-|---|---|---|
-| **Per task** | What each task requested × how long it ran | As tasks finish |
-| **Reported** | The totals in the workflow's last report | When it ends |
-| **Resources × time** | The CPUs / GPUs it was given × its run time | When it ends |
+To charge a workflow, AuCaM uses the best source it has:
 
-- **Per task** needs `CampaignManager(enable_telemetry=True)`, tasks that state
-  their resources in `task_description`, and an AsyncFlow version whose events
-  carry them. AsyncFlow 0.8 does not yet, so today AuCaM uses the other two.
-- **Reported** values are running totals, not amounts per report. AuCaM trusts
-  them: a workflow that reports less than it used is charged less. Report
-  spending only from code you trust.
+| Source | What is charged |
+|---|---|
+| **Telemetry** | What AsyncFlow's telemetry shows the workflow used |
+| **Reports** | The totals in the workflow's last report |
+| **Resources × time** | The CPUs / GPUs it was given × its run time |
+
+- **Reports** must say what the workflow has spent since it started, because
+  AuCaM charges the last one and does not add them up. A workflow that uses 100
+  tokens per step reports 100, then 200, then 300, and is charged 300. AuCaM
+  trusts these numbers, so report spending only from code you trust.
 - **Resources × time** applies to CPU- and GPU-hours only. A dimension such as
   `llm_tokens` that no workflow reports is never charged.
-- A command-line workflow's clock starts at launch, and moves to the real start
-  once AuCaM sees it (from telemetry or the first report). One that never
-  reports is also charged for its time in the backend's queue.
+- A **command-line workflow** may first wait for free CPUs or GPUs after AuCaM
+  launches it. That wait is not charged, as long as AuCaM can tell when the
+  program really started: from telemetry, or from its first report. So send a
+  report as soon as the program starts.
 
 ## How limits are enforced
 
@@ -47,11 +50,17 @@ For each workflow, AuCaM uses the best source it has:
 `spent + in flight + its own limit ≤ campaign limit`, where *in flight* is what
 the running workflows are held at.
 
-**While it runs.** The workflow receives its limit
-(`context["spending_limit"]`, or `CM_SPENDING_LIMIT_<DIM>`). Every policy cycle
-AuCaM cancels a workflow that has spent more than its limit, or that uses more
-CPUs / GPUs than it was given. The result then has `over_budget=True` or
-`over_resources=True`.
+**While it runs.** The workflow can read its own limit, in
+`context["spending_limit"]` or `CM_SPENDING_LIMIT_<DIM>`. Every policy cycle,
+AuCaM cancels a workflow that:
+
+- has spent more than its limit. Its result then has `over_budget=True`;
+- uses more CPUs / GPUs at once than it was given. Its result then has
+  `over_resources=True`.
+
+Your controller receives the result in
+[`on_complete()`](controller.md#your-own-logic) and can use these flags, for
+example for logging or to decide what to launch next.
 
 ![Per-workflow spending limit](figures/aucam_run_limit.png)
 
@@ -64,11 +73,17 @@ CPUs / GPUs than it was given. The result then has `over_budget=True` or
     by as much. A workflow that must stay within its limit should check it
     itself, as the example campaigns do.
 
-**For the whole campaign.** A workflow's limit covers only the dimensions it
-names. If the campaign's actual spending still passes its limit, AuCaM cancels
-the running workflows and ends with `spending_limit`. With
-`CampaignBudget(on_limit="finish")` they run to the end instead, and the campaign
-can finish above its limit.
+**For the whole campaign.** If the campaign's total spending passes its limit,
+the campaign ends with `exit_reason="spending_limit"`. `CampaignBudget(on_limit=...)`
+sets what happens to the workflows that are still running:
+
+- `"cancel"` (default) — AuCaM cancels them;
+- `"finish"` — they run to the end, so the campaign can spend more than its limit.
+
+The check before each launch normally prevents this. It can still happen when
+workflows spend something that their own limits do not name. For example, if the
+campaign limits `llm_tokens`, name `llm_tokens` in each workflow's
+`spending_limit` too.
 
 ![Campaign spending limit](figures/aucam_budget_burn.png)
 

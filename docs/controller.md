@@ -72,21 +72,30 @@ class BestScore(CampaignController):
 
 ```python
 PolicyResult(
-    decisions={wf_id: CampaignDecision.CANCEL},  # or FINISH, PAUSE, RESUME
-    reasons={wf_id: "diverged"},  # reaches the log and WorkflowResult.reason
+    decisions={wf_id: CampaignDecision.CANCEL},
+    reasons={wf_id: "diverged"},
     launch_requests=[LaunchRequest.make("sim", context={"seed": 7})],
-    cancel_queued={"sim": 2},  # drop up to 2 queued requests of a type
+    cancel_queued={"sim": 2},
     goals=[Goal("best", metric="best_energy", threshold=-8.0, direction="minimize")],
     remove_goals=["old_goal"],
-    terminate=False,  # True ends the campaign
+    terminate=False,
 )
 ```
 
-- **`FINISH` or `CANCEL`?** Both stop a running workflow in the same way.
-  `FINISH` means it is done and good enough, and counts as completed; `CANCEL`
-  means it is not worth continuing.
-- **Scaling a type down:** cancel running workflows *and* drop queued requests,
-  or the freed slots are refilled from the queue.
+Every field is optional:
+
+- `decisions` — what to do with running workflows:
+    - `CANCEL`: stop it, because it is not worth continuing;
+    - `FINISH`: stop it, because it is good enough. It counts as completed;
+    - `PAUSE` and `RESUME`: for types with `supports_pause=True`.
+- `reasons` — why, for `CANCEL` and `FINISH`. Shown in the log and in
+  `WorkflowResult.reason`.
+- `launch_requests` — new requests. They join the queue, and the scheduler
+  decides when each one starts.
+- `cancel_queued` — how many queued requests of a type to drop, at most.
+- `goals` — goals to add; one with the same name is replaced.
+- `remove_goals` — names of goals to remove.
+- `terminate` — `True` ends the campaign.
 
 ### When the controller fails
 
@@ -111,9 +120,22 @@ Goal(
 )
 ```
 
-By default the value comes from the observation, or else from the best that
-successful workflows reported (`source="auto"`). If a goal's metric never gets a
-usable value, AuCaM says so in `CampaignOutcome.goals_without_data`.
+The metric must be a number, because AuCaM compares it with `threshold`; text
+such as `"high"` or `"0.95"` is ignored. AuCaM looks for it in two places, in
+this order:
+
+1. **Your controller:** the value under that name in what `observe()` returns.
+2. **The workflows:** the best value that any successful workflow reported. After
+   `reporter.emit(score=0.8, metrics={"plddt": 91})`, a goal can use
+   `metric="plddt"` or `metric="score"`.
+
+With `count` above 1, only the workflows' reports are used. To always use just
+one place, set `source="observation"` (your controller) or `source="recorded"`
+(the workflows).
+
+If no number is ever found, for example because the name is misspelled, the goal
+cannot be met. AuCaM logs a warning and lists the metric in
+`CampaignOutcome.goals_without_data`.
 
 ## Deciding with ADR
 

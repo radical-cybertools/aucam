@@ -112,6 +112,7 @@ nav:
       - Scheduling: scheduling.md
       - Budgets: budget.md
       - Running Campaigns: running.md
+      - Science Campaigns: campaigns.md
   - Reference:
       - Configuration: reference.md
       - API: api/

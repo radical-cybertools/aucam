@@ -6,10 +6,17 @@ program). All fields are in the [reference](reference.md#workflowconfig).
 
 ## Python workflows
 
-An `async def` that runs inside AuCaM's process. AuCaM passes these arguments to
-any function that declares them **by exactly these names**:
+An `async def` that runs in AuCaM's own process and event loop, next to the
+campaign's other Python workflows. Blocking code stalls all of them, so submit
+heavy work as `@flow` tasks and wrap other blocking calls in
+`await asyncio.to_thread(...)`.
 
-- `reporter` — reports to AuCaM and receives its signals;
+AuCaM passes these arguments to any function that declares them **by exactly
+these names**:
+
+- `reporter` — the workflow's link to AuCaM. The workflow calls `emit()` to
+  [send its score and metrics](#reporting), and `poll()` to
+  [find out if it should pause or stop](#responding-to-signals);
 - `flow` — the AsyncFlow engine. Submit compute steps as `@flow` tasks, so they
   run on the allocation, are cancelled with the workflow and are charged to it;
 - `context` — the `context` of this launch request, plus `workflow_id` (this
