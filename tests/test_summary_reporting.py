@@ -18,12 +18,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import numbers
 
 from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
     CampaignSpec,
+    CostCancelRule,
     Goal,
     PolicyResult,
     WorkflowConfig,
@@ -160,6 +162,97 @@ def test_a_goal_that_does_get_data_is_not_listed():
     ctl = UpTo(6, goals=[_goal()])
     out = _run(_spec(good, ctl))
     assert out.goals_without_data == {}
+
+
+def _n_of(count: int, **kw) -> Goal:
+    return Goal("n", metric="sim_score", threshold=0.9, direction="maximize", count=count, **kw)
+
+
+def test_a_count_goal_without_data_is_listed_too(caplog):
+    with caplog.at_level(logging.WARNING, logger="aucam"):
+        out = _run(_spec(no_metric_at_all, UpTo(6, goals=[_n_of(2)])))
+    assert "no report" in out.goals_without_data.get("sim_score", "")
+    assert caplog.text.count("this goal cannot be reached") == 1  # not once per cycle
+
+
+def test_a_count_goal_with_data_is_not_listed_while_unmet():
+    # The metric arrives; too few workflows have met the threshold so far.
+    out = _run(_spec(reports_well, UpTo(6, goals=[_n_of(50)])))
+    assert out.goals_without_data == {}
+
+
+def test_a_goal_after_an_unmet_one_is_listed():
+    unmet = Goal("unmet", metric="something_else", threshold=99.0, direction="maximize")
+    out = _run(_spec(no_metric_at_all, UpTo(6, goals=[unmet, _goal()])))
+    assert set(out.goals_without_data) == {"sim_score"}
+
+
+def test_a_goal_on_a_type_that_has_not_finished_yet_is_not_listed():
+    # e.g. an analysis that starts after the simulations
+    goals = [_n_of(2, workflows=("analysis",))]
+    out = _run(_spec(no_metric_at_all, UpTo(6, goals=goals)))
+    assert out.goals_without_data == {}
+
+
+@numbers.Real.register
+class Scalar:
+    """Stands in for np.float32: a real number that is not a float."""
+
+    def __init__(self, value: float) -> None:
+        self.value = value
+
+    def __float__(self) -> float:
+        return self.value
+
+    def __gt__(self, other) -> bool:
+        return self.value > float(other)
+
+    def __lt__(self, other) -> bool:
+        return self.value < float(other)
+
+
+class Observes(UpTo):
+    """UpTo whose observe() returns `value` as sim_score."""
+
+    def __init__(self, n: int, value, goal: Goal) -> None:
+        super().__init__(n, goals=[goal])
+        self.value = value
+
+    def observe(self, *args, **kwargs) -> dict:
+        obs = super().observe(*args, **kwargs)
+        if self.value is not None:
+            obs["sim_score"] = self.value
+        return obs
+
+
+def test_a_numpy_like_observation_meets_a_goal():
+    out = _run(_spec(no_metric_at_all, Observes(6, Scalar(0.95), _goal())))
+    assert out.exit_reason == "goals_satisfied"
+
+
+def test_a_numpy_like_report_meets_a_goal():
+    async def block(reporter: WorkflowReporter) -> None:
+        await reporter.emit(score=1.0, metrics={"sim_score": Scalar(0.95)})
+
+    out = _run(_spec(block, UpTo(6, goals=[_goal()])))
+    assert out.exit_reason == "goals_satisfied"
+
+
+def test_cost_cancel_rule_sees_numpy_like_scores_improve():
+    rule = CostCancelRule("wf", max_without_improvement={"gpu_hours": 1.0})
+    for step in range(1, 5):
+        assert rule.check("wf.1", Scalar(float(step)), {"gpu_hours": 1.0 * step}) is None
+
+
+def test_text_from_observe_is_named_as_the_cause():
+    out = _run(_spec(no_metric_at_all, Observes(6, "high", _goal())))
+    assert out.goals_without_data["sim_score"] == "observe() returned 'high', which is not a number"
+
+
+def test_an_observation_goal_without_the_key_says_so():
+    goal = Goal("q", "sim_score", 0.9, "maximize", source="observation")
+    out = _run(_spec(reports_well, Observes(6, None, goal)))
+    assert out.goals_without_data["sim_score"] == "observe() returned no 'sim_score'"
 
 
 # ── failure_examples ────────────────────────────────────────────────────────
