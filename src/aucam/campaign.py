@@ -27,6 +27,7 @@ from ._campaign_support import (  # noqa: F401 — also re-exported
     _request_from_record,
     _request_record,
     _retrieve,
+    _short_repr,
     _wants_context,
     _wants_flow,
     _wants_reporter,
@@ -1214,8 +1215,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 key = _goal_key(goal)
                 self._goal_hits[key] = self._goal_hits.get(key, 0) + 1
 
-    # Completed workflows to wait for before reporting a goal as having no
-    # usable value (see _check_goals).
+    # Completed workflows, of the types a goal counts, to wait for before
+    # reporting the goal as having no usable value (see _check_goals).
     GOAL_DATA_PATIENCE = 3
 
     def _note_report_problems(self, inst: _WorkflowInstance, problems: list[str]) -> None:
@@ -1226,7 +1227,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         for field_name in problems:
             per_type[field_name] = per_type.get(field_name, 0) + 1
 
-    def _goal_data_diagnosis(self, goal: Goal) -> str:
+    def _goal_data_diagnosis(self, goal: Goal, obs: dict) -> str:
         """Why `goal` has no usable value, in terms a user can act on.
 
         Distinguishes a workflow that never reports the metric (the
@@ -1234,6 +1235,12 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         reports it as something that is not a number.
         """
         metric = goal.metric
+        if goal.count == 1 and goal.source in ("auto", "observation"):
+            observed = obs.get(metric)
+            if observed is not None:
+                return f"observe() returned {_short_repr(observed)}, which is not a number"
+            if goal.source == "observation":
+                return f"observe() returned no {metric!r}"
         reported_by: set[str] = set()
         unusable: dict[str, str] = {}
         seen_types: set[str] = set()
@@ -1247,7 +1254,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 return
             reported_by.add(wf_type)
             if _as_finite_float(value) is None:
-                unusable[wf_type] = repr(value)
+                unusable[wf_type] = _short_repr(value)
 
         for inst in self._active.values():
             report = inst.last_report
@@ -1284,41 +1291,52 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             return None
         return min(best) if goal.direction == "minimize" else max(best)
 
+    def _completed_for(self, goal: Goal) -> int:
+        """Completed workflows of the types `goal` counts."""
+        if goal.workflows is None:
+            return self._completed
+        return sum(self._type_totals.get(t, {}).get("completed", 0) for t in goal.workflows)
+
     def _check_goals(self, obs: dict) -> bool:
-        """All goals are met, each read as its `source` says (see Goal)."""
+        """All goals are met, each read as its `source` says (see Goal).
+
+        Looks at every goal even once one is unmet, so that each goal whose
+        metric has no usable value is reported, not only the first.
+        """
+        all_met = True
+        no_data: dict[str, str] = {}
         for goal in self._goals:
-            if goal.count > 1:
-                if self._goal_hits.get(_goal_key(goal), 0) < goal.count:
-                    return False
-                continue
             value = None
-            if goal.source in ("auto", "observation"):
-                value = obs.get(goal.metric)
+            # A goal with a count is about workflows, never the observation.
+            if goal.count == 1 and goal.source in ("auto", "observation"):
                 # Not a number: a built-in observation key such as "running"
                 # holds a dict, and comparing that to the threshold would
                 # raise inside the policy cycle.  Counts as no value.
-                if not isinstance(value, (int, float)):
-                    value = None
+                value = _as_finite_float(obs.get(goal.metric))
             if value is None and goal.source in ("auto", "recorded"):
                 value = self._recorded_value(goal)
-            if value is None:
-                # The goal cannot be met while nothing usable arrives.  Wait
-                # for a few completions first: with several workflow types
-                # feeding one metric, the first to finish may not be the one
-                # that reports it, and warning then would be a false alarm.
-                # The entry is removed again if a usable value does arrive.
-                if (
-                    self._completed >= self.GOAL_DATA_PATIENCE
-                    and goal.metric not in self._goals_without_data
-                ):
-                    why = self._goal_data_diagnosis(goal)
-                    self._goals_without_data[goal.metric] = why
+
+            if goal.count > 1:
+                met = self._goal_hits.get(_goal_key(goal), 0) >= goal.count
+            else:
+                met = value is not None and goal.satisfied(value)
+            if met:
+                continue
+            all_met = False
+
+            # The goal cannot be met while nothing usable arrives.  Wait for a
+            # few completions first, of the types the goal counts: the first
+            # workflows to finish may not be the ones that report the metric,
+            # and warning then would be a false alarm.  The entry goes again
+            # if a usable value does arrive.
+            if value is None and self._completed_for(goal) >= self.GOAL_DATA_PATIENCE:
+                why = self._goals_without_data.get(goal.metric)
+                if why is None and goal.metric not in no_data:
+                    why = self._goal_data_diagnosis(goal, obs)
                     logger.warning("[GOALS] %s: %s — this goal cannot be reached", goal.metric, why)
-                return False
-            self._goals_without_data.pop(goal.metric, None)
-            if not goal.satisfied(value):
-                return False
-        return True
+                no_data.setdefault(goal.metric, why or "")
+        self._goals_without_data = no_data
+        return all_met
 
     # ── Shutdown ─────────────────────────────────────────────────────────────
 

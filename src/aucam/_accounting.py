@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import numbers
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -365,7 +366,7 @@ class AccountingMixin:
         for k, v in (spent or {}).items():
             if k != "wall_hours":
                 t["spent"][k] = t["spent"].get(k, 0.0) + float(v)
-        if rc == 0 and isinstance(result.final_score, (int, float)):
+        if rc == 0 and isinstance(result.final_score, numbers.Real):
             t["score_sum"] += float(result.final_score)
             t["score_n"] += 1
 

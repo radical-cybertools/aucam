@@ -22,6 +22,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A workflow ended with `FINISH` no longer counts towards its type's learned
   cost. It stopped early, so it made later workflows of the type look cheaper
   than they are.
+- A goal whose metric never gets a usable value, for example because its name is
+  misspelled, is now always in `CampaignOutcome.goals_without_data` and logged
+  as a warning. Goals with `count` above 1, and any goal listed after an unmet
+  one, were left out, so a campaign could run on without saying that its goal
+  was out of reach.
+- NumPy scalars such as `np.float32` count as numbers for goals,
+  `CostCancelRule` and a type's mean score. They used to be ignored, so a goal
+  was never met, and `CostCancelRule` cancelled workflows whose score was
+  improving.
+- When `observe()` returns something other than a number for a goal's metric,
+  `goals_without_data` says so, instead of that no workflow reported it.
 
 ## [0.2.0] 2026-12-16
 

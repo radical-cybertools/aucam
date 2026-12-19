@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import numbers
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -57,7 +58,7 @@ class CostCancelRule:
     def check(self, wf_id: str, score: float | None, spent: dict[str, float]) -> str | None:
         """Update the workflow's best score; return why to cancel it, or None."""
         best, at_best = self._best.get(wf_id, (None, {}))
-        if isinstance(score, (int, float)):
+        if isinstance(score, numbers.Real):  # NumPy scalars included
             better = (
                 best is None
                 or (self.direction == "maximize" and score > best + self.min_delta)
