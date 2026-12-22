@@ -282,8 +282,9 @@ class CampaignBudget:
     # target_utilization — while the nodes' CPU / GPU use (0–1, smoothed) is
     #   below this and few tasks wait, one more workflow may run each cycle;
     #   None turns load-aware launching off.
-    # max_waiting_tasks — above this many tasks waiting (not yet handed to the
-    #   backend, or queued in it), fewer workflows may run; None:
+    # max_waiting_tasks — above this many tasks ready but not running yet (not
+    #   yet handed to the backend, or queued in it), fewer workflows may run;
+    #   tasks still waiting for their dependencies do not count; None:
     #   2 × max_concurrent_workflows.
     # overcommit — while there is room (as above), give out up to this many
     #   times the capacity in CPUs / GPUs; 1.0: never more than the capacity.

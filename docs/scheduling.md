@@ -127,7 +127,8 @@ at `max_concurrent_workflows` and, every policy cycle:
 
 - allows a quarter fewer when more than `max_waiting_tasks` tasks of the
   running workflows are waiting for resources (by default 2 ×
-  `max_concurrent_workflows`);
+  `max_concurrent_workflows`). Tasks that wait for another task to finish do not
+  count: more resources would not start them;
 - allows one more when the nodes' CPU or GPU use is below `target_utilization`
   (default 0.85) and few tasks are waiting, up to `max_concurrent_workflows`.
 

@@ -34,7 +34,7 @@ Every setting and result field. Classes and methods are in the
 | `spending` | `{}` | Limit per dimension for the whole campaign |
 | `on_limit` | `"cancel"` | At the limit, cancel running workflows, or let them `"finish"` |
 | `target_utilization` | 0.85 | [Load-aware launching](scheduling.md#load-aware-launching); `None` turns it off |
-| `max_waiting_tasks` | `None` | Run fewer workflows above this many waiting tasks. `None`: 2 × `max_concurrent_workflows` |
+| `max_waiting_tasks` | `None` | Run fewer workflows above this many tasks waiting for resources. `None`: 2 × `max_concurrent_workflows` |
 | `overcommit` | 1.0 | Give out up to this × `capacity` while the nodes are not busy. 1.2 means 20 % more |
 
 ## WorkflowConfig

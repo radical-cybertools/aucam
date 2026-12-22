@@ -354,12 +354,14 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
     _TASK_END_EVENTS = ("TaskCompleted", "TaskFailed", "TaskCanceled", "TaskCancelled")
     # Task state after each AsyncFlow event:
-    #   waiting   — created, not yet handed to the backend (dependencies or engine)
+    #   blocked   — created, its dependencies have not finished yet
+    #   waiting   — ready, not yet handed to the backend
     #   submitted — handed to the backend, not yet running (backend backlog)
     #   running   — the backend reports it running
-    _TASK_STATES = ("waiting", "submitted", "running")
+    # AsyncFlow emits TaskResolved at once for a task without dependencies.
+    _TASK_STATES = ("blocked", "waiting", "submitted", "running")
     _TASK_STATE_OF = {
-        "TaskCreated": "waiting",
+        "TaskCreated": "blocked",
         "TaskQueued": "waiting",
         "asyncflow.TaskResolved": "waiting",
         "TaskSubmitted": "submitted",
@@ -1039,7 +1041,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 else ""
             )
             + (
-                f" tasks: waiting={obs['tasks']['waiting']} "
+                f" tasks: blocked={obs['tasks'].get('blocked', 0)} waiting={obs['tasks']['waiting']} "
                 f"submitted={obs['tasks']['submitted']} running={obs['tasks']['running']}"
                 if obs.get("tasks")
                 else ""
@@ -1174,8 +1176,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     def _update_load(self, telemetry: Any, tasks: dict | None) -> None:
         """Set how many workflows may run now from node utilization and waiting tasks.
 
-        Tasks waiting (to be handed to the backend, or queued in it) above
-        max_waiting_tasks: allow a quarter fewer (at least one fewer, never
+        Tasks ready but not running yet (waiting to be handed to the backend,
+        or queued in it) above max_waiting_tasks; tasks still blocked by their
+        dependencies do not count, since more resources would not start them: allow a quarter fewer (at least one fewer, never
         below 1).  Utilization below target_utilization and at most half that
         many tasks waiting: allow one more, up to max_concurrent_workflows, and
         let the capacity count overcommit times.  Otherwise keep the count.

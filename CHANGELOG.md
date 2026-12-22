@@ -70,6 +70,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - It did not wait for its last writes to the data backend. A caller that shut
     the Dragon or Redis store down next could have them reconnect to it. It now
     waits up to 10 s.
+- Load-aware launching counted tasks still waiting for their dependencies as a
+  backlog, so a workflow that creates a chain of tasks up front could lower how
+  many workflows may run, on idle nodes. Such tasks are now counted apart, as
+  `blocked` in `obs["tasks"]`, and do not lower it.
 - A workflow ended with `FINISH` no longer counts towards its type's learned
   cost. It stopped early, so it made later workflows of the type look cheaper
   than they are.
