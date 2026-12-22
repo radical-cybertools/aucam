@@ -30,9 +30,10 @@ another AuCaM campaign.
   its share of the budget are all free. *Why:* work held in AuCaM's queue can
   still be re-ranked, re-sized or dropped; work handed to the backend can only
   be cancelled. See [Scheduling](scheduling.md).
-- **Budget ledger** — what the campaign may spend, what it has spent, and what
-  running workflows are held at. See [Budgets](budget.md).
+- **Budget ledger** — what the campaign may spend, what it has spent, and what is
+  set aside for the workflows now running. See [Budgets](budget.md).
 - **Data backend** — how workflows report to AuCaM: in-process for local runs,
   Redis or Dragon for multi-node runs. See [Workflows](workflows.md).
 - **Execution** — every workflow runs as one AsyncFlow block on a RHAPSODY
-  backend, so both kinds are launched, cancelled and charged the same way.
+  backend. *Why:* Python functions and command-line programs can then be
+  launched, cancelled, followed and charged in the same way.

@@ -1,8 +1,12 @@
 # Scheduling
 
-When a slot frees up, the scheduling policy chooses which queued request starts
-and how much it gets. CRITICAL requests always go first, and NORMAL requests
-that wait longer than `age_threshold_s` become HIGH.
+When there is room for another workflow, the scheduling policy chooses which
+queued request starts, and how much it gets.
+
+A request can have a priority, for example
+`LaunchRequest.make("sim", LaunchPriority.HIGH)`. `CRITICAL` requests always go
+first. `NORMAL` is the default, and becomes `HIGH` when a request has waited
+longer than `age_threshold_s`.
 
 | Policy | Behaviour |
 |---|---|
@@ -26,13 +30,13 @@ Pass one as `CampaignSpec.scheduling_policy`. To keep what it learned:
 
 ## The bandit
 
-The default is a UCB1 bandit over workflow types. It balances trying types it
-knows little about with launching those that do best, and explores less as the
-budget runs down. A completed workflow earns a reward of 1, any other 0.
+The default policy is a *bandit* (UCB1). It learns from each finished workflow
+which types do well. It mostly launches those, but keeps trying the types it
+knows little about, and does so less as the budget runs down. By default, a
+workflow that completes counts as 1 and any other as 0.
 
-- `reward_fn=` changes the reward, for example to the final score.
-- `cost_aware=True` lowers the reward of types that cost more than average, so
-  among types that succeed equally often the cheaper one is preferred.
+- `reward_fn=` changes what counts as doing well, for example the final score.
+- `cost_aware=True` prefers the cheaper of two types that do equally well.
 
 ![Bandit and budget](figures/aucam_bandit_budget.png)
 
@@ -83,11 +87,15 @@ Use [`LLMSchedulingPolicy`](api/aucam/scheduler.md) for language models, and
 
 ## Load-aware launching
 
-With telemetry on, the number of workflows that may run follows the allocation,
-between 1 and `max_concurrent_workflows`: fewer when tasks back up in the
-backend, more while the nodes are below `target_utilization`. Set
-`max_concurrent_workflows` to the most the allocation should ever run, and
-`target_utilization=None` to keep the number fixed.
+With telemetry on, AuCaM also adjusts how many workflows run at once to how busy
+the allocation is:
+
+- **fewer** when too many tasks are waiting for resources;
+- **more** when the nodes are less busy than `target_utilization`, up to
+  `max_concurrent_workflows`.
+
+So set `max_concurrent_workflows` to the most that should ever run at once. To
+keep the number fixed instead, set `target_utilization=None`.
 
 ## Writing your own policy
 
@@ -95,17 +103,15 @@ Subclass `SchedulingPolicy` and override what you need:
 
 | Method | Purpose |
 |---|---|
-| `select(...)` | Which queued requests start. Runs whenever a slot frees up, so keep it fast |
-| `value(workflow_type, ctx)` | Multiplies a type's learned amount, to give better types more |
-| `size(request, ctx)` | The whole sizing rule |
-| `refresh(ctx, queued, obs)` | Slow work, such as a model call; runs in the background |
-| `on_outcome(...)` | Learn from each finished workflow |
-| `state()` / `restore(state)` | Keep what was learned across a restart |
+| `select(...)` | Choose which queued requests start. It is called often, so keep it fast |
+| `value(workflow_type, ctx)` | Give better types a larger spending limit: a factor for the learned one |
+| `size(request, ctx)` | Decide how much a workflow gets, replacing the steps above |
+| `refresh(ctx, queued, obs)` | Do slow work, such as a model call, in the background |
+| `on_outcome(...)` | Learn from a finished workflow |
+| `state()` / `restore(state)` | Save what was learned, and load it after a restart |
 
-A sizing rule can learn from `ctx.allocations`: what each finished workflow got,
-and the **progress** it brought. Progress is the controller's `progress()` for
-the workflow itself, plus credit for the progress of later workflows it led to.
-Skip records that are still `pending`, and treat `cancelled_at_limit` as "the
-limit was too low". `AllocationLearner` in
+To learn how much a workflow should get, `size()` can use `ctx.allocations`. It
+lists what each finished workflow got and how much **progress** it made toward
+the goal, as your controller's `progress()` reports it. See `AllocationLearner` in
 [`campaigns/demo_campaign/scheduler.py`](https://github.com/radical-cybertools/aucam/blob/devel/campaigns/demo_campaign/scheduler.py)
-is a working example.
+for a working example.

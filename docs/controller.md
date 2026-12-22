@@ -99,10 +99,11 @@ Every field is optional:
 
 ### When the controller fails
 
-If `decide()` raises, the built-in rules decide that cycle and the campaign keeps
-going; `CampaignOutcome.controller_errors` counts such cycles. Set
-`decide_timeout_s` to do the same for a `decide()` that is too slow, e.g. one
-that waits for a language model.
+If `decide()` raises an error, the campaign keeps going: the built-in rules decide
+in that cycle. `CampaignOutcome.controller_errors` counts how often this
+happened. If `decide()` might take long, for example because it waits for a
+language model, set `decide_timeout_s`; the built-in rules then also step in when
+the time is up.
 
 ## Goals
 
@@ -139,9 +140,6 @@ cannot be met. AuCaM logs a warning and lists the metric in
 
 ## Deciding with ADR
 
-`ADRController(policy)` makes these decisions with a
-[radical.adr](https://radical-cybertools.github.io/radical.adr/) `Policy`. Its
-spawn, cancel, goal and stop actions become AuCaM's. If the policy fails or
-times out, the built-in rules decide that cycle. See
-[AI policies](scheduling.md#ai-policies) for using the same policy to rank
-workflow types.
+`ADRController` lets a
+[radical.adr](https://radical-cybertools.github.io/radical.adr/) policy make
+these decisions. See [AI policies](scheduling.md#ai-policies).
