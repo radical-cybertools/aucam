@@ -39,13 +39,14 @@ if TYPE_CHECKING:
 
 
 def resources_from_task_description(td: dict[str, Any] | None) -> dict[str, float]:
-    """The CPUs / GPUs a command-line task requests, from its task_description.
+    """The resources of a command-line workflow that sets none.
 
-    RADICAL-Pilot: ``ranks`` × ``cores_per_rank`` CPUs and ``ranks`` ×
-    ``gpus_per_rank`` GPUs.  Dragon: one process per ``process_template``, or
-    the ranks of ``process_templates`` [(ranks, template), ...]; each counts
-    as ``cores_per_rank`` CPUs (default 1) and ``gpus_per_rank`` GPUs.  Empty
-    when the description states no resources.
+    One CPU per process of Dragon's ``process_template`` (one process) or
+    ``process_templates`` [(ranks, template), ...].  The keys ``ranks``,
+    ``cores_per_rank`` and ``gpus_per_rank``, which earlier versions documented,
+    still apply: ``ranks`` × ``cores_per_rank`` CPUs (default 1 per rank) and
+    ``ranks`` × ``gpus_per_rank`` GPUs.  No RHAPSODY backend reads those three,
+    so they change only what AuCaM assumes.  Empty when nothing applies.
     """
     td = td or {}
     if "process_templates" in td:
@@ -118,9 +119,9 @@ class WorkflowConfig(BaseModel):
     budget_floor: dict[str, float] = {}
     # Starting resources each workflow of this type may use at once, e.g.
     # {"cpus": 8, "gpus": 1} (required): used until AuCaM has learned the
-    # type's peak use.  A command-line workflow can leave it out: AuCaM takes it
-    # from task_description (ranks × cores_per_rank CPUs, ranks × gpus_per_rank
-    # GPUs).  When a workflow's spending is not measured otherwise, AuCaM
+    # type's peak use.  A command-line workflow can leave it out: AuCaM then
+    # assumes one CPU per process of its task_description (see
+    # resources_from_task_description).  When a workflow's spending is not measured otherwise, AuCaM
     # charges what it was given × its run time (CPU / GPU hours).
     # A LaunchRequest can set them for one workflow.  The workflow receives them
     # (context["resources"], or CM_RESOURCES_<KEY> for a command-line program)
@@ -160,10 +161,10 @@ class WorkflowConfig(BaseModel):
     # wrapper script.  Python workflows run inside CM's process and get their inputs as
     # arguments (reporter, flow=, context=), not through the environment.
     env: dict[str, str] = {}
-    # launch_cmd only: resource request of the executable task, passed to AsyncFlow
-    # as its task_description (backend-specific, e.g. {"ranks": 4,
-    # "cores_per_rank": 8, "gpus_per_rank": 1}, or Dragon's process_template(s)).
-    # Also the workflow's resources when it sets none.
+    # launch_cmd only: the executable task's options, passed unchanged to AsyncFlow
+    # as its task_description, which hands them to the RHAPSODY backend, e.g.
+    # Dragon's {"process_templates": [(4, {})]}.  AuCaM takes resources from it
+    # only when resources is not set.
     task_description: dict[str, Any] = {}
     on_completion: Callable[[WorkflowResult], None] | None = None
     # Auto-cancel a workflow that was launched but never started within this
@@ -213,21 +214,10 @@ class WorkflowConfig(BaseModel):
             )
         if "wall_hours" in self.spending_limit:
             raise ValueError(f"{name}: spending_limit has no wall_hours; use max_wall_time_s")
-        derived = resources_from_task_description(self.task_description)
-        if derived and self.resources:
-            for key in ("cpus", "gpus"):
-                if float(self.resources.get(key, 0)) != derived.get(key, 0.0):
-                    raise ValueError(
-                        f"{name}: resources {self.resources} disagree with task_description "
-                        f"({derived}); set only task_description"
-                    )
         if not self.resources:
-            self.resources = derived
+            self.resources = resources_from_task_description(self.task_description)
         if not any(float(self.resources.get(k, 0) or 0) > 0 for k in ("cpus", "gpus")):
-            raise ValueError(
-                f"{name}: resources is required, e.g. resources="
-                '{"cpus": 4} (a command-line workflow can give a task_description instead)'
-            )
+            raise ValueError(f'{name}: resources is required, e.g. resources={{"cpus": 4}}')
 
     @field_validator("max_running")
     @classmethod
