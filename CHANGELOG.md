@@ -17,6 +17,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   in `docs/`.
 - Links and classifiers on the PyPI page.
 
+### Changed
+
+- A command-line workflow can set `resources` next to its `task_description`,
+  and AuCaM uses `resources`. Before, the two had to agree, so a Dragon task
+  with 4 ranks of 8 CPUs could not be described. AuCaM now takes resources from
+  `task_description` only when `resources` is not set.
+
 ### Fixed
 
 - A workflow ended with `FINISH` no longer counts towards its type's learned

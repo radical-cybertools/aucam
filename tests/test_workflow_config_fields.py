@@ -235,12 +235,16 @@ def test_command_line_resources_come_from_task_description(td, expected):
     assert wfc.resources == expected
 
 
-def test_resources_that_disagree_with_task_description_are_an_error():
-    with pytest.raises(ValueError, match="disagree with task_description"):
-        WorkflowConfig(
-            name="cmd",
-            launch_cmd=["./sim"],
-            task_description={"ranks": 4, "cores_per_rank": 8},
-            resources={"cpus": 8},
-            spending_limit={"cpu_hours": 1.0},
-        )
+def test_resources_override_task_description():
+    """task_description is for the backend; resources is what AuCaM uses.
+    Dragon's process_templates name no CPUs per rank, so 4 ranks × 8 CPUs is
+    only expressible with both."""
+    wfc = WorkflowConfig(
+        name="cmd",
+        launch_cmd=["./sim"],
+        task_description={"process_templates": [(4, {})]},
+        resources={"cpus": 32},
+        spending_limit={"cpu_hours": 1.0},
+    )
+    assert wfc.resources == {"cpus": 32}
+    assert wfc.task_description == {"process_templates": [(4, {})]}
