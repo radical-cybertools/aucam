@@ -4,12 +4,18 @@ Guidance for Claude Code in this repository.
 
 ## Read first
 
-- **Working on `campaigns/asd_campaign/` (the Autoagent-Steered Diffusion campaign,
-  `delta_sbatch.sh`, `acquisition.py`)? The plan and the queue are not in this repo.** They live
-  in the sibling `autoagent_steered_diffusion` checkout (`asteer`) at **`plans/BACKLOG.md`** —
-  start at its `#start-here` queue, and at **`#on-delta`** if this session is on Delta. That
-  tracker is the only place the five repos' work is ordered; this repo's branch for it is
-  `asd_campaign`. Record results against its rows rather than only here.
+- **THE ASD CAMPAIGN IS NOT IN THIS REPO ANY MORE, SINCE 2026-12-21.** `campaigns/asd_campaign/`
+  — the outer loop, `delta_sbatch.sh`, `acquisition.py` and the 20 test files that exercised
+  them — moved to the sibling `autoagent_steered_diffusion` checkout (`asteer`) as
+  **`src/asteer/app/campaign/`** and **`src/asteer/app/delta/`**. The example outgrew the
+  library it demonstrates, so it lives beside the other two repos' examples as one application
+  (asteer rows 231 and 232). **AuCaM is a library to it now**, imported as `aucam`, and the
+  campaign installs this checkout with `pip install -e`.
+- **The plan and the queue are not in this repo.** They live in `asteer` at
+  **`plans/BACKLOG.md`** — start at its `#start-here` queue, and at **`#on-delta`** if this
+  session is on Delta. That tracker is the only place the five repos' work is ordered; this
+  repo's branch for that work is `asd_campaign`. Record results against its rows rather than
+  only here.
 - `docs/architecture-overview.md` — what AuCaM does and the
   **design decisions** behind it. Don't change a decision listed there without
   asking.
