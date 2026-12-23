@@ -99,6 +99,33 @@ Every field is optional:
 - `remove_goals` — names of goals to remove.
 - `terminate` — `True` ends the campaign.
 
+### Launching follow-up work
+
+The controller decides what runs after a workflow, and how urgent it is:
+
+```python
+def on_complete(self, result: WorkflowResult) -> None:
+    super().on_complete(result)
+    if result.workflow_type == "sim" and result.returncode == 0:
+        self.follow_up.append(
+            LaunchRequest.make(
+                "analysis", LaunchPriority.LOW, context={"energy": result.final_score}
+            )
+        )
+
+
+def decide(self, obs: dict) -> PolicyResult:
+    result = super().decide(obs)
+    result.launch_requests += self.follow_up
+    self.follow_up = []
+    return result
+```
+
+Use `FIFOSchedulingPolicy` if these priorities should decide what runs next: the
+default policy [chooses between types itself](scheduling.md#priorities). To run two
+steps with one priority and one budget, launch
+[one chained workflow](workflows.md#chaining-steps-in-one-workflow).
+
 ### Adding workflow types
 
 The spec does not have to list every workflow type. The controller can add one at
@@ -123,8 +150,8 @@ def decide(self, obs: dict) -> PolicyResult:
 - If the engine lacks one of its `backends`, the type is not added; the log and
   `CampaignOutcome.failure_examples` say why, and the campaign goes on. The controller
   can add a corrected one under the same name.
-- [Dependencies](workflows.md#dependencies) cannot be added. Launch follow-up work
-  from `on_complete()` and `decide()` instead.
+- [Dependencies](workflows.md#dependencies) cannot be added.
+  [Launch follow-up work](#launching-follow-up-work) from the controller instead.
 - After a [restart](running.md#checkpoint-and-restart), the controller must add
   its types again. Keep what you need for that in `state()`.
 
