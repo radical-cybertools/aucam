@@ -537,9 +537,9 @@ class RankingSchedulingPolicy(SchedulingPolicy):
 
     A subclass computes the ranking in ``refresh()`` (an LLM, ADR, …) and
     calls ``set_ranking()``.  While the ranking is at most ``max_age_cycles``
-    policy cycles old, select() starts queued requests in ranked order (types
-    it does not name last, in queue order), within the free slots and per-type
-    caps, and value() returns the factors given with it (size() multiplies a
+    policy cycles old, select() starts queued requests by priority and, among
+    equal priorities, in ranked order (types it does not name last, in queue
+    order), within the free slots and per-type caps, and value() returns the factors given with it (size() multiplies a
     type's learned-cost amount by them).  Without a fresh ranking — before
     the first, or after errors — the ``fallback`` policy decides (default: a
     new BanditSchedulingPolicy), and it always learns from outcomes.
@@ -576,7 +576,11 @@ class RankingSchedulingPolicy(SchedulingPolicy):
         if not self.fresh():
             return self.fallback.select(candidates, ctx)
         order = {t: i for i, t in enumerate(self.ranking or [])}
-        ranked = sorted(candidates, key=lambda r: order.get(r.workflow_type, len(order)))
+        # As in the bandit: the priority the request was made with comes first.
+        ranked = sorted(
+            candidates,
+            key=lambda r: (PRIORITY_RANK[r.priority], order.get(r.workflow_type, len(order))),
+        )
         return SchedulingPolicy.select(self, ranked, ctx)
 
     def value(self, workflow_type: str, ctx: SizingContext) -> float:
@@ -597,8 +601,9 @@ class RankingSchedulingPolicy(SchedulingPolicy):
 
 _LLM_SYSTEM_PROMPT = """\
 You help schedule an HPC science campaign. Workflows of several types wait in a
-queue; each time a slot frees up, the queued requests start in the order of
-your ranking of their types. Rank the types so the campaign reaches its goal
+queue; each time a slot frees up, the queued requests with the highest priority
+start first and, among equal priorities, in the order of your ranking of their
+types. Rank the types so the campaign reaches its goal
 sooner within its budget: favour types that complete often, score well and
 cost little, but keep trying a type that has little history. You may also
 give a factor per type (0.1-10, default 1) to scale the budget a workflow of

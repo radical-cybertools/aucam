@@ -1,4 +1,4 @@
-"""The default bandit follows the controller's priorities, and learns among equals."""
+"""Every policy follows the controller's priorities, and chooses among equals."""
 
 from __future__ import annotations
 
@@ -11,9 +11,11 @@ from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignSpec,
+    FIFOSchedulingPolicy,
     LaunchPriority,
     LaunchRequest,
     PolicyResult,
+    RankingSchedulingPolicy,
     TelemetrySnapshot,
     WorkflowConfig,
     WorkflowResult,
@@ -70,6 +72,16 @@ def test_a_lower_priority_takes_a_slot_a_higher_one_cannot_use() -> None:
     assert picks == [("bad", "LOW")]
 
 
+def test_a_ranking_applies_among_equal_priorities() -> None:
+    # The base of LLMSchedulingPolicy and ADRSchedulingPolicy.
+    policy = RankingSchedulingPolicy()
+    policy.set_ranking(["first", "second"], None, cycle=1)
+    picks = _picks(
+        policy, _ctx(4), ("first", LOW), ("second", NORMAL), ("first", NORMAL), ("other", HIGH)
+    )
+    assert picks == [("other", "HIGH"), ("first", "NORMAL"), ("second", "NORMAL"), ("first", "LOW")]
+
+
 class _Once(CampaignController):
     """Queues the given requests in the first cycle."""
 
@@ -118,12 +130,19 @@ def _order(*requests: LaunchRequest, policy=None, **kw) -> list[str]:
     return order
 
 
-def test_a_campaign_runs_in_the_controllers_order() -> None:
+def _ranked() -> RankingSchedulingPolicy:
+    policy = RankingSchedulingPolicy(max_age_cycles=10**6)
+    policy.set_ranking(["analysis", "sim", "urgent"], None, cycle=0)
+    return policy
+
+
+@pytest.mark.parametrize("policy", [BanditSchedulingPolicy, FIFOSchedulingPolicy, _ranked])
+def test_a_campaign_runs_in_the_controllers_order(policy) -> None:
     requests = [
         LaunchRequest.make(t, p)
         for t, p in [("analysis", LOW), ("sim", NORMAL), ("urgent", HIGH)] * 3
     ]
-    assert _order(*requests) == ["urgent"] * 3 + ["sim"] * 3 + ["analysis"] * 3
+    assert _order(*requests, policy=policy()) == ["urgent"] * 3 + ["sim"] * 3 + ["analysis"] * 3
 
 
 def test_waiting_does_not_bring_forward_what_the_bandit_avoids() -> None:

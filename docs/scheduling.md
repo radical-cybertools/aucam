@@ -7,7 +7,7 @@ queued request starts, and how much it gets.
 |---|---|
 | `BanditSchedulingPolicy` (default) | Highest [priority](#priorities) first; within it, learns which workflow types succeed and favours them |
 | `FIFOSchedulingPolicy` | Highest priority first, then queue order |
-| `LLMSchedulingPolicy`, `ADRSchedulingPolicy` | A language model or an ADR policy ranks the types |
+| `LLMSchedulingPolicy`, `ADRSchedulingPolicy` | Highest priority first; within it, in the order a language model or an ADR policy ranks the types |
 
 Pass one as `CampaignSpec.scheduling_policy`. To keep what it learned:
 
@@ -32,14 +32,15 @@ The controller can give each request a priority, for example
 - A request starts only when no request with a higher priority can use the free slot,
   because its type is at its limit or its resources do not fit. So `LOW` work can wait
   for as long as there is other work.
-- The default bandit chooses among the requests with the highest priority. Leave the
-  priority at `NORMAL` to let it choose freely.
+- Every built-in policy follows this. The bandit, `LLMSchedulingPolicy` and
+  `ADRSchedulingPolicy` choose among the requests with the highest priority. Leave the
+  priority at `NORMAL` to let them choose freely.
 - `CRITICAL` skips the policy.
 - With `FIFOSchedulingPolicy`, a `NORMAL` request becomes `HIGH` when it has waited
-  longer than `age_threshold_s`. The bandit ignores this: it would bring forward the
-  types it has learned to avoid.
-- `LLMSchedulingPolicy` and `ADRSchedulingPolicy` rank the types themselves. Only
-  `CRITICAL` goes before their ranking.
+  longer than `age_threshold_s`. The others ignore this: it would bring forward the
+  types they avoid.
+- A policy of your own, or a `rule_fn` for `ADRSchedulingPolicy`, gets the requests in
+  this order, but may choose any of them.
 
 ## The bandit
 

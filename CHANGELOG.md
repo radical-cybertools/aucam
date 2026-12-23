@@ -16,10 +16,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   created.
 - **Breaking:** every workflow is an AsyncFlow block. `WorkflowConfig.block` is
   now called `workflow`; it is required, and must accept a parameter named `flow`.
-- `BanditSchedulingPolicy`, the default, follows priorities: `HIGH` requests start
-  before `NORMAL`, and `NORMAL` before `LOW`, whatever their type, and it learns
-  which type to prefer among equals. Before, it compared the types only, so a `LOW`
-  request could start before a `HIGH` one. Nothing changes for a campaign
+- The default `BanditSchedulingPolicy`, `LLMSchedulingPolicy` and
+  `ADRSchedulingPolicy` follow priorities, as `FIFOSchedulingPolicy` does: `HIGH`
+  requests start before `NORMAL`, and `NORMAL` before `LOW`, whatever their type. The
+  policy chooses the type among equals. Before, they compared the types only, so a
+  `LOW` request could start before a `HIGH` one. Nothing changes for a campaign
   that sets no priorities, except that workflows interrupted by a restart, which AuCaM
   queues as `HIGH`, now start first.
 - `max_start_wait_s` applies to every workflow type. For a type that sets it, run
