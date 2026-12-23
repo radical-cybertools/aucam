@@ -161,6 +161,8 @@ def test_an_engine_of_another_event_loop_is_refused() -> None:
 
 
 def test_one_engine_runs_several_campaigns_with_telemetry(tmp_path) -> None:
+    pytest.importorskip("opentelemetry.sdk")  # aucam[telemetry]
+
     async def run(flow):
         cm = CampaignManager(flow, enable_telemetry=True, telemetry_checkpoint_dir=str(tmp_path))
         return [await cm.run(_spec(_wf("w", _noop), name=n)) for n in ("one", "two")]
