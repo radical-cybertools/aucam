@@ -340,12 +340,14 @@ class ShowcaseController(CampaignController):
         base = self._apply_rules(self._rules, obs)
         q = obs["queue_snapshot"]
 
-        # Keep one precise_sim queued; promote to HIGH when scores are trending up.
+        # Keep one precise_sim queued; promote to HIGH when scores are trending up,
+        # but not a type that mostly gets cancelled: HIGH goes before all other work.
         extra: list[LaunchRequest] = []
+        does_well = self.completed.get("precise_sim", 0) >= self.cancelled.get("precise_sim", 0)
         if not self.is_goal_reached() and q.by_type.get("precise_sim", 0) == 0:
             priority = (
                 LaunchPriority.HIGH
-                if self._best is not None and self._best > 0.7
+                if self._best is not None and self._best > 0.7 and does_well
                 else LaunchPriority.NORMAL
             )
             extra.append(LaunchRequest.make("precise_sim", priority=priority))
