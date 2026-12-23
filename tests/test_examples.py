@@ -143,6 +143,27 @@ def test_hpc_campaign_cpu_overuse_is_cancelled():
     assert _hpc("campaign_overuse_cpus.yaml")["resources"] >= 1
 
 
+def test_demo_refine_adds_a_workflow_type_that_reaches_the_goal(monkeypatch):
+    mod = _demo_module()
+
+    # Without luck: every sim ends at 0.8, and what continues from there gets to 1.
+    def steady(arm, steps, step_cpu_h, p_converge, start=0.5, **kw):
+        async def sim(flow, reporter):
+            score = 1.0 if start > 0.5 else 0.8
+            await reporter.emit(score=score, metrics={"sim_score": score, "cpu_hours": 0.0001})
+
+        return sim
+
+    monkeypatch.setattr(mod, "make_sim", steady)
+    monkeypatch.setattr(mod, "fast_sim", steady("fast", 1, 0.0, 1.0))
+    monkeypatch.setattr(mod, "precise_sim", steady("precise", 1, 0.0, 1.0))
+    spec = mod.build_spec("demo", refine=True)
+    outcome = asyncio.run(asyncio.wait_for(_run_demo(mod, spec), timeout=60))
+    assert outcome.exit_reason == "goals_satisfied"
+    assert outcome.completed["refine_1"] >= 1
+    assert outcome.summary["types_added"] == 1  # the later sims were no better
+
+
 def test_demo_goal_is_met_by_the_sims_metric(monkeypatch):
     """The demo's Goal path end to end: the sims' own sim_score reaches the
     campaign's metric range and ends the run.  The threshold is lowered so the

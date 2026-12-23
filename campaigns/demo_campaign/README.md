@@ -29,6 +29,7 @@ when a sim reaches a score of 0.99.
 | `--overspend` | `precise_sim` ignores its spending limit; AuCaM cancels it |
 | `--overcpu` | `precise_sim` uses twice its CPUs; AuCaM cancels it, and gives the next one 25 % more |
 | `--missing-backend` | The engine has no `local` backend; AuCaM refuses the campaign before anything starts |
+| `--refine` | A sim with a good score makes the controller add a new workflow type, which continues from that score |
 | `--bad-reports` | `fast_sim` reports malformed fields; AuCaM drops them with a `[REPORT]` warning |
 | `--bad-score` | `fast_sim` reports the goal metric as text; AuCaM reports a goal without data |
 | `--policy science` | The bandit's reward is the final score, not completion |
@@ -55,6 +56,19 @@ For example, `--overspend` logs:
 The campaign did not start: workflow 'analysis': Unknown backend 'local': the engine's backends are 'compute'
 ```
 
+### Adding a workflow type while the campaign runs
+
+`--refine` logs:
+
+```
+[controller] precise_sim reached 0.89: adding workflow type refine_1
+[CM] demo: workflow type 'refine_1' added
+```
+
+`refine_1` is not in the spec: its starting score is known only once a sim has
+finished. Each better sim adds another type, and AuCaM gives each one its own limits,
+and learns its cost and success separately. The campaign ends when a run reaches 0.99.
+
 ## Reading the code
 
 - `make_sim()` — a workflow that reads its limit, reports its spending and stops
@@ -62,6 +76,8 @@ The campaign did not start: workflow 'analysis': Unknown backend 'local': the en
 - `create_engine()` and `analysis()` — two named backends, and a workflow that
   names one of them.
 - `ShowcaseController` — every controller hook in use.
+- `refine_config()` — makes a workflow type during the run; `on_complete()` decides
+  when, and `decide()` adds it.
 - `scheduler.py` — the policies behind `--policy`.
 
 For the same campaign on a cluster, see
