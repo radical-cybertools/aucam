@@ -22,6 +22,7 @@ Every setting and result field. Classes and methods are in the
 | `min_cost_samples` | 3 | Successful workflows of a type before AuCaM uses what it learned |
 | `shutdown_timeout_s` | 120 | Longest to wait for running workflows at shutdown |
 | `age_threshold_s` | 300 | `NORMAL` requests that wait longer become `HIGH` |
+| `reserve_after_s` | `None` | Seconds a request may wait for resources before AuCaM [keeps what is free for it](scheduling.md#large-workflows-among-small-ones) |
 | `max_queue_depth` | 50 | Warns above this; requests are still queued |
 
 ## CampaignBudget

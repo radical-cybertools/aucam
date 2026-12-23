@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
 from aucam import (
     BanditSchedulingPolicy,
     CampaignBudget,
+    CampaignCheckpoint,
     CampaignController,
     CampaignSpec,
     FIFOSchedulingPolicy,
@@ -19,7 +21,10 @@ from aucam import (
     TelemetrySnapshot,
     WorkflowConfig,
     WorkflowResult,
+    checkpoint_path,
+    write_checkpoint,
 )
+from aucam.checkpoint import ActiveWorkflowRecord, QueuedRequestRecord
 from aucam.scheduler import SchedulingContext
 from tests.engine import run_campaign
 
@@ -94,7 +99,7 @@ class _Once(CampaignController):
         return PolicyResult(launch_requests=requests)
 
 
-def _order(*requests: LaunchRequest, policy=None, **kw) -> list[str]:
+def _order(*requests: LaunchRequest, policy=None, launch=True, **kw) -> list[str]:
     """The types in the order they start, one at a time."""
     order: list[str] = []
 
@@ -110,7 +115,7 @@ def _order(*requests: LaunchRequest, policy=None, **kw) -> list[str]:
         budget=CampaignBudget(
             capacity={"cpus": 1}, max_concurrent_workflows=1, max_concurrency_per_workflow=1
         ),
-        controller=_Once(*requests),
+        controller=_Once(*requests if launch else ()),
         workflows=[
             WorkflowConfig(
                 name=name,
@@ -149,3 +154,140 @@ def test_waiting_does_not_bring_forward_what_the_bandit_avoids() -> None:
     old = LaunchRequest.make("bad")
     old.enqueued_at -= 3600  # it has aged to HIGH in the queue
     assert _order(old, LaunchRequest.make("good"), policy=_trained()) == ["good", "bad"]
+
+
+# ── over a restart ───────────────────────────────────────────────────────────
+
+
+def _restart(tmp_path, *, queue=(), active=(), policy=None) -> list[str]:
+    """The order in which a restarted campaign runs what its checkpoint holds."""
+    now = time.time()
+    write_checkpoint(
+        checkpoint_path(str(tmp_path), "order"),
+        CampaignCheckpoint(
+            campaign_name="order",
+            queue=[QueuedRequestRecord(t, p, now, {}, "test") for t, p in queue],
+            active=[
+                ActiveWorkflowRecord(
+                    wf_id=f"order.{t}.1",
+                    workflow_type=t,
+                    started_at=now - 5,
+                    request=QueuedRequestRecord(t, p, now - 10, {}, "test"),
+                )
+                for t, p in active
+            ],
+        ),
+    )
+    types = [LaunchRequest.make(t) for t, _ in [*queue, *active]]
+    return _order(*types, launch=False, policy=policy, checkpoint_dir=str(tmp_path))
+
+
+def test_an_interrupted_workflow_keeps_its_priority(tmp_path) -> None:
+    order = _restart(
+        tmp_path,
+        queue=[("sim", "NORMAL"), ("urgent", "HIGH")],
+        active=[("analysis", "LOW"), ("now", "CRITICAL")],
+    )
+    assert order == ["now", "urgent", "sim", "analysis"]
+
+
+# ── large workflows among small ones ─────────────────────────────────────────
+
+
+def _big_among_small(big: LaunchPriority, reserve_after_s, n_small: int = 14) -> int:
+    """How many small LOW workflows start before one that needs both CPUs."""
+    order: list[str] = []
+
+    async def small(flow) -> None:
+        order.append("small")
+        # The first is shorter: from then on, one always ends halfway through
+        # another, and two CPUs are never free at once.
+        await asyncio.sleep(0.1 if len(order) == 1 else 0.2)
+
+    async def large(flow) -> None:
+        order.append("large")
+
+    class Ctl(CampaignController):
+        cycle = 0
+
+        def decide(self, obs: dict) -> PolicyResult:
+            self.cycle += 1
+            if self.cycle == 1:
+                return PolicyResult(
+                    launch_requests=[LaunchRequest.make("small", LOW) for _ in range(n_small)]
+                )
+            return PolicyResult(
+                launch_requests=[LaunchRequest.make("large", big)] if self.cycle == 2 else []
+            )
+
+    spec = CampaignSpec(
+        name="big",
+        budget=CampaignBudget(
+            capacity={"cpus": 2}, max_concurrent_workflows=2, max_concurrency_per_workflow=2
+        ),
+        controller=Ctl(),
+        workflows=[
+            WorkflowConfig(
+                name=name,
+                workflow=body,
+                launch_on_start=False,
+                spending_limit={"cpu_hours": 1.0},
+                resources={"cpus": cpus},
+                learn=False,
+            )
+            for name, body, cpus in [("small", small, 1), ("large", large, 2)]
+        ],
+        policy_interval_s=0.05,
+        idle_exit_s=0.4,
+        reserve_after_s=reserve_after_s,
+    )
+    out = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30))
+    assert out.completed == {"small": n_small, "large": 1}  # nothing is lost either way
+    return order.index("large")
+
+
+@pytest.mark.parametrize("priority", [HIGH, LaunchPriority.CRITICAL])
+def test_resources_are_kept_for_a_request_that_waited_long_enough(priority) -> None:
+    assert _big_among_small(priority, reserve_after_s=0.2) <= 8
+
+
+def test_equal_priorities_are_not_held_back() -> None:
+    assert _big_among_small(LOW, reserve_after_s=0.0) > 8
+
+
+def test_nothing_is_kept_for_a_type_at_its_limit() -> None:
+    """A held-back campaign would never get to "small"."""
+    order: list[str] = []
+
+    async def large(flow) -> None:
+        order.append("large")
+        await asyncio.sleep(0.5)
+
+    async def small(flow) -> None:
+        order.append("small")
+
+    make = LaunchRequest.make
+    requests = [make("large", HIGH), make("large", HIGH), make("small", LOW)]
+    spec = CampaignSpec(
+        name="limit",
+        budget=CampaignBudget(
+            capacity={"cpus": 3}, max_concurrent_workflows=3, max_concurrency_per_workflow=3
+        ),
+        controller=_Once(*requests),
+        workflows=[
+            WorkflowConfig(
+                name=name,
+                workflow=body,
+                launch_on_start=False,
+                max_running=1,
+                spending_limit={"cpu_hours": 1.0},
+                resources={"cpus": cpus},
+            )
+            for name, body, cpus in [("large", large, 2), ("small", small, 1)]
+        ],
+        policy_interval_s=0.05,
+        idle_exit_s=0.3,
+        reserve_after_s=0.0,
+    )
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30))
+    assert order == ["large", "small", "large"]
