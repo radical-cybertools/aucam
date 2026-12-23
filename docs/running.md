@@ -64,11 +64,12 @@ running:
 
 - Python workflows stopped with AuCaM. They are charged for what they had spent
   and start again from the beginning.
-- A command-line workflow that reports through Redis or Dragon may still be
-  running. If it keeps reporting, AuCaM carries on with it. If it stays silent for
+- A command-line workflow that reports through Redis or Dragon may have kept
+  running. AuCaM follows it again by its reports, but cannot stop it by force: a
+  CANCEL reaches it only if it checks for signals. If no report arrives for
   `stale_timeout_s` (by default 60 s or three policy cycles, whichever is
-  longer), AuCaM starts it again. Such a program must end with
-  `aucam-report done`, so that AuCaM knows it has finished.
+  longer), AuCaM assumes it was lost and starts it again. Such a program must end
+  with `aucam-report done`, so that AuCaM knows it has finished.
 
 **It had finished.** A new campaign starts. With `learn_from_last_run=True`, it
 keeps what the last one learned: the cost of each type, and what the scheduling
