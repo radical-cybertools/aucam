@@ -21,8 +21,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   requests start before `NORMAL`, and `NORMAL` before `LOW`, whatever their type. The
   policy chooses the type among equals. Before, they compared the types only, so a
   `LOW` request could start before a `HIGH` one. Nothing changes for a campaign
-  that sets no priorities, except that workflows interrupted by a restart, which AuCaM
-  queues as `HIGH`, now start first.
+  that sets no priorities.
+- A restart keeps priorities. An interrupted workflow is queued again with the
+  priority it had, not as `HIGH`, and a request that has waited longer than
+  `age_threshold_s` is saved with the priority it was made with.
 - `max_start_wait_s` applies to every workflow type. For a type that sets it, run
   time counts from the first task event or report instead of from the start of its
   block.

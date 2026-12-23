@@ -40,6 +40,7 @@ from .budget import BudgetAllocator
 from .checkpoint import (
     CHECKPOINT_VERSION,
     FINISHED_EXIT_REASONS,
+    ActiveWorkflowRecord,
     archive_checkpoint,
     read_checkpoint,
     serialize_checkpoint,
@@ -240,6 +241,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # again yet, and the restored requests waiting for them.
         self._types_to_add_again: set[str] = set()
         self._awaiting_config: dict[str, list[LaunchRequest]] = {}
+        # Workflows of those types that were running, maybe still are.
+        self._awaiting_resume: list[ActiveWorkflowRecord] = []
 
         # Determine which types start without waiting for a DAG dependency.
         target_types = {d.target for d in spec.dependencies}
@@ -329,6 +332,10 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         if name in self._types_to_add_again:
             # Added before the restart: its requests were restored.
             self._types_to_add_again.discard(name)
+            mine = [rec for rec in self._awaiting_resume if rec.workflow_type == name]
+            self._awaiting_resume = [r for r in self._awaiting_resume if r.workflow_type != name]
+            for rec in mine:
+                self._resume(rec)
             for request in self._awaiting_config.pop(name, []):
                 self.enqueue(request)
         elif wfc.launch_on_start:

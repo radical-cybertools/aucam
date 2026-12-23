@@ -171,16 +171,16 @@ def test_policy_cycle_checkpoints_reach_the_thread_as_text(tmp_path: Path, monke
 # ── M5 ──────────────────────────────────────────────────────────────────────
 
 
-def test_aged_priority_is_kept_in_the_checkpoint_record() -> None:
+def test_a_checkpoint_keeps_the_priority_a_request_was_made_with() -> None:
     q = WorkflowQueue(age_threshold_s=0.0)
     req = LaunchRequest.make("sim", LaunchPriority.NORMAL)
     req.enqueued_at = time.time() - 10
     q.push(req)
     q._apply_aging()
-    [(queued, priority)] = q.entries()
-    assert queued is req and priority is LaunchPriority.HIGH
-    assert _request_record(queued, priority).priority == LaunchPriority.HIGH.value
-    assert _request_record(queued).priority == LaunchPriority.NORMAL.value
+    [queued] = q.candidates()
+    record = _request_record(queued)
+    # Its age is kept, so it ages again after a restart.
+    assert (record.priority, record.enqueued_at) == ("NORMAL", req.enqueued_at)
 
 
 # ── M6 ──────────────────────────────────────────────────────────────────────
