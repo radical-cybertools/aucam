@@ -35,13 +35,13 @@ CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 # ── Workers ───────────────────────────────────────────────────────────────────
 
 
-async def simple_worker(reporter: WorkflowReporter) -> None:
+async def simple_worker(flow, reporter: WorkflowReporter) -> None:
     for i in range(3):
         await asyncio.sleep(0.05)
         await reporter.emit(score=0.8, metrics={"iter": i})
 
 
-async def background_worker() -> None:
+async def background_worker(flow) -> None:
     await asyncio.sleep(0.3)
 
 
@@ -50,7 +50,10 @@ async def background_worker() -> None:
 
 def test_new_field_defaults() -> None:
     wfc = WorkflowConfig(
-        spending_limit={"cpu_hours": 1000.0}, resources={"cpus": 1}, name="w", block=simple_worker
+        spending_limit={"cpu_hours": 1000.0},
+        resources={"cpus": 1},
+        name="w",
+        workflow=simple_worker,
     )
     assert wfc.supports_pause is False
     assert wfc.stale_timeout_s is None
@@ -61,14 +64,14 @@ def test_supports_pause_flag() -> None:
         spending_limit={"cpu_hours": 1000.0},
         resources={"cpus": 1},
         name="w",
-        block=simple_worker,
+        workflow=simple_worker,
         supports_pause=False,
     )
     wfc_yes = WorkflowConfig(
         spending_limit={"cpu_hours": 1000.0},
         resources={"cpus": 1},
         name="w",
-        block=simple_worker,
+        workflow=simple_worker,
         supports_pause=True,
     )
     assert wfc_no.supports_pause is False
@@ -135,7 +138,7 @@ def _run_pause_scenario(supports_pause: bool) -> tuple[int, list[str]]:
                     spending_limit={"cpu_hours": 1000.0},
                     resources={"cpus": 1},
                     name="simple_worker",
-                    block=simple_worker,
+                    workflow=simple_worker,
                     supports_pause=supports_pause,
                     launch_on_start=True,
                     on_completion=_on_done,
@@ -144,7 +147,7 @@ def _run_pause_scenario(supports_pause: bool) -> tuple[int, list[str]]:
                     spending_limit={"cpu_hours": 1000.0},
                     resources={"cpus": 1},
                     name="background_worker",
-                    block=background_worker,
+                    workflow=background_worker,
                     supports_pause=supports_pause,
                     launch_on_start=True,
                 ),
@@ -186,22 +189,22 @@ def test_pause_accepted_when_supports_pause_true(caplog: pytest.LogCaptureFixtur
     )
 
 
-# ── Required spending_limit and resources; resources from task_description ───
+# ── Required and removed fields ─────────────────────────────────────────────
 
 
-async def _noop(reporter) -> None:
+async def _noop(flow, reporter) -> None:
     pass
 
 
 def test_spending_limit_and_resources_are_required():
     with pytest.raises(ValueError, match="spending_limit is required"):
-        WorkflowConfig(name="w", block=_noop, resources={"cpus": 1})
+        WorkflowConfig(name="w", workflow=_noop, resources={"cpus": 1})
     with pytest.raises(ValueError, match="resources is required"):
-        WorkflowConfig(name="w", block=_noop, spending_limit={"cpu_hours": 1.0})
+        WorkflowConfig(name="w", workflow=_noop, spending_limit={"cpu_hours": 1.0})
     with pytest.raises(ValueError, match="no wall_hours"):
         WorkflowConfig(
             name="w",
-            block=_noop,
+            workflow=_noop,
             spending_limit={"cpu_hours": 1.0, "wall_hours": 2.0},
             resources={"cpus": 1},
         )
@@ -211,7 +214,7 @@ def test_declared_spending_is_rejected_with_a_hint():
     with pytest.raises(ValueError, match="declared_spending was removed"):
         WorkflowConfig(
             name="w",
-            block=_noop,
+            workflow=_noop,
             declared_spending={"cpu_hours": 1.0},
             spending_limit={"cpu_hours": 1.0},
             resources={"cpus": 1},
@@ -219,31 +222,29 @@ def test_declared_spending_is_rejected_with_a_hint():
 
 
 @pytest.mark.parametrize(
-    ("td", "expected"),
-    [
-        ({"ranks": 4, "cores_per_rank": 8}, {"cpus": 32.0}),
-        ({"ranks": 2, "cores_per_rank": 4, "gpus_per_rank": 1}, {"cpus": 8.0, "gpus": 2.0}),
-        ({"process_template": {}}, {"cpus": 1.0}),
-        ({"process_templates": [(4, {}), (2, {})], "gpus_per_rank": 1}, {"cpus": 6.0, "gpus": 6.0}),
-    ],
+    "old",
+    [{"launch_cmd": ["./sim"]}, {"env": {"A": "1"}}, {"task_description": {"ranks": 4}}],
 )
-def test_command_line_resources_come_from_task_description(td, expected):
-    wfc = WorkflowConfig(
-        name="cmd", launch_cmd=["./sim"], task_description=td, spending_limit={"cpu_hours": 1.0}
-    )
-    assert wfc.resources == expected
+def test_command_line_fields_are_rejected_with_a_hint(old):
+    kw = {"workflow": _noop, "spending_limit": {"cpu_hours": 1.0}, "resources": {"cpus": 1}}
+    with pytest.raises(ValueError, match="executable_task"):
+        WorkflowConfig(name="w", **kw, **old)
 
 
-def test_resources_override_task_description():
-    """task_description is for the backend; resources is what AuCaM uses.
-    Dragon's process_templates name no CPUs per rank, so 4 ranks × 8 CPUs is
-    only expressible with both."""
-    wfc = WorkflowConfig(
-        name="cmd",
-        launch_cmd=["./sim"],
-        task_description={"process_templates": [(4, {})]},
-        resources={"cpus": 32},
-        spending_limit={"cpu_hours": 1.0},
-    )
-    assert wfc.resources == {"cpus": 32}
-    assert wfc.task_description == {"process_templates": [(4, {})]}
+def test_the_old_name_of_workflow_is_rejected_with_a_hint():
+    with pytest.raises(ValueError, match="use workflow="):
+        WorkflowConfig(
+            name="w", **{"block": _noop}, spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}
+        )
+
+
+def test_a_workflow_must_accept_flow():
+    async def no_flow(reporter) -> None: ...
+
+    async def only_kwargs(**kw) -> None: ...
+
+    for block in (no_flow, only_kwargs):
+        with pytest.raises(ValueError, match="must accept a parameter named flow"):
+            WorkflowConfig(
+                name="w", workflow=block, spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}
+            )

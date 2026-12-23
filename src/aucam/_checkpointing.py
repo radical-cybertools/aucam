@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import subprocess
 import time
 from typing import Any
 
@@ -257,8 +258,9 @@ class CheckpointMixin:
     def _can_adopt(self, rec: ActiveWorkflowRecord) -> bool:
         """Can this workflow, running when AuCaM stopped, still be running now?
 
-        Only a command-line program reporting through a remote DataBackend
-        (Redis, Dragon) can outlive AuCaM and be followed without a task handle.
+        Only a program reporting through a remote DataBackend (Redis, Dragon)
+        can outlive AuCaM and be followed without a task handle, and only its
+        type can say that it does (WorkflowConfig.survives_restart).
         """
         backend = self.spec.data_backend
         try:
@@ -266,14 +268,14 @@ class CheckpointMixin:
         except Exception:
             return False
         return (
-            wfc.launch_cmd is not None
+            wfc.survives_restart
             and backend is not None
             and backend.endpoint() is not None
             and not hasattr(backend, "sync_get_report")
         )
 
     def _adopt(self, rec: ActiveWorkflowRecord) -> None:
-        """Track a still-running command-line workflow by its reports."""
+        """Track a workflow whose program is still running by its reports."""
         req = (
             _request_from_record(rec.request)
             if rec.request is not None
@@ -310,8 +312,7 @@ class CheckpointMixin:
                 if rc == 0:
                     inst.future.set_result(None)
                 else:
-                    self._exit_codes[wf_id] = rc
-                    inst.future.set_exception(RuntimeError(f"program exited with {rc}"))
+                    inst.future.set_exception(subprocess.CalledProcessError(rc, inst.workflow_type))
                 continue
             wfc = self._wf_config(inst.workflow_type)
             timeout = wfc.stale_timeout_s or max(60.0, 3 * self.spec.policy_interval_s)

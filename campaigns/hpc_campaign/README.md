@@ -3,7 +3,7 @@
 The same synthetic campaign as the [demo
 campaign](../demo_campaign/README.md), set up the way a real one runs on
 a cluster: configuration in YAML rather than flags, Dragon as the execution
-engine, telemetry on, a command-line workflow beside the Python ones, and a
+engine, telemetry on, a workflow that runs a separate program beside the Python ones, and a
 SLURM script that submits it. It is the campaign to copy when writing your
 own for HPC, and the one to run first on a new machine to see whether the
 stack works end to end.
@@ -16,7 +16,7 @@ Its science is deliberately fake — the point is the machinery around it.
 |---|---|
 | `sim_worker` | A Python block: synthetic simulation, ~65 % convergence, `n_iters` steps. A run whose score falls below `score_floor` is cancelled. |
 | `sim_worker_b` | Faster and more reliable (~90 %, a third of the steps), so the bandit has something to learn: it comes to prefer this arm. |
-| `cmd_sim_worker` | The same simulation as a **separate program** (`cmd_sim_worker.py`), launched with `launch_cmd` and reporting through `aucam_client` — the path a non-Python code takes (it would call `aucam-report`). |
+| `cmd_sim_worker` | The same simulation as a **separate program** (`cmd_sim_worker.py`), run as an executable task by the block of the same name and reporting through `aucam_client` — the path a non-Python code takes (it would call `aucam-report`). |
 | `analysis_worker` | Triggered by a successful sim through a `WorkflowDependency`. The campaign ends when `goal_analyses` of these have completed. |
 
 ## Run it locally

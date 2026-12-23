@@ -56,13 +56,13 @@ CAMPAIGN_BUDGET = 1e-3  # GPU-hours total
 # ── Workers ───────────────────────────────────────────────────────────────────
 
 
-async def good_worker(reporter: WorkflowReporter) -> None:
+async def good_worker(flow, reporter: WorkflowReporter) -> None:
     for i in range(5):
         await asyncio.sleep(0.05)
         await reporter.emit(score=0.9, metrics={"iter": i})
 
 
-async def bad_worker(reporter: WorkflowReporter) -> None:
+async def bad_worker(flow, reporter: WorkflowReporter) -> None:
     i = 0
     while True:
         await asyncio.sleep(0.05)
@@ -70,7 +70,7 @@ async def bad_worker(reporter: WorkflowReporter) -> None:
         i += 1
 
 
-async def hog_worker(reporter: WorkflowReporter) -> None:
+async def hog_worker(flow, reporter: WorkflowReporter) -> None:
     i = 0
     while True:
         await asyncio.sleep(0.05)
@@ -230,7 +230,7 @@ def test_three_tier_budget_control() -> None:
         workflows=[
             WorkflowConfig(
                 name="good_worker",
-                block=good_worker,
+                workflow=good_worker,
                 spending_limit={"gpu_hours": 3e-4},
                 resources={"cpus": 1, "gpus": 4},
                 launch_on_start=False,
@@ -238,14 +238,14 @@ def test_three_tier_budget_control() -> None:
             ),
             WorkflowConfig(
                 name="bad_worker",
-                block=bad_worker,
+                workflow=bad_worker,
                 spending_limit={"gpu_hours": 3e-4},
                 resources={"cpus": 1, "gpus": 2},
                 launch_on_start=False,
             ),
             WorkflowConfig(
                 name="hog_worker",
-                block=hog_worker,
+                workflow=hog_worker,
                 # Above PER_WF_GPU_LIMIT, so the controller (tier 2) acts first.
                 spending_limit={"gpu_hours": 3.5e-4},
                 resources={"cpus": 1, "gpus": 8},

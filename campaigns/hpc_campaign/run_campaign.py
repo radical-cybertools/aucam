@@ -46,7 +46,7 @@ from config import (
 from controller import ScoreController
 from radical.asyncflow import WorkflowEngine
 from scheduler import make_policy, print_policy_summary
-from workflows import analysis_worker, sim_worker, sim_worker_b
+from workflows import analysis_worker, cmd_sim_worker, sim_worker, sim_worker_b
 
 from aucam import (
     CampaignBudget,
@@ -128,7 +128,7 @@ def build_spec(
     workflows = [
         WorkflowConfig(
             name="sim_worker",
-            block=sim_worker,
+            workflow=sim_worker,
             stale_timeout_s=ccfg.workflows.sim_worker.stale_timeout_s,
             launch_on_start=True,
             on_completion=_on_complete,
@@ -137,7 +137,7 @@ def build_spec(
         ),
         WorkflowConfig(
             name="sim_worker_b",
-            block=sim_worker_b,
+            workflow=sim_worker_b,
             stale_timeout_s=ccfg.workflows.sim_worker_b.stale_timeout_s,
             launch_on_start=True,
             on_completion=_on_complete,
@@ -146,7 +146,7 @@ def build_spec(
         ),
         WorkflowConfig(
             name="analysis_worker",
-            block=analysis_worker,
+            workflow=analysis_worker,
             launch_on_start=False,  # triggered by dependency, not on start
             on_completion=_on_complete,
             spending_limit=ccfg.workflows.analysis_worker.spending_limit,
@@ -167,15 +167,8 @@ def build_spec(
         workflows.append(
             WorkflowConfig(
                 name="cmd_sim_worker",
-                launch_cmd=[sys.executable, str(Path(__file__).parent / "cmd_sim_worker.py")],
-                env={
-                    "DEMO_N_ITERS": str(ccfg.workflows.sim_worker.n_iters),
-                    "DEMO_SLEEP_S": str(ccfg.workflows.sim_worker.iter_sleep_s),
-                    "DEMO_RESPECT_LIMIT": "1" if ccfg.workflows.sim_worker.respect_limit else "0",
-                    "DEMO_RESPECT_RESOURCES": (
-                        "1" if ccfg.workflows.sim_worker.respect_resources else "0"
-                    ),
-                },
+                workflow=cmd_sim_worker,
+                survives_restart=True,  # it ends with reporter.done()
                 stale_timeout_s=ccfg.workflows.sim_worker.stale_timeout_s,
                 launch_on_start=True,
                 on_completion=_on_complete,

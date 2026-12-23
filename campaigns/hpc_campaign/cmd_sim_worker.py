@@ -1,6 +1,6 @@
-"""Command-line workflow for the demo campaign.
+"""The program that cmd_sim_worker runs in the demo campaign.
 
-Launched by the CM via WorkflowConfig(launch_cmd=[sys.executable, __file__]).
+Run as an executable task by the cmd_sim_worker block in workflows.py.
 Reads CM_WORKFLOW_ID / CM_DATA_ENDPOINT / CM_DATA_BACKEND from the environment,
 and its spending limit from CM_SPENDING_LIMIT_CPU_HOURS (set by AuCaM),
 runs a synthetic simulation identical to the in-process sim_worker, and emits

@@ -20,7 +20,7 @@ from aucam import (
 from tests.engine import run_campaign
 
 
-async def work(reporter: WorkflowReporter, context: dict) -> None:
+async def work(flow, reporter: WorkflowReporter, context: dict) -> None:
     await asyncio.sleep(0.1)
     await reporter.emit(score=1.0)
 
@@ -75,7 +75,7 @@ def test_workflows_start_only_within_capacity():
     wfc = WorkflowConfig(
         spending_limit={"cpu_hours": 1000.0},
         name="w",
-        block=work,
+        workflow=work,
         launch_on_start=False,
         resources={"cpus": 2},
     )
@@ -91,7 +91,7 @@ def test_more_than_the_whole_capacity_is_dropped():
         spending_limit={"cpu_hours": 1000.0},
         resources={"cpus": 1},
         name="w",
-        block=work,
+        workflow=work,
         launch_on_start=False,
     )
     out = _run(ctl, {"cpus": 4}, wfc)
@@ -104,7 +104,7 @@ def test_gpus_not_in_capacity_count_as_zero():
         spending_limit={"cpu_hours": 1000.0},
         resources={"cpus": 1},
         name="w",
-        block=work,
+        workflow=work,
         launch_on_start=False,
     )
     out = _run(ctl, {"cpus": 4}, wfc)

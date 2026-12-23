@@ -44,10 +44,14 @@ from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
 from aucam import CampaignBudget, CampaignController, CampaignManager, CampaignSpec, WorkflowConfig
 
 
-async def my_sim(reporter) -> None:
-    for step in range(5):
+async def my_sim(flow, reporter) -> None:
+    @flow.function_task
+    async def step() -> float:
         await asyncio.sleep(0.05)
-        await reporter.emit(score=random.random(), iteration=step)
+        return random.random()
+
+    for i in range(5):
+        await reporter.emit(score=await step(), iteration=i)
 
 
 spec = CampaignSpec(
@@ -58,7 +62,7 @@ spec = CampaignSpec(
     controller=CampaignController(launch=["sim"], goal_type="sim", goal_n=10),
     workflows=[
         WorkflowConfig(
-            name="sim", block=my_sim, spending_limit={"cpu_hours": 0.01}, resources={"cpus": 1}
+            name="sim", workflow=my_sim, spending_limit={"cpu_hours": 0.01}, resources={"cpus": 1}
         )
     ],
     policy_interval_s=0.5,

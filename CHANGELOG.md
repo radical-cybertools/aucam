@@ -6,18 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Added
-
-- `exit_reason="engine_shutdown"`: the engine was shut down under the campaign.
-- `aucam.__version__`.
-- `context["workflow_id"]`: a Python workflow that takes `context` now knows
-  which instance it is, for example to seed each one differently. It replaces
-  any `workflow_id` entry of the launch request's own `context`.
-- A documentation site, with an API reference:
-  https://radical-cybertools.github.io/aucam/. It replaces the Markdown guides
-  in `docs/`.
-- Links and classifiers on the PyPI page.
-
 ### Changed
 
 - **Breaking:** `CampaignManager` takes the AsyncFlow engine, instead of creating
@@ -26,10 +14,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   leaves it running, and you call `await flow.shutdown()`, which also shuts down
   its backends. A signal handler of your own has to be set after the engine is
   created.
-- A command-line workflow can set `resources` next to its `task_description`,
-  and AuCaM uses `resources`. Before, the two had to agree, so a Dragon task
-  with 4 ranks of 8 CPUs could not be described. AuCaM now takes resources from
-  `task_description` only when `resources` is not set.
+- **Breaking:** every workflow is an AsyncFlow block. `WorkflowConfig.block` is
+  now called `workflow`; it is required, and must accept a parameter named `flow`.
+- `max_start_wait_s` applies to every workflow type. For a type that sets it, run
+  time counts from the first task event or report instead of from the start of its
+  block.
+- `WorkflowResult.returncode` of a failed workflow is the `returncode` of the
+  exception that ended it, such as `subprocess.CalledProcessError`, or 1.
+- After a restart, AuCaM follows a program that kept running only if its type has
+  `survives_restart=True`.
+
+### Removed
+
+- **Breaking:** `WorkflowConfig.launch_cmd`, `env` and `task_description`. Run a
+  program from a block, as a `@flow.executable_task`; see "Running a program" in
+  the documentation. The variables that AuCaM set for the program are in
+  `context["cm_env"]`, except `CM_CTX_<KEY>`: pass what the program needs from
+  `context` yourself. `resources` is now always required.
+
+### Added
+
+- `exit_reason="engine_shutdown"`: the engine was shut down under the campaign.
+- `WorkflowConfig.survives_restart`.
+- `aucam.__version__`.
+- `context["workflow_id"]`: a Python workflow that takes `context` now knows
+  which instance it is, for example to seed each one differently. It replaces
+  any `workflow_id` entry of the launch request's own `context`.
+- A documentation site, with an API reference:
+  https://radical-cybertools.github.io/aucam/. It replaces the Markdown guides
+  in `docs/`.
+- Links and classifiers on the PyPI page.
 
 ### Fixed
 

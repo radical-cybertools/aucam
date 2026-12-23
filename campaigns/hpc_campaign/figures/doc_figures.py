@@ -91,7 +91,7 @@ async def _budget_case(cpu_limited: bool) -> dict:
     runs: list[dict] = []
     cpus, step = 2.0, 0.1
 
-    async def sim(reporter: WorkflowReporter) -> None:
+    async def sim(flow, reporter: WorkflowReporter) -> None:
         dur = random.uniform(0.7, 2.5)
         start = time.monotonic()
         while (el := time.monotonic() - start) < dur:
@@ -140,7 +140,7 @@ async def _budget_case(cpu_limited: bool) -> dict:
         workflows=[
             WorkflowConfig(
                 name="sim",
-                block=sim,
+                workflow=sim,
                 spending_limit=cpu_limit(2.5) if cpu_limited else {"gpu_hours": 1.0},
                 resources={"cpus": cpus},
             )
@@ -175,13 +175,13 @@ async def exp_bandit() -> dict:
     t0 = time.monotonic()
     picks: list[dict] = []
 
-    async def good(reporter: WorkflowReporter) -> None:
+    async def good(flow, reporter: WorkflowReporter) -> None:
         await asyncio.sleep(0.35)
         if random.random() < 0.10:
             raise RuntimeError("failed")
         await reporter.emit(score=1.0)
 
-    async def poor(reporter: WorkflowReporter) -> None:
+    async def poor(flow, reporter: WorkflowReporter) -> None:
         await asyncio.sleep(0.35)
         if random.random() < 0.75:
             raise RuntimeError("failed")
@@ -215,7 +215,7 @@ async def exp_bandit() -> dict:
         controller=CampaignController(launch=["good", "poor"]),
         workflows=[
             WorkflowConfig(
-                name=t, block=b, spending_limit=cpu_limit(1.25 * 0.35), resources={"cpus": 1}
+                name=t, workflow=b, spending_limit=cpu_limit(1.25 * 0.35), resources={"cpus": 1}
             )
             for t, b in (("good", good), ("poor", poor))
         ],
@@ -244,7 +244,7 @@ async def exp_runlimit() -> dict:
     runs: list[dict] = []
 
     def make(kind: str):
-        async def wf(reporter: WorkflowReporter, context: dict) -> None:
+        async def wf(flow, reporter: WorkflowReporter, context: dict) -> None:
             lim = context["spending_limit"]["cpu_hours"] * H  # CPU·s
             plan = 1.2 if kind == "steady" else random.uniform(0.6, 3.0)
             t0, used = time.monotonic(), 0.0
@@ -289,7 +289,7 @@ async def exp_runlimit() -> dict:
         workflows=[
             WorkflowConfig(
                 name=k,
-                block=make(k),
+                workflow=make(k),
                 resources={"cpus": cpus},
                 spending_limit=lim,
                 learn=False,  # keep the limit fixed, so every run has the same one

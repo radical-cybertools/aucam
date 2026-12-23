@@ -31,13 +31,13 @@ NAME = "compat"
 H = 3600.0
 
 
-async def sim(reporter, context: dict) -> None:
+async def sim(flow, reporter, context: dict) -> None:
     for i in range(1, 4):
         await asyncio.sleep(0.05)
         await reporter.emit(score=0.2 * i, metrics={"cpu_hours": i / H}, iteration=i)
 
 
-async def post(reporter) -> None:
+async def post(flow, reporter) -> None:
     await asyncio.sleep(0.05)
     await reporter.emit(score=1.0)
 
@@ -80,14 +80,14 @@ def spec(checkpoint_dir: str, controller: CampaignController) -> CampaignSpec:
         workflows=[
             WorkflowConfig(
                 name="sim",
-                block=sim,
+                workflow=sim,
                 launch_on_start=False,
                 spending_limit={"cpu_hours": 10 / H},
                 resources={"cpus": 2},
             ),
             WorkflowConfig(
                 name="post",
-                block=post,
+                workflow=post,
                 launch_on_start=False,
                 spending_limit={"cpu_hours": 1 / H},
                 resources={"cpus": 1},

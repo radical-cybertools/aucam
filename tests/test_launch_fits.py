@@ -29,7 +29,7 @@ H = 3600.0
 def make(cpu_s: float):
     """A workflow that runs 0.1 s and reports cpu_s CPU-seconds."""
 
-    async def wf(reporter: WorkflowReporter) -> None:
+    async def wf(flow, reporter: WorkflowReporter) -> None:
         await asyncio.sleep(0.1)
         await reporter.emit(score=1.0, metrics={"cpu_hours": cpu_s / H})
 
@@ -39,7 +39,7 @@ def make(cpu_s: float):
 def cfg(name: str, cpu_s: float) -> WorkflowConfig:
     return WorkflowConfig(
         name=name,
-        block=make(cpu_s),
+        workflow=make(cpu_s),
         spending_limit={"cpu_hours": cpu_s / H},  # starting limit = its cost
         # Before its only report (at the end), AuCaM counts 0.1 CPU × elapsed,
         # which stays well below the limit even on a slow machine.

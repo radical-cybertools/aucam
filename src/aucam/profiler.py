@@ -9,7 +9,7 @@ memory_percent_avg/peak, duration_s, node_id, and start/end times.
 
 Usage — block function (head node):
 
-    async def sim_worker(reporter, flow=None):
+    async def sim_worker(flow, reporter):
         async with BlockProfiler() as prof:
             result = await actual_work()
         await reporter.emit(
@@ -20,7 +20,7 @@ Usage — block function (head node):
 Usage — function task (Dragon worker node):
 
     @flow.function_task
-    def compute(args):
+    async def compute(args):
         with TaskProfiler() as prof:
             result = heavy_computation(args)
         return {"output": result, "resource_usage": prof.metrics}

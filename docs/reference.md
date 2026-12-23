@@ -41,21 +41,20 @@ Every setting and result field. Classes and methods are in the
 | Field | Default | Meaning |
 |---|---|---|
 | `name` | — | Required |
-| `block` or `launch_cmd` | — | Required: a Python function, or a command line |
+| `workflow` | — | Required: the [workflow itself](workflows.md#writing-a-workflow), an async function that takes `flow` |
 | `spending_limit` | — | Required: what one workflow may spend, at first |
-| `resources` | — | Required: CPUs / GPUs one workflow holds, at first. A command-line workflow without it gets one CPU per process of its `task_description` |
-| `task_description` | `{}` | Command line only: the task's options for the RHAPSODY backend, passed unchanged |
-| `env` | `{}` | Command line only: extra environment variables |
+| `resources` | — | Required: CPUs / GPUs one workflow holds, at first |
 | `learn` | `True` | `False` keeps `spending_limit` and `resources` fixed |
 | `budget_floor` | `{}` | Drop launches whose limit is below this |
 | `launch_on_start` | `True` | Queue one request when the campaign starts |
 | `max_running` | `None` | Most workflows of this type at once. `None`: `max_concurrency_per_workflow` |
 | `max_wall_time_s` | `None` | Cancel a workflow that runs longer |
-| `max_start_wait_s` | `None` | Cancel a command-line workflow that has not started in time |
+| `max_start_wait_s` | `None` | Cancel a workflow whose first task has not started in time. Needs telemetry or an early report: without either, AuCaM cannot tell that it started |
 | `stale_timeout_s` | `None` | Cancel a workflow that stops reporting, after its first report |
 | `cancel_grace_s` | spec's | Seconds to save and exit after CANCEL |
 | `supports_pause` | `False` | The workflow handles PAUSE and RESUME |
 | `pause_timeout_s` | `None` | Cancel a workflow that does not react to PAUSE in time |
+| `survives_restart` | `False` | Its program may outlive AuCaM: [follow it](running.md#checkpoint-and-restart) after a restart |
 | `on_completion` | `None` | Plain function called with each `WorkflowResult`, for side effects |
 
 ## WorkflowResult
@@ -63,7 +62,7 @@ Every setting and result field. Classes and methods are in the
 | Field | Meaning |
 |---|---|
 | `workflow_id`, `workflow_type` | Which workflow |
-| `returncode` | 0 completed, −1 cancelled, anything else failed |
+| `returncode` | 0 completed, −1 cancelled, anything else failed: the `returncode` of the exception that ended the workflow, or 1 |
 | `wall_time_s` | Time since launch |
 | `final_score`, `final_metrics` | From the last report |
 | `spent`, `spending_limit`, `resources` | What it was charged, and what it was given |

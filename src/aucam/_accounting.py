@@ -254,10 +254,19 @@ class AccountingMixin:
                     )
             return
 
-        if not res or not tag:
+        if not tag:
             return
         wf_id = self._wf_tags.get(tag)
         if wf_id is None:
+            return
+
+        # One of its tasks runs, so it does.  Not a block starting, nor AuCaM's
+        # own event for the launch (task_id == wf_id): both come before the work.
+        if etype == "TaskStarted" and task_uid != wf_id and not str(task_uid).startswith("block."):
+            started = self._active.get(wf_id)
+            if started is not None:
+                started.mark_running(getattr(event, "event_time", None), source="a task event")
+        if not res:
             return
 
         if etype == "TaskCreated":
@@ -266,9 +275,6 @@ class AccountingMixin:
 
         if etype == "TaskStarted":
             self._task_level.add(wf_id)
-            started = self._active.get(wf_id)
-            if started is not None:
-                started.mark_running(getattr(event, "event_time", None), source="a task event")
             if task_uid:
                 self._active_tasks[task_uid] = {
                     "wf_id": wf_id,

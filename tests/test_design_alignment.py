@@ -56,7 +56,7 @@ def _spec(name, controller, workflows, **kw) -> CampaignSpec:
     )
 
 
-async def sleeper(reporter) -> None:
+async def sleeper(flow, reporter) -> None:
     await reporter.emit(score=0.0)
     await asyncio.sleep(30)
 
@@ -70,7 +70,7 @@ def test_signal_shuts_campaign_down_gracefully(tmp_path) -> None:
         CampaignController(),
         [
             WorkflowConfig(
-                spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, name="s", block=sleeper
+                spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, name="s", workflow=sleeper
             )
         ],
         checkpoint_dir=str(tmp_path),
@@ -96,7 +96,7 @@ def test_signal_shuts_campaign_down_gracefully(tmp_path) -> None:
 running = {"n": 0, "max": 0}
 
 
-async def counted(reporter) -> None:
+async def counted(flow, reporter) -> None:
     running["n"] += 1
     running["max"] = max(running["max"], running["n"])
     try:
@@ -137,7 +137,7 @@ def test_per_type_cap_enforced(priority) -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="c",
-                block=counted,
+                workflow=counted,
                 launch_on_start=False,
             )
         ],
@@ -153,7 +153,7 @@ def test_per_type_cap_enforced(priority) -> None:
 # ── 3. no duplicate initial requests after restore ───────────────────────────
 
 
-async def quick(reporter) -> None:
+async def quick(flow, reporter) -> None:
     await asyncio.sleep(0.1)
 
 
@@ -187,7 +187,10 @@ def test_restore_does_not_duplicate_initial_requests(tmp_path) -> None:
         ctl,
         [
             WorkflowConfig(
-                spending_limit={"cpu_hours": 1000.0}, resources={"cpus": 1}, name="q", block=quick
+                spending_limit={"cpu_hours": 1000.0},
+                resources={"cpus": 1},
+                name="q",
+                workflow=quick,
             )
         ],
         checkpoint_dir=str(tmp_path),
@@ -215,7 +218,7 @@ def test_goal_reached_when_goals_satisfied() -> None:
         GoalCtl(),
         [
             WorkflowConfig(
-                spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, name="s", block=sleeper
+                spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, name="s", workflow=sleeper
             )
         ],
     )
@@ -244,7 +247,7 @@ def test_budget_observation_is_campaign_ledger() -> None:
         spy,
         [
             WorkflowConfig(
-                spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, name="s", block=sleeper
+                spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, name="s", workflow=sleeper
             )
         ],
         budget=CampaignBudget(
@@ -274,7 +277,7 @@ class RemoteLikeBackend:
         return getattr(self._b, name)
 
 
-async def emit_and_exit(reporter) -> None:
+async def emit_and_exit(flow, reporter) -> None:
     await reporter.emit(score={"energy": -8.5}, metrics={"cpu_hours": 0.01})
 
 
@@ -298,7 +301,7 @@ def test_final_report_read_for_remote_backend() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="e",
-                block=emit_and_exit,
+                workflow=emit_and_exit,
             )
         ],
         data_backend=RemoteLikeBackend(),
@@ -353,7 +356,7 @@ def test_run_returns_outcome_and_runs_again() -> None:
                     spending_limit={"cpu_hours": 1000.0},
                     resources={"cpus": 1},
                     name="s",
-                    block=sleeper,
+                    workflow=sleeper,
                 )
             ],
         )
@@ -377,7 +380,7 @@ def test_run_returns_outcome_and_runs_again() -> None:
                             spending_limit={"cpu_hours": 1000.0},
                             resources={"cpus": 1},
                             name="s",
-                            block=sleeper,
+                            workflow=sleeper,
                         )
                     ],
                 )
@@ -402,7 +405,7 @@ def test_removed_manager_settings() -> None:
         with pytest.raises(TypeError):
             CampaignManager(MagicMock(), **{kw: "x"})
     wfc = WorkflowConfig(
-        spending_limit={"cpu_hours": 1000.0}, resources={"cpus": 1}, name="w", block=sleeper
+        spending_limit={"cpu_hours": 1000.0}, resources={"cpus": 1}, name="w", workflow=sleeper
     )
     assert not hasattr(wfc, "metrics_cls") and not hasattr(wfc, "score_directions")
 
@@ -415,7 +418,7 @@ def test_policy_instance_reused_across_runs() -> None:
 
     shared = BanditSchedulingPolicy()
 
-    async def quick(reporter) -> None:
+    async def quick(flow, reporter) -> None:
         await reporter.emit(score=1.0)
 
     pulls = []
@@ -428,7 +431,7 @@ def test_policy_instance_reused_across_runs() -> None:
                     spending_limit={"cpu_hours": 1000.0},
                     resources={"cpus": 1},
                     name="q",
-                    block=quick,
+                    workflow=quick,
                 )
             ],
             scheduling_policy=shared,

@@ -2817,8 +2817,7 @@
   ],
   "field_order": [
    "name",
-   "block",
-   "launch_cmd",
+   "workflow",
    "spending_limit",
    "budget_floor",
    "resources",
@@ -2830,17 +2829,13 @@
    "max_running",
    "max_wall_time_s",
    "stale_timeout_s",
-   "env",
-   "task_description",
    "on_completion",
-   "max_start_wait_s"
+   "max_start_wait_s",
+   "survives_restart"
   ],
   "fields": {
-   "block": "None",
    "budget_floor": "{}",
    "cancel_grace_s": "None",
-   "env": "{}",
-   "launch_cmd": "None",
    "launch_on_start": "True",
    "learn": "True",
    "max_running": "None",
@@ -2853,7 +2848,8 @@
    "spending_limit": "{}",
    "stale_timeout_s": "None",
    "supports_pause": "False",
-   "task_description": "{}"
+   "survives_restart": "False",
+   "workflow": "<required>"
   },
   "kind": "class",
   "methods": {

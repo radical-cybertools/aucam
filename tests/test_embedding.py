@@ -36,7 +36,7 @@ def _spec(ctl, block, **kw) -> CampaignSpec:
                 spending_limit={"cpu_hours": 1.0},
                 resources={"cpus": 1},
                 name="w",
-                block=block,
+                workflow=block,
                 launch_on_start=kw.pop("launch_on_start", True),
             )
         ],
@@ -51,7 +51,7 @@ def _run(spec):
     return asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
 
-async def sleeper(reporter) -> None:
+async def sleeper(flow, reporter) -> None:
     await reporter.emit(score=0.0)
     await asyncio.sleep(30)
 
@@ -71,20 +71,20 @@ def test_host_signal_handler_survives_run() -> None:
     assert still_installed
 
 
-async def reports_m(reporter) -> None:
+async def reports_m(flow, reporter) -> None:
     await reporter.emit(score=0.0, metrics={"m": 5.0})
 
 
-async def reports_m_then_fails(reporter) -> None:
+async def reports_m_then_fails(flow, reporter) -> None:
     await reporter.emit(score=0.0, metrics={"m": 5.0})
     raise RuntimeError("workflow failed")
 
 
-async def reports_score(reporter) -> None:
+async def reports_score(flow, reporter) -> None:
     await reporter.emit(score=0.9)
 
 
-async def no_metrics(reporter) -> None:
+async def no_metrics(flow, reporter) -> None:
     await reporter.emit(score=0.0)
 
 
@@ -121,7 +121,7 @@ def test_goal_met_by_restored_metric_range(tmp_path) -> None:
     assert _run(spec).exit_reason == "goals_satisfied"
 
 
-async def reports_big_int_then_m(reporter) -> None:
+async def reports_big_int_then_m(flow, reporter) -> None:
     """A value that cannot be a float comes first: it must not stop "m" being
     recorded, nor the rest of the completion handling."""
     await reporter.emit(score=0.0, metrics={"big": 10**400, "m": 5.0})
@@ -217,7 +217,7 @@ def test_process_signal_handlers_are_put_back(install) -> None:
     assert after == [host] * len(SIGNALS)
 
 
-async def signals_then_finishes(reporter) -> None:
+async def signals_then_finishes(flow, reporter) -> None:
     for sig in SIGNALS:
         os.kill(os.getpid(), sig)
         await asyncio.sleep(0.1)
@@ -236,7 +236,7 @@ def test_signal_during_a_run_reaches_the_host() -> None:
     assert out.completed == {"w": 1}
 
 
-async def sends_sigterm(reporter) -> None:
+async def sends_sigterm(flow, reporter) -> None:
     os.kill(os.getpid(), signal.SIGTERM)
     await asyncio.sleep(30)
 
@@ -270,7 +270,7 @@ def test_a_signal_that_shuts_the_engine_down_ends_the_campaign() -> None:
 # ── what a goal reads: per-workflow best, source, workflow types, count ─────
 
 
-async def reports_peak_then_drops(reporter) -> None:
+async def reports_peak_then_drops(flow, reporter) -> None:
     """A peak a later report lost still counts: the final report says 0."""
     await reporter.emit(score=0.0, metrics={"m": 9.0})
     await asyncio.sleep(0.4)  # long enough for a policy cycle to read it

@@ -21,7 +21,7 @@ from aucam import (  # noqa: E402
     CampaignSpec,
     WorkflowConfig,
 )
-from tests.engine import run_campaign  # noqa: E402
+from tests.engine import program, run_campaign  # noqa: E402
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -49,7 +49,7 @@ def test_task_level_accounting_charges_requested_resources() -> None:
         workflows=[
             WorkflowConfig(
                 name="gpu",
-                block=gpu_workflow,
+                workflow=gpu_workflow,
                 # deliberately too many GPUs: task-level accounting must win over
                 # resources × run time
                 spending_limit={"gpu_hours": 100.0},
@@ -57,8 +57,11 @@ def test_task_level_accounting_charges_requested_resources() -> None:
             ),
             WorkflowConfig(
                 name="cmd",
-                launch_cmd=[sys.executable, "-c", f"import time; time.sleep({SLEEP_S})"],
-                task_description={"ranks": 1, "cores_per_rank": 4},  # also its resources
+                workflow=program(
+                    *(sys.executable, "-c", f"import time; time.sleep({SLEEP_S})"),
+                    task_description={"ranks": 1, "cores_per_rank": 4},
+                ),
+                resources={"cpus": 4},
                 spending_limit={"cpu_hours": 100.0},
             ),
         ],
@@ -94,7 +97,7 @@ def test_task_counts_reach_the_controller() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="gpu",
-                block=gpu_workflow,
+                workflow=gpu_workflow,
             )
         ],
         policy_interval_s=0.05,

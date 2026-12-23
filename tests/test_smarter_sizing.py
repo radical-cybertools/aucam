@@ -132,7 +132,7 @@ def test_resources_use_learned_peak_use():
     assert alloc.resources["cpus"] == 3  # ceil(2.4 × 1.25)
 
 
-async def worker(reporter: WorkflowReporter, context: dict) -> None:
+async def worker(flow, reporter: WorkflowReporter, context: dict) -> None:
     await asyncio.sleep(0.03)
     await reporter.emit(score=1.0, metrics={"cpus_in_use": 3})
 
@@ -165,7 +165,7 @@ def test_campaign_learns_resource_size_from_reports():
             WorkflowConfig(
                 spending_limit={"cpu_hours": 1000.0},
                 name="sim",
-                block=worker,
+                workflow=worker,
                 resources={"cpus": 16},
             )
         ],

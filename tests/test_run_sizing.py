@@ -20,7 +20,7 @@ from aucam import (
     WorkflowConfig,
     WorkflowReporter,
 )
-from tests.engine import run_campaign
+from tests.engine import program, run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -98,13 +98,13 @@ def _run(workflows, requests, spending=None):
 def test_python_workflow_receives_its_resources() -> None:
     seen: list = []
 
-    async def reads(context: dict) -> None:
+    async def reads(flow, context: dict) -> None:
         seen.append(context.get("resources"))
 
     wf = WorkflowConfig(
         spending_limit={"cpu_hours": 1000.0},
         name="reads",
-        block=reads,
+        workflow=reads,
         launch_on_start=False,
         resources={"cpus": 8},
     )
@@ -113,7 +113,7 @@ def test_python_workflow_receives_its_resources() -> None:
     assert ctl.results[0].resources == {"cpus": 4.0, "gpus": 1.0}
 
 
-def test_command_line_workflow_receives_its_resources(tmp_path) -> None:
+def test_program_receives_its_resources(tmp_path) -> None:
     out = tmp_path / "env.json"
     script = (
         "import json, os, sys; "
@@ -124,7 +124,7 @@ def test_command_line_workflow_receives_its_resources(tmp_path) -> None:
         spending_limit={"cpu_hours": 1000.0},
         name="prog",
         launch_on_start=False,
-        launch_cmd=[sys.executable, "-c", script, str(out)],
+        workflow=program(sys.executable, "-c", script, str(out)),
         resources={"cpus": 16, "gpus": 2},
     )
     _run([wf], [LaunchRequest.make("prog", LaunchPriority.NORMAL)])
@@ -133,7 +133,7 @@ def test_command_line_workflow_receives_its_resources(tmp_path) -> None:
 
 
 def test_run_using_more_resources_is_cancelled() -> None:
-    async def greedy(reporter: WorkflowReporter) -> None:
+    async def greedy(flow, reporter: WorkflowReporter) -> None:
         for step in range(40):
             await asyncio.sleep(0.05)
             await reporter.emit(score=1.0, iteration=step, metrics={"cpus_in_use": 12})
@@ -141,7 +141,7 @@ def test_run_using_more_resources_is_cancelled() -> None:
     wf = WorkflowConfig(
         spending_limit={"cpu_hours": 1000.0},
         name="greedy",
-        block=greedy,
+        workflow=greedy,
         launch_on_start=False,
         resources={"cpus": 8},
     )
@@ -152,14 +152,14 @@ def test_run_using_more_resources_is_cancelled() -> None:
 
 
 def test_request_that_does_not_fit_is_dropped() -> None:
-    async def quick() -> None:
+    async def quick(flow) -> None:
         await asyncio.sleep(0.05)
 
     wf = WorkflowConfig(
         spending_limit={"cpu_hours": 1000.0},
         resources={"cpus": 1},
         name="quick",
-        block=quick,
+        workflow=quick,
         launch_on_start=False,
     )
     ctl, out = _run(

@@ -161,7 +161,7 @@ def _spec(blocks: dict, budget_kw: dict | None = None) -> tuple[CampaignSpec, Ru
         workflows=[
             WorkflowConfig(
                 name=name,
-                block=fn,
+                workflow=fn,
                 launch_on_start=False,
                 spending_limit={"cpu_hours": 1.0},
                 resources={"cpus": 1},
@@ -174,12 +174,12 @@ def _spec(blocks: dict, budget_kw: dict | None = None) -> tuple[CampaignSpec, Ru
     return spec, ctl
 
 
-async def _good(reporter) -> None:
+async def _good(flow, reporter) -> None:
     await reporter.emit(score=1.0)
     await asyncio.sleep(0.5)
 
 
-async def _bad_live(reporter) -> None:
+async def _bad_live(flow, reporter) -> None:
     # Live reports AuCaM reads every policy cycle.
     await reporter.emit(score=1.0, metrics={"cpu_seconds": "n/a", "node_id": 42})
     await asyncio.sleep(0.3)
@@ -187,7 +187,7 @@ async def _bad_live(reporter) -> None:
     await asyncio.sleep(0.3)
 
 
-async def _bad_final(reporter) -> None:
+async def _bad_final(flow, reporter) -> None:
     # Final report: read when the workflow is charged.
     await reporter.emit(score=3.0, metrics={"cpu_hours": "1.5h"})
 

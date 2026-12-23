@@ -143,7 +143,6 @@ class FinishMixin:
         wf_id = inst.wf_id
         steps: list[tuple[str, Callable[[], Any]]] = [
             ("active", lambda: self._active.pop(wf_id, None)),
-            ("exit_codes", lambda: self._exit_codes.pop(wf_id, None)),
         ]
         if not progress.get("charged"):
             # Release the run's hold and charge what it was given × run time.
@@ -213,11 +212,12 @@ class FinishMixin:
                     fut.exception(),
                 )
         elif fut.exception() is not None:
-            # A command-line workflow reports its program's exit code; a
-            # signal (negative code) maps to the shell convention 128 + N so
-            # that -1 keeps meaning "cancelled".
-            code = self._exit_codes.get(_inst.wf_id)
-            if code is None or code == 0:
+            # An exception with a returncode (subprocess.CalledProcessError)
+            # says how the workflow's program exited; a signal (negative code)
+            # maps to the shell convention 128 + N so that -1 keeps meaning
+            # "cancelled".
+            code = getattr(fut.exception(), "returncode", None)
+            if not isinstance(code, int) or code == 0:
                 rc = 1
             else:
                 rc = 128 - code if code < 0 else code
@@ -295,7 +295,6 @@ class FinishMixin:
         self._completion_event.set()
 
         self._active.pop(_inst.wf_id, None)
-        self._exit_codes.pop(_inst.wf_id, None)
         # Forget this workflow's tasks; end events may never arrive after a cancel.
         for uid in [u for u, (w, _s) in self._task_states.items() if w == _inst.wf_id]:
             del self._task_states[uid]

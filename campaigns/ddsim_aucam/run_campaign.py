@@ -128,7 +128,7 @@ def build_spec(
         workflows=[
             WorkflowConfig(
                 name="miniapps_fast",
-                block=fast_worker,
+                workflow=fast_worker,
                 stale_timeout_s=stale,
                 launch_on_start=True,
                 on_completion=_on_complete,
@@ -137,7 +137,7 @@ def build_spec(
             ),
             WorkflowConfig(
                 name="miniapps_slow",
-                block=slow_worker,
+                workflow=slow_worker,
                 # slow arm gets proportionally more time before stale-cancel
                 stale_timeout_s=stale * ccfg.workflows.slow_step_multiplier,
                 launch_on_start=True,

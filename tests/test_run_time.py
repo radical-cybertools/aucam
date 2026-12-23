@@ -1,6 +1,6 @@
 """Run time vs. launch time (B7), monotonic durations (M4), telemetry split (B8).
 
-B7 — resources × time was charged from launch, so a command-line workflow
+B7 — resources × time was charged from launch, so a workflow
      was charged (and could hit its limit or max_wall_time_s) while its task
      still waited in the backend's queue.  The clock still starts at the
      launch -- charging too much beats charging nothing, which would let a
@@ -50,7 +50,7 @@ def test_the_launch_is_charged_until_something_says_otherwise() -> None:
 
 
 def test_python_block_runs_from_its_start() -> None:
-    # A Python block runs inside AuCaM, so its start is known exactly.
+    # A block runs inside AuCaM, so its start is known exactly.
     inst = _inst()
     time.sleep(0.05)  # waiting to be scheduled
     inst.mark_block_started()
@@ -59,7 +59,7 @@ def test_python_block_runs_from_its_start() -> None:
     assert inst.run_start_known  # so a later report cannot move it
 
 
-def test_a_queued_command_line_workflow_is_charged_then_corrected() -> None:
+def test_a_workflow_whose_task_is_queued_is_charged_then_corrected() -> None:
     inst = _inst(started_at=time.time() - 10)
     inst.awaits_real_start = True
     inst.mark_block_started()  # the block only submitted the task
@@ -163,9 +163,11 @@ def test_gpu_needs_a_known_node_cpu_does_not() -> None:
 def _wfc(**kwargs):
     from aucam import WorkflowConfig
 
+    async def work(flow) -> None: ...
+
     return WorkflowConfig(
         name="w",
-        launch_cmd=["true"],
+        workflow=work,
         resources={"cpus": 1},
         spending_limit={"cpu_hours": 1.0},
         **kwargs,
@@ -189,7 +191,7 @@ def test_a_workflow_that_never_started_is_cancelled_after_its_wait() -> None:
     # whose task is still queued; the stale check needs a first report.  Only
     # max_start_wait_s can end it, and it counts from the launch.
     inst = _inst(started_at=time.time() - 120)
-    inst.awaits_real_start = True  # a command-line workflow awaiting its task
+    inst.awaits_real_start = True  # its type sets max_start_wait_s
     assert not inst.run_start_known  # nothing has said it started
     assert inst.launch_seconds() >= 119  # and it has been held for two minutes
 

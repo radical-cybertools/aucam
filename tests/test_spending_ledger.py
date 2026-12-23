@@ -15,7 +15,7 @@ from tests.engine import run_campaign
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
 
-async def quick_job() -> None:
+async def quick_job(flow) -> None:
     await asyncio.sleep(0.05)
 
 
@@ -32,7 +32,7 @@ def _spec(name: str, limit_cpu_h: float) -> CampaignSpec:
         workflows=[
             WorkflowConfig(
                 name="job",
-                block=quick_job,
+                workflow=quick_job,
                 # 1 CPU, reporting nothing: charged 1 CPU × run time (~1.4e-5 per 0.05 s)
                 spending_limit={"cpu_hours": 1.0},
                 resources={"cpus": 1},

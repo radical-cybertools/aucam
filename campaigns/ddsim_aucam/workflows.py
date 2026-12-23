@@ -159,7 +159,7 @@ def make_miniapps_worker(
     """
 
     async def miniapps_worker(
-        reporter: WorkflowReporter, flow=None, context: dict | None = None
+        flow, reporter: WorkflowReporter, context: dict | None = None
     ) -> None:
         cpus = float((context or {}).get("resources", {}).get("cpus", 1.0))
         root = _ddsim_root()

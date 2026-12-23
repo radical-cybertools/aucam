@@ -31,17 +31,17 @@ CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 # ── Dummy workflows ──────────────────────────────────────────────────────────
 
 
-async def fast_job() -> str:
+async def fast_job(flow) -> str:
     await asyncio.sleep(0.1)
     return "fast_done"
 
 
-async def slow_job() -> str:
+async def slow_job(flow) -> str:
     await asyncio.sleep(0.3)
     return "slow_done"
 
 
-async def follow_up() -> str:
+async def follow_up(flow) -> str:
     await asyncio.sleep(0.05)
     return "follow_up_done"
 
@@ -110,7 +110,7 @@ async def _run_dummy_campaign() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="fast_job",
-                block=fast_job,
+                workflow=fast_job,
                 launch_on_start=True,
                 on_completion=_on_fast_done,
             ),
@@ -118,7 +118,7 @@ async def _run_dummy_campaign() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="slow_job",
-                block=slow_job,
+                workflow=slow_job,
                 launch_on_start=True,
                 on_completion=_on_slow_done,
             ),
@@ -126,7 +126,7 @@ async def _run_dummy_campaign() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="follow_up",
-                block=follow_up,
+                workflow=follow_up,
                 launch_on_start=False,
                 on_completion=_on_follow_done,
             ),
@@ -164,7 +164,7 @@ async def _run_sequential_campaign() -> None:
     launch_times: list[float] = []
     completed_count = 0
 
-    async def timed_job() -> str:
+    async def timed_job(flow) -> str:
         launch_times.append(time.monotonic())
         await asyncio.sleep(0.15)
         return "done"
@@ -205,7 +205,7 @@ async def _run_sequential_campaign() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="timed_job",
-                block=timed_job,
+                workflow=timed_job,
                 launch_on_start=True,
                 on_completion=_count,
             ),

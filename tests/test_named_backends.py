@@ -36,7 +36,7 @@ def _spec(*workflows: WorkflowConfig, name: str = "routes") -> CampaignSpec:
 
 def _wf(name: str, block, **kw) -> WorkflowConfig:
     return WorkflowConfig(
-        name=name, block=block, spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, **kw
+        name=name, workflow=block, spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, **kw
     )
 
 
@@ -194,3 +194,25 @@ def test_aucam_itself_never_creates_or_shuts_down_an_engine() -> None:
                 or n.startswith(("radical.asyncflow", "rhapsody.backends.execution"))
             ]
     assert found == []
+
+
+@pytest.mark.parametrize("waits", [False, True])
+def test_max_start_wait_s_ends_only_a_workflow_whose_task_has_not_started(waits) -> None:
+    """The block starts at once either way; it is its task that may wait."""
+    pytest.importorskip("opentelemetry.sdk")  # aucam[telemetry]
+
+    async def run(flow):
+        @flow.function_task
+        async def work(*after) -> None:
+            await asyncio.sleep(1.0)
+
+        first = [work()] if waits else []
+
+        async def block(flow) -> None:
+            await work(*first)  # with first: waits for it, 1 s, before it starts
+
+        spec = _spec(_wf("w", block, max_start_wait_s=0.4))
+        return await CampaignManager(flow, enable_telemetry=True).run(spec)
+
+    out = _on_engine(run)
+    assert (out.cancelled if waits else out.completed) == {"w": 1}

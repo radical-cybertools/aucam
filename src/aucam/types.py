@@ -39,8 +39,9 @@ class LaunchPriority(StrEnum):
 class WorkflowResult:
     workflow_id: str
     workflow_type: str
-    # 0 completed, -1 cancelled; a failure gives the launch_cmd program's exit
-    # code (128 + N if killed by signal N) or 1 (Python workflow, or no code).
+    # 0 completed, -1 cancelled; a failure gives the ``returncode`` of the
+    # exception that ended the workflow (as subprocess.CalledProcessError has;
+    # 128 + N for a program killed by signal N), or 1 if it has none.
     returncode: int
     wall_time_s: float
     # Last metrics snapshot the workflow emitted before finishing.

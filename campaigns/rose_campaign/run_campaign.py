@@ -85,7 +85,7 @@ def build_spec(
             types.append(
                 WorkflowConfig(
                     name=arm_type(t.name, strategy),
-                    block=make_learner(ccfg, t, strategy),
+                    workflow=make_learner(ccfg, t, strategy),
                     # The controller launches every slice, with its size
                     # and the data it continues from.
                     launch_on_start=False,
@@ -108,7 +108,7 @@ def build_spec(
         types.append(
             WorkflowConfig(
                 name=validate_type(t.name),
-                block=make_validator(ccfg, t),
+                workflow=make_validator(ccfg, t),
                 launch_on_start=False,
                 resources=wcfg.validator_resources,
                 spending_limit=wcfg.validator_spending_limit,

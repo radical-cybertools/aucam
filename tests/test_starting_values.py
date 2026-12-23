@@ -29,7 +29,7 @@ H = 3600.0
 def worker(need_cpu_s: float, cpus_in_use: float | None = None):
     """Spends `need_cpu_s` in 10 steps, reporting a running total."""
 
-    async def wf(reporter: WorkflowReporter) -> None:
+    async def wf(flow, reporter: WorkflowReporter) -> None:
         for i in range(1, 11):
             await asyncio.sleep(0.02)
             metrics = {"cpu_hours": need_cpu_s * i / 10 / H}
@@ -86,7 +86,7 @@ def test_starting_limit_then_learned():
     wfc = WorkflowConfig(
         resources={"cpus": 1},
         name="sim",
-        block=worker(2.0),
+        workflow=worker(2.0),
         launch_on_start=False,
         spending_limit={"cpu_hours": 3.0 / H},
     )
@@ -100,7 +100,7 @@ def test_explicit_starting_value_is_used_as_given():
     wfc = WorkflowConfig(
         resources={"cpus": 1},
         name="sim",
-        block=worker(2.0),
+        workflow=worker(2.0),
         launch_on_start=False,
         spending_limit={"cpu_hours": 2.2 / H},
     )
@@ -112,7 +112,7 @@ def test_the_request_s_own_amount_wins():
     wfc = WorkflowConfig(
         resources={"cpus": 1},
         name="sim",
-        block=worker(2.0),
+        workflow=worker(2.0),
         launch_on_start=False,
         spending_limit={"cpu_hours": 2.2 / H},
     )
@@ -125,7 +125,7 @@ def test_limit_raised_after_cancels_until_it_fits(tmp_path: Path):
     wfc = WorkflowConfig(
         resources={"cpus": 1},
         name="sim",
-        block=worker(5.0),
+        workflow=worker(5.0),
         launch_on_start=False,
         spending_limit={"cpu_hours": 2.0 / H},
     )
@@ -145,7 +145,7 @@ def test_resources_raised_after_overuse():
     wfc = WorkflowConfig(
         spending_limit={"cpu_hours": 1000.0},
         name="sim",
-        block=worker(1.0, cpus_in_use=3),
+        workflow=worker(1.0, cpus_in_use=3),
         launch_on_start=False,
         resources={"cpus": 2},
     )
@@ -162,7 +162,7 @@ def test_fixed_amount_is_not_learned():
     wfc = WorkflowConfig(
         resources={"cpus": 1},
         name="sim",
-        block=worker(2.0),
+        workflow=worker(2.0),
         launch_on_start=False,
         spending_limit={"cpu_hours": 3.0 / H},
         learn=False,
@@ -176,7 +176,7 @@ def test_fixed_amount_is_not_raised_after_a_cancel():
     wfc = WorkflowConfig(
         resources={"cpus": 1},
         name="sim",
-        block=worker(5.0),
+        workflow=worker(5.0),
         launch_on_start=False,
         spending_limit={"cpu_hours": 2.0 / H},
         learn=False,

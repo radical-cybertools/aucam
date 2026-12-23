@@ -64,7 +64,7 @@ class FinishTruncated(CampaignController):
 
 
 def _wf(name: str, steps: int) -> WorkflowConfig:
-    async def block(reporter: WorkflowReporter) -> None:
+    async def block(flow, reporter: WorkflowReporter) -> None:
         for i in range(steps):
             await reporter.emit(score=1.0, iteration=i)
             await asyncio.sleep(0.05)
@@ -72,7 +72,7 @@ def _wf(name: str, steps: int) -> WorkflowConfig:
     return WorkflowConfig(
         spending_limit={"cpu_hours": 1000.0},
         name=name,
-        block=block,
+        workflow=block,
         launch_on_start=False,
         resources={"cpus": 2},
     )

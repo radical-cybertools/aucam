@@ -61,12 +61,12 @@ def test_request_record_roundtrip_keeps_amounts():
     assert again.active[0].request.spending_limit == {"cpu_hours": 2.0}
 
 
-async def sim(reporter: WorkflowReporter) -> None:
+async def sim(flow, reporter: WorkflowReporter) -> None:
     await asyncio.sleep(0.03)
     await reporter.emit(score=1.0)
 
 
-async def analysis(reporter: WorkflowReporter) -> None:
+async def analysis(flow, reporter: WorkflowReporter) -> None:
     await asyncio.sleep(0.02)
     await reporter.emit(score=1.0)
 
@@ -129,14 +129,14 @@ def test_held_requests_and_triggers_are_restored(tmp_path: Path):
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="sim",
-                block=sim,
+                workflow=sim,
                 launch_on_start=False,
             ),
             WorkflowConfig(
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="analysis",
-                block=analysis,
+                workflow=analysis,
                 launch_on_start=False,
             ),
         ],

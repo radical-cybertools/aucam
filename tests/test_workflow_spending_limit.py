@@ -17,7 +17,7 @@ from aucam import (
     WorkflowConfig,
     WorkflowReporter,
 )
-from tests.engine import run_campaign
+from tests.engine import program, run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -69,7 +69,7 @@ def _run(workflows, requests, spending=None):
     return ctl, out
 
 
-async def spender(reporter: WorkflowReporter) -> None:
+async def spender(flow, reporter: WorkflowReporter) -> None:
     """Reports a running total of 0.1 CPU-hours per step, for 10 steps."""
     for step in range(1, 11):
         await asyncio.sleep(0.05)
@@ -84,7 +84,7 @@ def test_run_over_its_limit_is_cancelled() -> None:
     wf = WorkflowConfig(
         resources={"cpus": 1},
         name="spender",
-        block=spender,
+        workflow=spender,
         launch_on_start=False,
         spending_limit={"cpu_hours": 0.25},
     )
@@ -100,7 +100,7 @@ def test_launch_request_overrides_the_type_limit() -> None:
     wf = WorkflowConfig(
         resources={"cpus": 1},
         name="spender",
-        block=spender,
+        workflow=spender,
         launch_on_start=False,
         spending_limit={"cpu_hours": 0.25},
     )
@@ -117,7 +117,7 @@ def test_a_limit_above_its_cost_lets_it_run_to_the_end() -> None:
         spending_limit={"cpu_hours": 1000.0},
         resources={"cpus": 1},
         name="spender",
-        block=spender,
+        workflow=spender,
         launch_on_start=False,
     )
     ctl, out = _run([wf], [_req("spender")])
@@ -127,13 +127,13 @@ def test_a_limit_above_its_cost_lets_it_run_to_the_end() -> None:
 
 
 def test_resources_x_time_is_enforced_without_reports() -> None:
-    async def silent() -> None:
+    async def silent(flow) -> None:
         await asyncio.sleep(2.0)
 
     # 1000 CPUs, reporting nothing: 1000 × elapsed passes 0.03 CPU-hours after ~0.1 s.
     wf = WorkflowConfig(
         name="silent",
-        block=silent,
+        workflow=silent,
         launch_on_start=False,
         resources={"cpus": 1000},
         spending_limit={"cpu_hours": 0.03},
@@ -146,13 +146,13 @@ def test_resources_x_time_is_enforced_without_reports() -> None:
 
 
 def test_limit_is_held_against_the_campaign() -> None:
-    async def short() -> None:
+    async def short(flow) -> None:
         await asyncio.sleep(0.3)
 
     wf = WorkflowConfig(
         resources={"cpus": 1},
         name="short",
-        block=short,
+        workflow=short,
         launch_on_start=False,
         spending_limit={"cpu_hours": 0.6},
     )
@@ -164,13 +164,13 @@ def test_limit_is_held_against_the_campaign() -> None:
 def test_python_workflow_receives_its_limit() -> None:
     seen: list = []
 
-    async def reads(context: dict) -> None:
+    async def reads(flow, context: dict) -> None:
         seen.append(context.get("spending_limit"))
 
     wf = WorkflowConfig(
         resources={"cpus": 1},
         name="reads",
-        block=reads,
+        workflow=reads,
         launch_on_start=False,
         spending_limit={"gpu_hours": 2.0},
     )
@@ -178,7 +178,7 @@ def test_python_workflow_receives_its_limit() -> None:
     assert seen == [{"gpu_hours": 2.0}]
 
 
-def test_command_line_workflow_receives_its_limit(tmp_path) -> None:
+def test_program_receives_its_limit(tmp_path) -> None:
     out = tmp_path / "env.json"
     script = (
         "import json, os, sys; "
@@ -189,7 +189,7 @@ def test_command_line_workflow_receives_its_limit(tmp_path) -> None:
         resources={"cpus": 1},
         name="prog",
         launch_on_start=False,
-        launch_cmd=[sys.executable, "-c", script, str(out)],
+        workflow=program(sys.executable, "-c", script, str(out)),
         spending_limit={"cpu_hours": 1.5, "llm_tokens": 20000},
     )
     ctl, _ = _run([wf], [_req("prog")])

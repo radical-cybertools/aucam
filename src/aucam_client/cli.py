@@ -37,7 +37,7 @@ def _metric(text: str) -> tuple[str, object]:
 
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="aucam-report", description="Report to AuCaM from a command-line workflow."
+        prog="aucam-report", description="Report to AuCaM from a workflow's program."
     )
     sub = p.add_subparsers(dest="cmd", required=True)
     e = sub.add_parser("emit", help="send a report (score and metrics)")

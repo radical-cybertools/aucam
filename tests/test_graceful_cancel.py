@@ -33,7 +33,7 @@ def worker(
 ):
     """Runs `steps` steps, reporting `dim` spent; a polite one stops on CANCEL."""
 
-    async def wf(reporter: WorkflowReporter) -> None:
+    async def wf(flow, reporter: WorkflowReporter) -> None:
         spent = 0.0
         for i in range(steps):
             if polite:
@@ -108,7 +108,7 @@ def test_graceful_exit_counts_as_cancelled():
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="polite",
-                block=worker(True),
+                workflow=worker(True),
                 cancel_grace_s=3.0,
             )
         ],
@@ -128,7 +128,7 @@ def test_workflow_ignoring_cancel_is_forced_after_grace():
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="deaf",
-                block=worker(False),
+                workflow=worker(False),
                 cancel_grace_s=0.3,
             )
         ],
@@ -147,13 +147,13 @@ def test_no_grace_cancels_at_once_and_campaign_default_applies():
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="a",
-                block=worker(True),
+                workflow=worker(True),
             ),  # campaign default: 2 s
             WorkflowConfig(
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="b",
-                block=worker(True),
+                workflow=worker(True),
                 cancel_grace_s=0,
             ),  # at once
         ],
@@ -171,7 +171,7 @@ def test_over_own_limit_is_cancelled_gracefully():
             WorkflowConfig(
                 resources={"cpus": 1},
                 name="hog",
-                block=worker(True, cpu_per_step=1.0 / H),
+                workflow=worker(True, cpu_per_step=1.0 / H),
                 spending_limit={"cpu_hours": 5.0 / H},
                 cancel_grace_s=2.0,
             )
@@ -198,7 +198,7 @@ def test_shutdown_cancels_gracefully():
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="polite",
-                block=worker(True),
+                workflow=worker(True),
                 cancel_grace_s=3.0,
             )
         ],
@@ -216,7 +216,7 @@ def test_pause_not_acknowledged_is_cancelled(caplog):
                     spending_limit={"cpu_hours": 1000.0},
                     resources={"cpus": 1},
                     name="deaf",
-                    block=worker(False),
+                    workflow=worker(False),
                     supports_pause=True,
                     pause_timeout_s=0.2,
                 )
@@ -227,7 +227,7 @@ def test_pause_not_acknowledged_is_cancelled(caplog):
 
 
 def test_paused_workflow_gets_cancel_through_wait_for_resume():
-    async def pausable(reporter: WorkflowReporter) -> None:
+    async def pausable(flow, reporter: WorkflowReporter) -> None:
         while True:
             sig = await reporter.poll()
             if sig == CampaignDecision.PAUSE:
@@ -251,7 +251,7 @@ def test_paused_workflow_gets_cancel_through_wait_for_resume():
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="p",
-                block=pausable,
+                workflow=pausable,
                 supports_pause=True,
                 cancel_grace_s=3.0,
             )
@@ -270,7 +270,7 @@ def test_campaign_limit_cancels_running_workflows():
             spending_limit={"cpu_hours": 1000.0},
             resources={"cpus": 1},
             name=n,
-            block=worker(True, steps=40, cpu_per_step=0.5, dim="llm_tokens"),
+            workflow=worker(True, steps=40, cpu_per_step=0.5, dim="llm_tokens"),
             cancel_grace_s=1.0,
         )
         for n in ("a", "b")
@@ -289,7 +289,7 @@ def test_on_limit_finish_lets_them_finish():
             spending_limit={"cpu_hours": 1000.0},
             resources={"cpus": 1},
             name=n,
-            block=worker(True, steps=20, step_s=0.01, cpu_per_step=0.5, dim="llm_tokens"),
+            workflow=worker(True, steps=20, step_s=0.01, cpu_per_step=0.5, dim="llm_tokens"),
         )
         for n in ("a", "b")
     ]
@@ -300,7 +300,7 @@ def test_on_limit_finish_lets_them_finish():
 
 
 def test_over_resources_is_cancelled_gracefully():
-    async def greedy(reporter: WorkflowReporter, context: dict) -> None:
+    async def greedy(flow, reporter: WorkflowReporter, context: dict) -> None:
         cpus = 2 * context["resources"]["cpus"]  # uses twice what it was given
         for _ in range(200):
             if await reporter.poll() == CampaignDecision.CANCEL:
@@ -315,7 +315,7 @@ def test_over_resources_is_cancelled_gracefully():
             WorkflowConfig(
                 spending_limit={"cpu_hours": 1000.0},
                 name="greedy",
-                block=greedy,
+                workflow=greedy,
                 resources={"cpus": 2},
                 cancel_grace_s=2.0,
             )

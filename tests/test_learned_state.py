@@ -27,7 +27,7 @@ CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 H = 3600.0
 
 
-async def sim(reporter: WorkflowReporter, context: dict) -> None:
+async def sim(flow, reporter: WorkflowReporter, context: dict) -> None:
     await asyncio.sleep(0.03)
     await reporter.emit(score=0.7, metrics={"cpu_hours": 4.0 / H, "cpus_in_use": 3})
 
@@ -60,7 +60,7 @@ def _spec(ctl, tmp_path=None, **kw):
         workflows=[
             WorkflowConfig(
                 name="sim",
-                block=sim,
+                workflow=sim,
                 spending_limit={"cpu_hours": 10 / H},
                 resources={"cpus": 16},
             )

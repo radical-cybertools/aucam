@@ -27,7 +27,7 @@ H = 3600.0
 
 
 def make(score: float = 1.0, fail: bool = False, sleep: float = 0.03):
-    async def wf(reporter: WorkflowReporter) -> None:
+    async def wf(flow, reporter: WorkflowReporter) -> None:
         await asyncio.sleep(sleep)
         await reporter.emit(score=score, metrics={"cpu_hours": 1.0 / H})
         if fail:
@@ -90,13 +90,13 @@ def test_analysis_progress_is_credited_to_the_sim_that_led_to_it(tmp_path: Path)
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="sim",
-                block=make(),
+                workflow=make(),
             ),
             WorkflowConfig(
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="analysis",
-                block=make(),
+                workflow=make(),
                 launch_on_start=False,
             ),
         ],
@@ -121,13 +121,13 @@ def test_failed_analysis_gives_no_credit_and_pending_while_it_runs():
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="sim",
-                block=make(),
+                workflow=make(),
             ),
             WorkflowConfig(
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="analysis",
-                block=make(fail=True, sleep=0.1),
+                workflow=make(fail=True, sleep=0.1),
                 launch_on_start=False,
             ),
         ],
@@ -152,13 +152,13 @@ def test_controller_progress_adds_to_the_credit():
                     spending_limit={"cpu_hours": 1000.0},
                     resources={"cpus": 1},
                     name="sim",
-                    block=make(),
+                    workflow=make(),
                 ),
                 WorkflowConfig(
                     spending_limit={"cpu_hours": 1000.0},
                     resources={"cpus": 1},
                     name="analysis",
-                    block=make(),
+                    workflow=make(),
                     launch_on_start=False,
                 ),
             ],
@@ -185,13 +185,13 @@ def test_controller_launch_with_source_gets_credit_before_its_source_finishes():
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="sim",
-                block=make(sleep=0.2),
+                workflow=make(sleep=0.2),
             ),
             WorkflowConfig(
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="analysis",
-                block=make(),
+                workflow=make(),
                 launch_on_start=False,
             ),
         ],

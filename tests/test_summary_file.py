@@ -72,7 +72,7 @@ def test_a_single_workflow_type_gets_no_by_type_table() -> None:
     assert "by workflow type" in many and "analysis" in many
 
 
-async def _work() -> None:
+async def _work(flow) -> None:
     await asyncio.sleep(0.01)
 
 
@@ -109,7 +109,7 @@ def _run(summary_path) -> CampaignOutcome:
         controller=One(),
         workflows=[
             WorkflowConfig(
-                name="sim", block=_work, resources={"cpus": 1}, spending_limit={"cpu_hours": 1.0}
+                name="sim", workflow=_work, resources={"cpus": 1}, spending_limit={"cpu_hours": 1.0}
             )
         ],
         policy_interval_s=0.02,
@@ -157,7 +157,7 @@ def test_an_empty_path_is_rejected_when_the_spec_is_built() -> None:
             workflows=[
                 WorkflowConfig(
                     name="sim",
-                    block=_work,
+                    workflow=_work,
                     resources={"cpus": 1},
                     spending_limit={"cpu_hours": 1.0},
                 )

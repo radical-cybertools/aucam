@@ -29,7 +29,7 @@ from aucam import (
 from tests.engine import run_campaign
 
 
-async def _long_running(reporter) -> None:
+async def _long_running(flow, reporter) -> None:
     """Runs until AuCaM stops it; reports once so the controller can see it."""
     await reporter.emit(score=1.0, iteration=1)
     for _ in range(400):
@@ -76,7 +76,7 @@ def _run(decision: CampaignDecision):
         workflows=[
             WorkflowConfig(
                 name="sim",
-                block=_long_running,
+                workflow=_long_running,
                 resources={"cpus": 1},
                 spending_limit={"cpu_hours": 1.0},
                 launch_on_start=False,

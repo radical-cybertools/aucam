@@ -79,11 +79,12 @@ happens depends on how the last run ended:
 queue, spending, goals and everything it learned. For the workflows that were
 running:
 
-- Python workflows stopped with AuCaM. They are charged for what they had spent
-  and start again from the beginning.
-- A command-line workflow that reports through Redis or Dragon may have kept
-  running. AuCaM follows it again by its reports, but cannot stop it by force: a
-  CANCEL reaches it only if it checks for signals. If no report arrives for
+- They stopped with AuCaM. They are charged for what they had spent and start
+  again from the beginning.
+- The exception is a type with `survives_restart=True`: a program that reports
+  through Redis or Dragon and may have kept running. AuCaM follows it again by its
+  reports, but cannot stop it by force: a CANCEL reaches it only if it checks for
+  signals. If no report arrives for
   `stale_timeout_s` (by default 60 s or three policy cycles, whichever is
   longer), AuCaM assumes it was lost and starts it again. Such a program must end
   with `aucam-report done`, so that AuCaM knows it has finished.
@@ -104,7 +105,7 @@ its README goes through the steps on NCSA Delta.
 | Problem | What to do |
 |---|---|
 | The workflow does not get a reporter | Name the function's parameter exactly `reporter` |
-| Reports of a command-line workflow do not arrive | Use the Redis or Dragon [data backend](workflows.md#data-backends) |
+| Reports of a program do not arrive | Use the Redis or Dragon [data backend](workflows.md#data-backends), and pass `context["cm_env"]` to the [program](workflows.md#running-a-program) |
 | A dependent workflow starts too early | Set `launch_on_start=False` on it |
 | The campaign ends with `campaign_idle` too early | Raise `idle_exit_s`, or set it to `None` to never end for this reason |
 | The campaign ends with `spending_limit` right away | Lower the workflows' `spending_limit`, or raise the campaign's: one workflow may not be allowed more than the whole campaign |
