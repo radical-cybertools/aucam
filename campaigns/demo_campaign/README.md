@@ -16,6 +16,9 @@ python run_campaign.py
 | `precise_sim` | 10 steps, converges ~90 % of the time. Queued by `decide()`, at HIGH priority once a good score has been seen. |
 | `analysis` | Runs after every successful sim (`WorkflowDependency`). |
 
+The engine has two backends. The sims run on the first, `compute`; `analysis` names
+`local`.
+
 Sims that score below 0.3 are cancelled. The campaign ends after 4 analyses, or
 when a sim reaches a score of 0.99.
 
@@ -25,6 +28,7 @@ when a sim reaches a score of 0.99.
 |---|---|
 | `--overspend` | `precise_sim` ignores its spending limit; AuCaM cancels it |
 | `--overcpu` | `precise_sim` uses twice its CPUs; AuCaM cancels it, and gives the next one 25 % more |
+| `--missing-backend` | The engine has no `local` backend; AuCaM refuses the campaign before anything starts |
 | `--bad-reports` | `fast_sim` reports malformed fields; AuCaM drops them with a `[REPORT]` warning |
 | `--bad-score` | `fast_sim` reports the goal metric as text; AuCaM reports a goal without data |
 | `--policy science` | The bandit's reward is the final score, not completion |
@@ -45,10 +49,18 @@ For example, `--overspend` logs:
 [WORKFLOW-demo.precise_sim.…] CANCELLED wall=0.7s rc=-1 cancel=graceful
 ```
 
+`--missing-backend` prints:
+
+```
+The campaign did not start: workflow 'analysis': Unknown backend 'local': the engine's backends are 'compute'
+```
+
 ## Reading the code
 
 - `make_sim()` — a workflow that reads its limit, reports its spending and stops
   on CANCEL.
+- `create_engine()` and `analysis()` — two named backends, and a workflow that
+  names one of them.
 - `ShowcaseController` — every controller hook in use.
 - `scheduler.py` — the policies behind `--policy`.
 

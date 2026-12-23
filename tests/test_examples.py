@@ -16,8 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from aucam import CampaignController
-from tests.engine import run_campaign
+from aucam import CampaignController, CampaignManager
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "campaigns" / "demo_campaign"
@@ -35,6 +34,21 @@ def _demo_module():
         return mod
     finally:
         sys.path.remove(str(DEMO))
+
+
+async def _run_demo(mod, spec, **engine_kw):
+    """Run a demo spec on the demo's own engine."""
+    flow = await mod.create_engine(**engine_kw)
+    try:
+        return await CampaignManager(flow).run(spec)
+    finally:
+        await flow.shutdown()
+
+
+def test_demo_without_a_backend_it_names_is_refused():
+    mod = _demo_module()
+    with pytest.raises(ValueError, match="'analysis': Unknown backend 'local'"):
+        asyncio.run(_run_demo(mod, mod.build_spec("demo"), missing_backend=True))
 
 
 @pytest.mark.parametrize(
@@ -59,7 +73,7 @@ def test_demo_campaign(monkeypatch, flags, check):
     )
     monkeypatch.setattr(mod.ShowcaseController, "goals", lambda self: [])
     spec = mod.build_spec("demo", **{"goal_analyses": 4, **flags})
-    outcome = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=120))
+    outcome = asyncio.run(asyncio.wait_for(_run_demo(mod, spec), timeout=120))
     assert outcome.exit_reason == "goals_satisfied"
     assert check(outcome), outcome
 
@@ -74,7 +88,7 @@ def test_demo_learns_how_much_each_sim_gets(monkeypatch, caplog):
         "demo", goal_analyses=8, policy=mod.make_policy("learn"), analysis_threshold=0.75
     )
     with caplog.at_level("INFO"):
-        outcome = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=120))
+        outcome = asyncio.run(asyncio.wait_for(_run_demo(mod, spec), timeout=120))
     assert outcome.exit_reason == "goals_satisfied"
     tried = {
         line.split("×")[1].split()[0] for line in caplog.text.splitlines() if "[LEARN]" in line
@@ -141,7 +155,7 @@ def test_demo_goal_is_met_by_the_sims_metric(monkeypatch):
     goal = mod.Goal(name="quality", metric="sim_score", threshold=0.0, direction="maximize")
     monkeypatch.setattr(mod.ShowcaseController, "goals", lambda self: [goal])
     spec = mod.build_spec("demo", goal_analyses=4)
-    outcome = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=120))
+    outcome = asyncio.run(asyncio.wait_for(_run_demo(mod, spec), timeout=120))
     assert outcome.exit_reason == "goals_satisfied"
 
 
@@ -151,7 +165,7 @@ def test_demo_with_its_own_goal_ends_cleanly():
     run — the failure it guards against is an exception in the goal path."""
     mod = _demo_module()
     spec = mod.build_spec("demo", goal_analyses=4)
-    outcome = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=120))
+    outcome = asyncio.run(asyncio.wait_for(_run_demo(mod, spec), timeout=120))
     assert outcome.exit_reason in {"goals_satisfied", "campaign_idle", "spending_limit"}
 
 
