@@ -23,7 +23,7 @@ Each workflow also gets its own spending limit and resources when it starts; see
 
 AuCaM runs every workflow as one AsyncFlow *block*, so AsyncFlow's telemetry can
 show what each workflow is doing and what it uses. Turn it on with
-`CampaignManager(enable_telemetry=True)`.
+`CampaignManager(flow, enable_telemetry=True)`.
 
 To charge a workflow, AuCaM uses the best source it has:
 

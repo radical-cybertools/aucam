@@ -16,7 +16,6 @@ import time
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
@@ -24,6 +23,7 @@ from aucam import (
     WorkflowDependency,
     WorkflowResult,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -142,10 +142,8 @@ async def _run_dummy_campaign() -> None:
         shutdown_timeout_s=5.0,
     )
 
-    cm = CampaignManager()
-
     start = time.monotonic()
-    await asyncio.wait_for(cm.run(spec), timeout=20.0)
+    await asyncio.wait_for(run_campaign(spec), timeout=20.0)
     elapsed = time.monotonic() - start
 
     assert elapsed < 10.0, "campaign took too long"
@@ -216,8 +214,7 @@ async def _run_sequential_campaign() -> None:
         shutdown_timeout_s=5.0,
     )
 
-    cm = CampaignManager()
-    await asyncio.wait_for(cm.run(spec), timeout=20.0)
+    await asyncio.wait_for(run_campaign(spec), timeout=20.0)
 
     assert completed_count >= 2
     if len(launch_times) >= 2:

@@ -8,13 +8,13 @@ import os
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchPriority,
     LaunchRequest,
     PolicyResult,
     WorkflowConfig,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -70,8 +70,7 @@ def test_python_workflow_gets_context_argument_not_env() -> None:
         policy_interval_s=0.05,
         shutdown_timeout_s=5.0,
     )
-    cm = CampaignManager()
-    asyncio.run(asyncio.wait_for(cm.run(spec), timeout=30.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
     assert sorted(s["context"]["seed"] for s in seen) == [1, 2]
     assert len({s["wf_id"] for s in seen}) == 2
@@ -101,6 +100,5 @@ def test_reporter_injected_by_name_in_any_position() -> None:
         policy_interval_s=0.05,
         shutdown_timeout_s=5.0,
     )
-    cm = CampaignManager()
-    asyncio.run(asyncio.wait_for(cm.run(spec), timeout=15.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=15.0))
     assert got.get("reporter") is not None

@@ -12,7 +12,6 @@ import pytest
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     NodeResources,
@@ -20,6 +19,7 @@ from aucam import (
     WorkflowReporter,
 )
 from aucam import campaign as campaign_mod
+from tests.engine import run_campaign
 
 RUNNING = {"now": 0, "peak": 0}  # workflows running at once, measured inside them
 
@@ -97,7 +97,7 @@ def _run(ctl, cpus=None, capacity=None, **budget):
         policy_interval_s=0.05,
         shutdown_timeout_s=5.0,
     )
-    return asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    return asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
 
 def test_without_telemetry_nothing_changes(caplog):

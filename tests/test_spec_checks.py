@@ -15,13 +15,13 @@ import pytest
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
     WorkflowConfig,
     WorkflowDependency,
 )
+from tests.engine import run_campaign
 
 
 async def _quick() -> None:
@@ -76,7 +76,7 @@ def test_unknown_workflow_type_is_dropped_and_campaign_goes_idle(caplog) -> None
     )
     start = time.monotonic()
     with caplog.at_level("INFO", logger="aucam.campaign"):
-        outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+        outcome = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
     assert outcome.exit_reason == "campaign_idle"
     assert time.monotonic() - start < 15
     assert "unknown workflow type 'simm' dropped" in caplog.text

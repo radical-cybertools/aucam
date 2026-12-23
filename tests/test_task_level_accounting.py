@@ -18,10 +18,10 @@ if not hasattr(wm, "requested_resources"):
 from aucam import (  # noqa: E402
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     WorkflowConfig,
 )
+from tests.engine import run_campaign  # noqa: E402
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -65,8 +65,7 @@ def test_task_level_accounting_charges_requested_resources() -> None:
         policy_interval_s=0.05,
         shutdown_timeout_s=5.0,
     )
-    cm = CampaignManager(enable_telemetry=True)
-    outcome = asyncio.run(asyncio.wait_for(cm.run(spec), timeout=60.0))
+    outcome = asyncio.run(asyncio.wait_for(run_campaign(spec, enable_telemetry=True), timeout=60.0))
     spent = outcome.spent
     # gpu: 2 GPUs × ~0.3 s;  cmd: 4 cores × ~0.3 s  (generous bounds for CI jitter)
     assert 2 * SLEEP_S / 3600 * 0.8 <= spent.get("gpu_hours", 0.0) <= 2 * 3.0 / 3600
@@ -102,8 +101,7 @@ def test_task_counts_reach_the_controller() -> None:
         shutdown_timeout_s=5.0,
     )
 
-    cm = CampaignManager(enable_telemetry=True)
-    asyncio.run(asyncio.wait_for(cm.run(spec), timeout=60.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec, enable_telemetry=True), timeout=60.0))
     assert seen, "no observation carried task counts"
     assert set(seen[0]) == {"waiting", "submitted", "running"}
     assert max(s["running"] for s in seen) >= 1

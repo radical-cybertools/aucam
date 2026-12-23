@@ -25,13 +25,13 @@ from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignDecision,
-    CampaignManager,
     CampaignSpec,
     PolicyResult,
     WorkflowConfig,
     WorkflowReporter,
     WorkflowResult,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -145,8 +145,7 @@ def test_pause_resume_lifecycle() -> None:
         shutdown_timeout_s=10.0,
     )
 
-    cm = CampaignManager()
-    asyncio.run(asyncio.wait_for(cm.run(spec), timeout=30.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
     # Workflow completed
     assert "COMPLETED" in events, f"Worker never completed; events={events}"

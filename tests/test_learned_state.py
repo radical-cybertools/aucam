@@ -12,7 +12,6 @@ import pytest
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     PolicyResult,
     WorkflowConfig,
@@ -20,6 +19,7 @@ from aucam import (
     checkpoint_path,
     read_checkpoint,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -73,7 +73,7 @@ def _spec(ctl, tmp_path=None, **kw):
 
 
 def _run(spec):
-    asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
 
 def test_min_cost_samples_setting():

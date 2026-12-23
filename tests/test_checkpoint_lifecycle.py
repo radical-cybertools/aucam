@@ -18,7 +18,6 @@ from pathlib import Path
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchPriority,
     LaunchRequest,
@@ -36,6 +35,7 @@ from aucam.checkpoint import (
     write_checkpoint,
 )
 from aucam.queue import WorkflowQueue
+from tests.engine import run_campaign
 
 H = 3600.0
 
@@ -89,7 +89,7 @@ def _spec(ctl, ckpt_dir: Path, name: str = "life", **kw) -> CampaignSpec:
 
 
 def _run(spec):
-    return asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    return asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
 
 # ── R3 ──────────────────────────────────────────────────────────────────────

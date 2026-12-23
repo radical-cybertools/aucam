@@ -40,6 +40,7 @@ from config import (  # noqa: E402
     load_campaign,
     load_global,
 )
+from radical.asyncflow import WorkflowEngine  # noqa: E402
 
 from aucam import (  # noqa: E402
     CampaignBudget,
@@ -193,7 +194,11 @@ async def _backend(engine: str):
         from rhapsody.backends.execution.dragon import DragonExecutionBackend  # noqa: PLC0415
 
         return await DragonExecutionBackend()
-    return None
+    from rhapsody.backends.execution.concurrent import (  # noqa: PLC0415
+        ConcurrentExecutionBackend,
+    )
+
+    return await ConcurrentExecutionBackend()
 
 
 async def main() -> int:
@@ -253,13 +258,17 @@ async def main() -> int:
         gcfg.engine,
     )
 
+    flow = await WorkflowEngine.create(backend=await _backend(gcfg.engine))
     manager = CampaignManager(
-        backend=await _backend(gcfg.engine),
+        flow,
         enable_telemetry=bool(args.telemetry_dir) or gcfg.telemetry.enabled,
         telemetry_checkpoint_dir=args.telemetry_dir,
     )
     t0 = time.monotonic()
-    outcome = await manager.run(spec)
+    try:
+        outcome = await manager.run(spec)
+    finally:
+        await flow.shutdown()
     wall = time.monotonic() - t0
     summary = ctrl.get_summary()
     logger.info("exit_reason=%s spent=%s wall=%.1fs", outcome.exit_reason, outcome.spent, wall)

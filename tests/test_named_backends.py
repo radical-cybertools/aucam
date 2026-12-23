@@ -1,51 +1,57 @@
-"""Several named execution backends (AsyncFlow routes) through CampaignManager.
-
-IMPRESS-A builds AuCaM's engine over `CampaignManager(backend=[compute, local])`
-and sends its tasks to a route by name, so a list passed as `backend` must reach
-AsyncFlow unchanged, every route must work inside a workflow, and AuCaM must
-leave backends it was given running (the caller shuts them down).
-"""
+"""The engine AuCaM is given: its named backends, whose it is, and what is checked."""
 
 from __future__ import annotations
 
+import ast
 import asyncio
+from pathlib import Path
 
+import pytest
+from radical.asyncflow import WorkflowEngine
 from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
 
+import aucam
 from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignManager,
     CampaignSpec,
-    PolicyResult,
     WorkflowConfig,
-    WorkflowReporter,
 )
-
-CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
-
-
-class Once(CampaignController):
-    def __init__(self) -> None:
-        super().__init__(launch=["routed"])
-        self.results: list = []
-
-    def on_complete(self, result) -> None:
-        super().on_complete(result)
-        self.results.append(result)
-
-    def decide(self, obs: dict) -> PolicyResult:
-        res = super().decide(obs)
-        res.terminate = bool(self.results)
-        return res
+from tests.engine import engine
 
 
-def test_a_list_of_backends_becomes_named_routes() -> None:
-    seen: dict = {}
+def _spec(*workflows: WorkflowConfig, name: str = "routes") -> CampaignSpec:
+    return CampaignSpec(
+        name=name,
+        budget=CampaignBudget(
+            capacity={"cpus": 8}, max_concurrent_workflows=2, max_concurrency_per_workflow=2
+        ),
+        controller=CampaignController(goal_type=workflows[0].name, goal_n=1),
+        workflows=list(workflows),
+        policy_interval_s=0.02,
+        shutdown_timeout_s=5.0,
+    )
 
-    async def routed(reporter: WorkflowReporter, flow=None) -> None:
-        seen["routes"] = sorted(getattr(flow, "_backends", {}))
 
+def _wf(name: str, block, **kw) -> WorkflowConfig:
+    return WorkflowConfig(
+        name=name, block=block, spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, **kw
+    )
+
+
+def _on_engine(fn, *backends: str):
+    async def main():
+        async with engine(*backends) as flow:
+            return await asyncio.wait_for(fn(flow), 30.0)
+
+    return asyncio.run(main())
+
+
+def test_tasks_reach_the_backends_they_name() -> None:
+    seen: list = []
+
+    async def routed(flow) -> None:
         @flow.function_task(backend="local")
         async def on_local() -> str:
             return "local"
@@ -54,43 +60,135 @@ def test_a_list_of_backends_becomes_named_routes() -> None:
         async def on_default() -> str:
             return "default"
 
-        seen["results"] = [await on_local(), await on_default()]
-        await reporter.emit(score=1.0, metrics={"cpu_hours": 0.0})
+        seen.extend([await on_local(), await on_default()])
 
+    async def run(flow):
+        out = await CampaignManager(flow).run(_spec(_wf("routed", routed)))
+
+        @flow.function_task
+        async def later() -> str:
+            return "still running"
+
+        # The engine is the caller's: a campaign leaves it running.
+        return out, await later()
+
+    out, after = _on_engine(run, "compute", "local")
+    assert out.completed == {"routed": 1}
+    assert seen == ["local", "default"]
+    assert after == "still running"
+
+
+def test_a_block_decorated_with_flow_block_works() -> None:
+    seen: list = []
+
+    async def run(flow):
+        @flow.function_task
+        async def step() -> int:
+            return 7
+
+        @flow.block
+        async def sim(flow, reporter, context) -> None:
+            seen.append((await step(), context["workflow_id"]))
+            await reporter.emit(score=1.0)
+
+        return await CampaignManager(flow).run(_spec(_wf("sim", sim)))
+
+    out = _on_engine(run)
+    assert out.completed == {"sim": 1}
+    assert seen[0][0] == 7 and seen[0][1].startswith("routes.sim.")
+
+
+def test_cancelling_a_decorated_block_stops_its_tasks() -> None:
+    ended: list = []
+
+    async def run(flow):
+        @flow.executable_task
+        async def long():
+            return "sleep 30"
+
+        @flow.block
+        async def sim(flow, reporter) -> None:
+            try:
+                await long()
+            finally:
+                ended.append(1)
+
+        cm = CampaignManager(flow)
+        asyncio.get_running_loop().call_later(0.5, cm.stop)
+        return await cm.run(_spec(_wf("sim", sim)))
+
+    out = _on_engine(run)
+    assert out.exit_reason == "signal" and out.cancelled == {"sim": 1}
+    assert ended == [1]
+
+
+def test_only_an_engine_is_accepted() -> None:
+    for bad in (None, object(), [object()]):
+        with pytest.raises(TypeError, match="AsyncFlow engine"):
+            CampaignManager(bad)
+
+
+async def _noop(flow) -> None: ...
+
+
+def test_a_shut_down_engine_is_refused() -> None:
     async def main():
-        backends = [
-            await ConcurrentExecutionBackend(name="compute"),
-            await ConcurrentExecutionBackend(name="local"),
-        ]
-        ctl = Once()
-        spec = CampaignSpec(
-            name="routes",
-            budget=CampaignBudget(
-                capacity=CAPACITY, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-            ),
-            controller=ctl,
-            workflows=[
-                WorkflowConfig(
-                    name="routed",
-                    block=routed,
-                    spending_limit={"cpu_hours": 1000.0},
-                    resources={"cpus": 1},
-                )
-            ],
-            policy_interval_s=0.02,
-            shutdown_timeout_s=5.0,
-        )
-        try:
-            out = await asyncio.wait_for(CampaignManager(backend=backends).run(spec), 30.0)
-            # Still usable after the campaign: AuCaM did not shut them down.
-            states = [str(await b.state()) for b in backends]
-        finally:
-            for b in backends:
-                await b.shutdown()
-        return out, ctl, states
+        flow = await WorkflowEngine.create(backend=await ConcurrentExecutionBackend())
+        await flow.shutdown()
+        with pytest.raises(RuntimeError, match="shut down"):
+            await CampaignManager(flow).run(_spec(_wf("w", _noop)))
 
-    out, ctl, states = asyncio.run(main())
-    assert ctl.results and ctl.results[0].returncode == 0, out
-    assert seen["routes"] == ["compute", "local"]
-    assert seen["results"] == ["local", "default"]
-    assert "SHUTDOWN" not in " ".join(states).upper(), states
+    asyncio.run(main())
+
+
+def test_an_engine_of_another_event_loop_is_refused() -> None:
+    other = asyncio.new_event_loop()
+    try:
+
+        async def make():
+            return await WorkflowEngine.create(backend=await ConcurrentExecutionBackend())
+
+        flow = other.run_until_complete(make())
+
+        async def main():
+            with pytest.raises(RuntimeError, match="another event loop"):
+                await CampaignManager(flow).run(_spec(_wf("w", _noop)))
+
+        asyncio.run(main())
+        other.run_until_complete(flow.shutdown())
+    finally:
+        other.close()
+
+
+def test_one_engine_runs_several_campaigns_with_telemetry(tmp_path) -> None:
+    async def run(flow):
+        cm = CampaignManager(flow, enable_telemetry=True, telemetry_checkpoint_dir=str(tmp_path))
+        return [await cm.run(_spec(_wf("w", _noop), name=n)) for n in ("one", "two")]
+
+    outs = _on_engine(run)
+    assert [o.completed for o in outs] == [{"w": 1}, {"w": 1}]
+
+
+def test_aucam_itself_never_creates_or_shuts_down_an_engine() -> None:
+    """The caller owns the engine: the package imports neither the engine nor an
+    execution backend, and calls neither create() nor shutdown() on anything."""
+    package = Path(aucam.__file__).parent
+    found = []
+    for path in sorted(package.glob("**/*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                names = [f"{node.module}.{a.name}" for a in node.names]
+            elif isinstance(node, ast.Call):
+                attr = getattr(node.func, "attr", None)
+                if attr in ("create", "shutdown"):
+                    names = [f"{attr}()"]
+            found += [
+                f"{path.name}:{node.lineno}: {n}"
+                for n in names
+                if n.endswith("()")
+                or n.startswith(("radical.asyncflow", "rhapsody.backends.execution"))
+            ]
+    assert found == []

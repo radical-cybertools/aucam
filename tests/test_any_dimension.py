@@ -9,13 +9,13 @@ import logging
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     PolicyResult,
     WorkflowConfig,
     WorkflowReporter,
 )
 from aucam.campaign import _CampaignInstance
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -62,7 +62,7 @@ def _run(ctl, spending):
         policy_interval_s=0.02,
         shutdown_timeout_s=5.0,
     )
-    return asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    return asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
 
 def test_reported_dimension_of_the_campaign_limit_is_charged(caplog):
