@@ -173,6 +173,10 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # A scheduling policy's background refresh(), and model usage.
         self._has_refresh = type(self._policy).refresh is not SchedulingPolicy.refresh
         self._refresh_task: asyncio.Task | None = None
+        # What run() waits for before it returns: a shutdown started outside
+        # the loops, and writes to the data backend still on their way.
+        self._shutdown_task: asyncio.Future | None = None
+        self._backend_writes: set[asyncio.Future] = set()
         self._refresh_status: str | None = None  # ok / busy / timeout / error, for the log
         self._refreshed_types: set[str] = set()  # types queued at some refresh()
         self._last_obs: dict = {}
@@ -444,7 +448,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             return
         if self._spending_limit_reached():
             if not self._active:
-                asyncio.ensure_future(self._shutdown(reason="spending_limit"))
+                self._start_shutdown("spending_limit")
             return
 
         max_concurrent = min(self.spec.budget.max_concurrent_workflows, self._allowed)
@@ -608,7 +612,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         if not self._active and not launched and not self._done:
             queued = self._queue.candidates()
             if (queued and all(id(r) in unfit for r in queued)) or (not queued and dropped):
-                asyncio.ensure_future(self._shutdown(reason="spending_limit"))
+                self._start_shutdown("spending_limit")
 
     # ── Policy loop ──────────────────────────────────────────────────────────
 
@@ -1434,6 +1438,46 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             f"spent={self._allocator.spent(self.name)}"
         )
 
+    def _start_shutdown(self, reason: str) -> None:
+        """Shut down from code that cannot await it; run() waits for it."""
+        if self._shutdown_task is None:
+            self._shutdown_task = asyncio.ensure_future(self._shutdown(reason=reason))
+
+    # Longest run() waits at the end for writes to the data backend.
+    BACKEND_WRITES_TIMEOUT_S = 10.0
+
+    def _write_in_background(self, write: Any) -> None:
+        """Start a write to the data backend from code that cannot await it."""
+        task = asyncio.ensure_future(write)
+        self._backend_writes.add(task)
+        task.add_done_callback(self._backend_write_done)
+
+    def _backend_write_done(self, task: asyncio.Future) -> None:
+        self._backend_writes.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.warning("[CM] a write to the data backend failed: %r", task.exception())
+
+    async def _finish_backend_writes(self) -> None:
+        """Wait for the writes still on their way.
+
+        The caller may destroy the backend's store once run() has returned, and
+        a late write would then reconnect to it.
+        """
+        if not self._backend_writes:
+            return
+        _, late = await asyncio.wait(
+            set(self._backend_writes), timeout=self.BACKEND_WRITES_TIMEOUT_S
+        )
+        if late:
+            logger.warning(
+                "[CM] %s: %d write(s) to the data backend did not finish within %g s",
+                self.name,
+                len(late),
+                self.BACKEND_WRITES_TIMEOUT_S,
+            )
+            for task in late:
+                task.cancel()
+
     # ── Entry point ──────────────────────────────────────────────────────────
 
     async def run(self) -> None:
@@ -1515,8 +1559,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             policy_task.cancel()
             with suppress(asyncio.CancelledError):
                 await asyncio.gather(sched_task, policy_task, return_exceptions=True)
+            if self._shutdown_task is not None:
+                await self._shutdown_task
             if not self._done:
                 await self._shutdown(reason=reason)
+            await self._finish_backend_writes()
 
     def _warn_limits_over_budget(self) -> None:
         """Warn about a workflow type whose starting spending limit is more than

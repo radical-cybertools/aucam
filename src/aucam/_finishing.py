@@ -415,9 +415,9 @@ class FinishMixin:
             self._record_metrics(_inst)
 
         if self.spec.data_backend is not None:
-            asyncio.ensure_future(self.spec.data_backend.delete_report(_inst.wf_id))
+            self._write_in_background(self.spec.data_backend.delete_report(_inst.wf_id))
             if _inst.cancel_mode == "graceful":
-                asyncio.ensure_future(self.spec.data_backend.clear_signal(_inst.wf_id))
+                self._write_in_background(self.spec.data_backend.clear_signal(_inst.wf_id))
 
         # Update scheduler policy, controller counters, and history.
         # DAG-triggered and init requests were not selected by the policy,
@@ -455,7 +455,7 @@ class FinishMixin:
                 self._consecutive_failures,
                 limit,
             )
-            asyncio.ensure_future(self._shutdown(reason="consecutive_failures"))
+            self._start_shutdown("consecutive_failures")
 
     def _check_dag(self, result: WorkflowResult) -> None:
         for dep in self.spec.dependencies:

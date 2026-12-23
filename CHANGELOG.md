@@ -33,6 +33,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `CampaignManager.run()` returns only when the campaign has really finished.
+  - When `max_consecutive_failures` ended a campaign, it returned while the other
+    workflows were still in their grace period, so they could lose the state they
+    were saving, and were missing from the outcome.
+  - It did not wait for its last writes to the data backend. A caller that shut
+    the Dragon or Redis store down next could have them reconnect to it. It now
+    waits up to 10 s.
 - A workflow ended with `FINISH` no longer counts towards its type's learned
   cost. It stopped early, so it made later workflows of the type look cheaper
   than they are.
