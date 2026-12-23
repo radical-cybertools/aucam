@@ -98,7 +98,7 @@ class CancelMixin:
                 f"[WORKFLOW-{inst.wf_id}] adopted after a restart — AuCaM cannot stop its "
                 f"program; sent CANCEL"
             )
-            asyncio.ensure_future(
+            self._write_in_background(
                 self.spec.data_backend.write_signal(inst.wf_id, CampaignDecision.CANCEL)
             )
         inst.future.cancel()
