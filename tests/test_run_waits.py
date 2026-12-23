@@ -10,12 +10,12 @@ from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignDecision,
-    CampaignManager,
     CampaignSpec,
     LocalDictBackend,
     WorkflowConfig,
 )
 from aucam.campaign import _CampaignInstance
+from tests.engine import run_campaign
 
 
 class SlowDeletes(LocalDictBackend):
@@ -59,7 +59,7 @@ def _run(controller, workflows, **kw):
     )
 
     async def main():
-        out = await CampaignManager().run(spec)
+        out = await run_campaign(spec)
         # What the backend looks like the moment run() has returned.
         backend = spec.data_backend
         return out, (getattr(backend, "started", 0), getattr(backend, "finished", 0))
