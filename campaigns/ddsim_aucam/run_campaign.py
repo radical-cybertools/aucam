@@ -44,6 +44,7 @@ from config import (
     load_global,
 )
 from controller import MiniAppsController
+from radical.asyncflow import WorkflowEngine
 from reporting import _log_comparison, _print_policy_summary, _ResultsWriter
 
 from aucam import (
@@ -187,18 +188,7 @@ def _make_policy(name: str, ccfg=None) -> SchedulingPolicy | None:
 
 
 async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace) -> None:
-    """Create the backend and the CampaignManager, run the campaign, print results."""
-    if gcfg.engine == "dragon":
-        from rhapsody.backends.execution.dragon import DragonExecutionBackend
-
-        backend = await DragonExecutionBackend()
-    elif gcfg.engine == "concurrent":
-        from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
-
-        backend = await ConcurrentExecutionBackend()
-    else:
-        backend = None
-
+    """Create the engine and the CampaignManager, run the campaign, print results."""
     name = "miniapps-campaign"
     rw = None
     if gcfg.telemetry.dir:
@@ -221,8 +211,18 @@ async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace
         ccfg.workflows.slow_config().num_step,
     )
 
+    # Last, with only the run between here and its shutdown.
+    if gcfg.engine == "dragon":
+        from rhapsody.backends.execution.dragon import DragonExecutionBackend
+
+        backend = await DragonExecutionBackend()
+    else:
+        from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
+
+        backend = await ConcurrentExecutionBackend()
+    flow = await WorkflowEngine.create(backend=backend)
     cm = CampaignManager(
-        backend=backend,
+        flow,
         enable_telemetry=gcfg.telemetry.enabled,
         telemetry_checkpoint_dir=gcfg.telemetry.dir,
     )
@@ -232,8 +232,7 @@ async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace
     finally:
         if rw:
             rw.close()
-        if backend is not None and hasattr(backend, "shutdown"):
-            await backend.shutdown()
+        await flow.shutdown()  # and with it the backend
     elapsed = time.monotonic() - t0
 
     # Print after the backend is shut down — Dragon no longer intercepts stdout.

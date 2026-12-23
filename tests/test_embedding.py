@@ -21,6 +21,7 @@ from aucam import (
     write_checkpoint,
 )
 from aucam.campaign import _goal_key
+from tests.engine import engine, run_campaign
 
 
 def _spec(ctl, block, **kw) -> CampaignSpec:
@@ -46,9 +47,8 @@ def _spec(ctl, block, **kw) -> CampaignSpec:
     )
 
 
-def _run(spec, cm=None):
-    cm = cm or CampaignManager()
-    return asyncio.run(asyncio.wait_for(cm.run(spec), timeout=30.0))
+def _run(spec):
+    return asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
 
 async def sleeper(reporter) -> None:
@@ -57,14 +57,14 @@ async def sleeper(reporter) -> None:
 
 
 def test_host_signal_handler_survives_run() -> None:
-    cm = CampaignManager(install_signal_handlers=False)
-
     async def main():
-        loop = asyncio.get_running_loop()
-        loop.add_signal_handler(signal.SIGTERM, lambda: None)  # the host's
-        loop.call_later(0.5, cm.stop)
-        out = await asyncio.wait_for(cm.run(_spec(CampaignController(), sleeper)), 20.0)
-        return out, loop.remove_signal_handler(signal.SIGTERM)
+        async with engine() as flow:
+            cm = CampaignManager(flow, install_signal_handlers=False)
+            loop = asyncio.get_running_loop()
+            loop.add_signal_handler(signal.SIGTERM, lambda: None)  # the host's
+            loop.call_later(0.5, cm.stop)
+            out = await asyncio.wait_for(cm.run(_spec(CampaignController(), sleeper)), 20.0)
+            return out, loop.remove_signal_handler(signal.SIGTERM)
 
     out, still_installed = asyncio.run(main())
     assert out.exit_reason == "signal"
@@ -150,20 +150,22 @@ def test_malformed_checkpoint_metric_range_is_dropped(tmp_path) -> None:
 def test_host_signal_handler_is_put_back_by_default() -> None:
     """With the default install_signal_handlers=True AuCaM takes SIGTERM over
     for the run, and gives the host's own handler back when the run ends."""
-    cm = CampaignManager()  # the default
 
     def host() -> None:
         pass
 
     async def main():
-        loop = asyncio.get_running_loop()
-        loop.add_signal_handler(signal.SIGTERM, host)
-        loop.call_later(0.5, cm.stop)
-        out = await asyncio.wait_for(cm.run(_spec(CampaignController(), sleeper)), 20.0)
-        # asyncio has no getter; read its bookkeeping to check whose handler it is.
-        handlers = getattr(loop, "_signal_handlers", None)
-        handle = handlers.get(signal.SIGTERM) if isinstance(handlers, dict) else None
-        return out, loop.remove_signal_handler(signal.SIGTERM), getattr(handle, "_callback", None)
+        async with engine() as flow:
+            cm = CampaignManager(flow)  # the default
+            loop = asyncio.get_running_loop()
+            loop.add_signal_handler(signal.SIGTERM, host)
+            loop.call_later(0.5, cm.stop)
+            out = await asyncio.wait_for(cm.run(_spec(CampaignController(), sleeper)), 20.0)
+            # asyncio has no getter; read its bookkeeping to check whose handler it is.
+            handlers = getattr(loop, "_signal_handlers", None)
+            handle = handlers.get(signal.SIGTERM) if isinstance(handlers, dict) else None
+            callback = getattr(handle, "_callback", None)
+            return out, loop.remove_signal_handler(signal.SIGTERM), callback
 
     out, still_installed, callback = asyncio.run(main())
     assert out.exit_reason == "signal"
@@ -171,72 +173,98 @@ def test_host_signal_handler_is_put_back_by_default() -> None:
     assert callback is host
 
 
-@pytest.fixture
-def process_handlers():
-    """Handlers a host set with signal.signal(), as radical-orbit-endpoint.py
-    does: asyncio knows nothing about them."""
-    got: list[int] = []
+SIGNALS = (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)
 
-    def host(signum, frame) -> None:
-        got.append(signum)
 
-    signals = (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)
-    previous = {sig: signal.signal(sig, host) for sig in signals}
-    yield got, host, signals
-    for sig, handler in previous.items():
-        signal.signal(sig, handler)
+@pytest.fixture(autouse=True)
+def signals_not_blocked():
+    """A process inherits its blocked signals from the shell that started it, and
+    a blocked one is never delivered: these tests must not depend on that."""
+    inherited = signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
+    yield
+    signal.pthread_sigmask(signal.SIG_SETMASK, inherited)
+
+
+def _run_with_host_handlers(spec, host, **manager_kw):
+    """Run with ``host(signum)`` handling the signals through signal.signal(),
+    set after the engine was created (which installs handlers of its own).
+    Returns the outcome and who handles the signals after the run."""
+
+    async def main():
+        async with engine() as flow:
+            loop = asyncio.get_running_loop()
+            for sig in SIGNALS:
+                loop.remove_signal_handler(sig)
+                signal.signal(sig, host)
+            out = await CampaignManager(flow, **manager_kw).run(spec)
+            return out, [signal.getsignal(sig) for sig in SIGNALS]
+
+    previous = {sig: signal.getsignal(sig) for sig in SIGNALS}
+    try:
+        return asyncio.run(asyncio.wait_for(main(), timeout=30.0))
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 @pytest.mark.parametrize("install", [True, False])
-def test_process_signal_handlers_are_put_back(process_handlers, install) -> None:
-    _, host, signals = process_handlers
-    out = _run(
-        _spec(CampaignController(), no_metrics), CampaignManager(install_signal_handlers=install)
-    )
+def test_process_signal_handlers_are_put_back(install) -> None:
+    def host(signum, frame) -> None: ...
+
+    spec = _spec(CampaignController(), no_metrics)
+    out, after = _run_with_host_handlers(spec, host, install_signal_handlers=install)
     assert out.completed == {"w": 1}
-    assert [signal.getsignal(sig) for sig in signals] == [host] * len(signals)
+    assert after == [host] * len(SIGNALS)
 
 
 async def signals_then_finishes(reporter) -> None:
-    for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+    for sig in SIGNALS:
         os.kill(os.getpid(), sig)
         await asyncio.sleep(0.1)
     await reporter.emit(score=1.0)
 
 
-def test_signal_during_a_run_reaches_the_host(process_handlers) -> None:
-    """With install_signal_handlers=False the host decides what a signal means:
-    AsyncFlow's engine must not shut down under the campaign."""
-    got, _, signals = process_handlers
-    out = _run(
+def test_signal_during_a_run_reaches_the_host() -> None:
+    """With install_signal_handlers=False the host decides what a signal means."""
+    got: list[int] = []
+    out, _ = _run_with_host_handlers(
         _spec(CampaignController(), signals_then_finishes),
-        CampaignManager(install_signal_handlers=False),
+        lambda signum, frame: got.append(signum),
+        install_signal_handlers=False,
     )
-    assert got == list(signals)
+    assert got == list(SIGNALS)
     assert out.completed == {"w": 1}
 
 
-def test_sigterm_stops_the_campaign_by_default(process_handlers) -> None:
-    got, host, _ = process_handlers
+async def sends_sigterm(reporter) -> None:
+    os.kill(os.getpid(), signal.SIGTERM)
+    await asyncio.sleep(30)
 
-    async def sends_sigterm(reporter) -> None:
-        os.kill(os.getpid(), signal.SIGTERM)
-        await asyncio.sleep(30)
 
-    out = _run(_spec(CampaignController(), sends_sigterm))
+def test_sigterm_stops_the_campaign_by_default() -> None:
+    got: list[int] = []
+
+    def host(signum, frame) -> None:
+        got.append(signum)
+
+    out, after = _run_with_host_handlers(_spec(CampaignController(), sends_sigterm), host)
     assert out.exit_reason == "signal"
     assert got == []  # AuCaM had it for the run
-    assert signal.getsignal(signal.SIGTERM) is host
+    assert after == [host] * len(SIGNALS)
 
 
-def test_default_disposition_is_put_back() -> None:
-    """A host without handlers of its own gets the system defaults back."""
-    previous = signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    try:
-        _run(_spec(CampaignController(), no_metrics))
-        assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
-    finally:
-        signal.signal(signal.SIGTERM, previous)
+def test_a_signal_that_shuts_the_engine_down_ends_the_campaign() -> None:
+    """A host that asks AuCaM to leave signals alone and sets no handler leaves
+    them to the engine, which shuts down: the campaign must end, not relaunch
+    workflows that are cancelled at once."""
+
+    async def main():
+        async with engine() as flow:
+            cm = CampaignManager(flow, install_signal_handlers=False)
+            return await cm.run(_spec(CampaignController(launch=["w"]), sends_sigterm))
+
+    out = asyncio.run(asyncio.wait_for(main(), timeout=30.0))
+    assert out.exit_reason == "engine_shutdown"
 
 
 # ── what a goal reads: per-workflow best, source, workflow types, count ─────

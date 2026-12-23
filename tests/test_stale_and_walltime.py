@@ -27,13 +27,13 @@ import asyncio
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     PolicyResult,
     WorkflowConfig,
     WorkflowReporter,
     WorkflowResult,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -160,8 +160,7 @@ async def _run_stale() -> None:
         shutdown_timeout_s=5.0,
     )
 
-    cm = CampaignManager()
-    await asyncio.wait_for(cm.run(spec), timeout=15.0)
+    await asyncio.wait_for(run_campaign(spec), timeout=15.0)
 
     assert ctrl2.completions >= 1, "Expected ≥1 good_worker completion"
     # stale_worker must have been cancelled (returncode -1); it never completes (rc=0)
@@ -204,8 +203,7 @@ async def _run_walltime() -> None:
         shutdown_timeout_s=5.0,
     )
 
-    cm = CampaignManager()
-    await asyncio.wait_for(cm.run(spec), timeout=15.0)
+    await asyncio.wait_for(run_campaign(spec), timeout=15.0)
 
     assert ctrl.completions >= 1, "Expected ≥1 fast_worker completion"
 
@@ -255,7 +253,6 @@ async def _run_both() -> None:
         shutdown_timeout_s=5.0,
     )
 
-    cm = CampaignManager()
-    await asyncio.wait_for(cm.run(spec), timeout=15.0)
+    await asyncio.wait_for(run_campaign(spec), timeout=15.0)
 
     assert completions[0] >= 1, "Expected ≥1 fast_worker completion"

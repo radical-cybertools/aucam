@@ -168,7 +168,8 @@ class AccountingMixin:
         if not matches:
             return {}, {}
 
-        jsonl_path = matches[0]
+        # An engine reused for several campaigns has one file per run.
+        jsonl_path = max(matches, key=lambda p: p.stat().st_mtime)
         try:
 
             def _iter_jsonl():

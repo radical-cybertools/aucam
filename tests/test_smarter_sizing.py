@@ -10,7 +10,6 @@ from aucam import (
     BanditSchedulingPolicy,
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
@@ -21,6 +20,7 @@ from aucam import (
     WorkflowReporter,
     WorkflowResult,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -172,7 +172,7 @@ def test_campaign_learns_resource_size_from_reports():
         policy_interval_s=0.02,
         shutdown_timeout_s=5.0,
     )
-    asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
     cpus = [r.resources["cpus"] for r in ctl.results]
     assert cpus[:3] == [16, 16, 16]
     assert cpus[3:] == [4, 4]  # ceil(3 × 1.25)

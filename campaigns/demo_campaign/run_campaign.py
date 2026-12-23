@@ -50,6 +50,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
+from radical.asyncflow import WorkflowEngine
+from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
 from scheduler import make_policy
 
 from aucam import (
@@ -475,7 +477,11 @@ async def run(args: argparse.Namespace) -> None:
     )
 
     t0 = time.monotonic()
-    outcome = await CampaignManager().run(spec)  # returns when the campaign ends
+    flow = await WorkflowEngine.create(backend=await ConcurrentExecutionBackend())
+    try:
+        outcome = await CampaignManager(flow).run(spec)  # returns when the campaign ends
+    finally:
+        await flow.shutdown()
 
     s = outcome.summary  # the controller's get_summary()
     logging.info(

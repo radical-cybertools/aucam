@@ -15,7 +15,6 @@ import pytest
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
@@ -23,6 +22,7 @@ from aucam import (
     format_campaign_summary,
 )
 from aucam.types import CampaignOutcome
+from tests.engine import run_campaign
 
 
 def _outcome(**kw) -> CampaignOutcome:
@@ -116,7 +116,7 @@ def _run(summary_path) -> CampaignOutcome:
         shutdown_timeout_s=5.0,
         summary_path=None if summary_path is None else str(summary_path),
     )
-    return asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+    return asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=60.0))
 
 
 def test_a_campaign_writes_its_summary_where_it_was_told(tmp_path) -> None:

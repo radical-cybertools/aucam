@@ -44,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 from config import CampaignConfig, GlobalConfig, load_campaign, load_global
 from controller import ImpressController, MultiArmController
 from quality import QualityController, good_design_reward, objective_bars
+from radical.asyncflow import WorkflowEngine
 from scheduler import RecordingPolicy, make_policy
 
 from aucam import (
@@ -583,11 +584,9 @@ async def _make_backends(gcfg: GlobalConfig, spec_path: str):
         from rhapsody.backends.execution.dragon import DragonExecutionBackend
 
         return await DragonExecutionBackend()
-    if gcfg.engine == "concurrent":
-        from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
+    from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
 
-        return await ConcurrentExecutionBackend()
-    return None
+    return await ConcurrentExecutionBackend()
 
 
 async def run(
@@ -681,10 +680,10 @@ async def run(
             summary_path=(args.summary or None),
         )
 
-    backend = await _make_backends(gcfg, spec_path)
+    flow = await WorkflowEngine.create(backend=await _make_backends(gcfg, spec_path))
 
     cm = CampaignManager(
-        backend=backend,
+        flow,
         enable_telemetry=gcfg.telemetry.enabled,
         telemetry_checkpoint_dir=gcfg.telemetry.dir or None,
     )
@@ -693,10 +692,7 @@ async def run(
     try:
         outcome = await cm.run(spec)
     finally:
-        # AuCaM does not shut down backends it was given.
-        for b in backend if isinstance(backend, list) else [backend]:
-            if b is not None and hasattr(b, "shutdown"):
-                await b.shutdown()
+        await flow.shutdown()  # and with it every backend
     _log_outcome(outcome)
     if getattr(args, "results_out", None):
         _write_results(

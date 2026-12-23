@@ -10,7 +10,6 @@ import pytest
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     CostCancelRule,
     LaunchRequest,
@@ -18,6 +17,7 @@ from aucam import (
     WorkflowConfig,
     WorkflowReporter,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -111,6 +111,6 @@ def test_stuck_workflow_is_cancelled_improving_one_completes():
         policy_interval_s=0.02,
         shutdown_timeout_s=5.0,
     )
-    asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
     assert ctl.spend_seen
     assert ctl.done == {"stuck": -1, "improving": 0}

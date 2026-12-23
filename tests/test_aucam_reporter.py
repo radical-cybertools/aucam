@@ -22,7 +22,6 @@ from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignDecision,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
@@ -31,6 +30,7 @@ from aucam import (
     WorkflowReporter,
     WorkflowResult,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -214,8 +214,7 @@ async def _run_scalar() -> None:
         shutdown_timeout_s=5.0,
     )
 
-    cm = CampaignManager()
-    await asyncio.wait_for(cm.run(spec), timeout=15.0)
+    await asyncio.wait_for(run_campaign(spec), timeout=15.0)
 
     assert ctrl.completions >= GOAL_COMPLETIONS, (
         f"Expected {GOAL_COMPLETIONS} good completions, got {ctrl.completions}"
@@ -257,8 +256,7 @@ async def _run_dict() -> None:
         shutdown_timeout_s=5.0,
     )
 
-    cm = CampaignManager()
-    await asyncio.wait_for(cm.run(spec), timeout=15.0)
+    await asyncio.wait_for(run_campaign(spec), timeout=15.0)
 
     assert ctrl.completions >= 1, "Expected ≥1 sim_worker completion"
     assert len(ctrl.cancelled) >= 1, "Expected ≥1 diverging_worker cancellation"
@@ -330,9 +328,8 @@ async def _run_both() -> None:
     )
 
     # One manager runs the two campaigns one after the other.
-    cm = CampaignManager()
-    await asyncio.wait_for(cm.run(scalar_spec), timeout=15.0)
-    await asyncio.wait_for(cm.run(dict_spec), timeout=15.0)
+    await asyncio.wait_for(run_campaign(scalar_spec), timeout=15.0)
+    await asyncio.wait_for(run_campaign(dict_spec), timeout=15.0)
 
     assert scalar_ctrl.completions >= GOAL_COMPLETIONS
     assert len(scalar_ctrl.cancelled) >= 1

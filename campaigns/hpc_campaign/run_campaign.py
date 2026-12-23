@@ -44,6 +44,7 @@ from config import (
     load_global,
 )
 from controller import ScoreController
+from radical.asyncflow import WorkflowEngine
 from scheduler import make_policy, print_policy_summary
 from workflows import analysis_worker, sim_worker, sim_worker_b
 
@@ -232,7 +233,7 @@ def _log_outcome(outcome: CampaignOutcome) -> None:
 
 
 async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace) -> None:
-    """Create the CampaignManager, run the campaign, then print results."""
+    """Create the engine and the CampaignManager, run the campaign, print results."""
     backend = await _make_backend(gcfg.engine)
 
     # Dragon's runtime init re-hooks the root logger — re-apply after it returns.
@@ -242,45 +243,50 @@ async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace
             telemetry_dir=gcfg.telemetry.dir,
         )
 
-    data_backend, _rdb = await _make_data_backend(
-        gcfg.engine, gcfg.data_backend, gcfg.redis_server_path
-    )
-
-    cm = CampaignManager(
-        backend=backend,
-        enable_telemetry=gcfg.telemetry.enabled,
-        telemetry_checkpoint_dir=gcfg.telemetry.dir,
-    )
-
-    name = "demo-campaign"
-    rw = _ResultsWriter(Path(gcfg.telemetry.dir) / "results.jsonl") if gcfg.telemetry.dir else None
-    policy = make_policy(gcfg.scheduling.policy)
-    spec = build_spec(
-        name=name,
-        ccfg=ccfg,
-        results_writer=rw,
-        data_backend=data_backend,
-        scheduling_policy=policy,
-        use_cmd_worker=data_backend is not None,
-        summary_path=(args.summary or None),
-    )
-
-    t0 = time.monotonic()
+    # Everything from here on is in the try: whatever fails, the engine and the
+    # data backend are shut down, or Dragon keeps the job alive.
+    flow = await WorkflowEngine.create(backend=backend)
+    data_backend = _rdb = rw = None
     try:
+        data_backend, _rdb = await _make_data_backend(
+            gcfg.engine, gcfg.data_backend, gcfg.redis_server_path
+        )
+        cm = CampaignManager(
+            flow,
+            enable_telemetry=gcfg.telemetry.enabled,
+            telemetry_checkpoint_dir=gcfg.telemetry.dir,
+        )
+
+        name = "demo-campaign"
+        if gcfg.telemetry.dir:
+            rw = _ResultsWriter(Path(gcfg.telemetry.dir) / "results.jsonl")
+        policy = make_policy(gcfg.scheduling.policy)
+        spec = build_spec(
+            name=name,
+            ccfg=ccfg,
+            results_writer=rw,
+            data_backend=data_backend,
+            scheduling_policy=policy,
+            use_cmd_worker=data_backend is not None,
+            summary_path=(args.summary or None),
+        )
+
+        t0 = time.monotonic()
         outcome = await cm.run(spec)
     finally:
-        if rw is not None:
-            rw.close()
-        if _rdb is not None:
-            if hasattr(data_backend, "close"):
-                data_backend.close()
-            await _rdb.shutdown()
-        if backend is not None and hasattr(backend, "shutdown"):
-            await backend.shutdown()
+        try:
+            if rw is not None:
+                rw.close()
+            if _rdb is not None:
+                if hasattr(data_backend, "close"):
+                    data_backend.close()
+                await _rdb.shutdown()
+        finally:
+            await flow.shutdown()  # and with it the backend
     elapsed = time.monotonic() - t0
     _log_outcome(outcome)
 
-    # Print after cm.run() returns — Dragon is fully shut down, stdout is safe.
+    # Print after flow.shutdown() — Dragon is fully shut down, stdout is safe.
     print(f"\n  campaign {name}:")
     print_policy_summary(policy, gcfg.scheduling.policy)
     print(f"\nTotal elapsed: {elapsed:.1f}s", flush=True)
@@ -318,11 +324,9 @@ async def _make_backend(engine: str):
         from rhapsody.backends.execution.dragon import DragonExecutionBackend
 
         return await DragonExecutionBackend()
-    if engine == "concurrent":
-        from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
+    from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
 
-        return await ConcurrentExecutionBackend()
-    return None
+    return await ConcurrentExecutionBackend()
 
 
 async def _make_data_backend(

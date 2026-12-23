@@ -16,7 +16,6 @@ import pytest
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
@@ -24,6 +23,7 @@ from aucam import (
 )
 from aucam.campaign import _CampaignInstance, _reported_amount
 from aucam.reporter import WorkflowReport, clean_report
+from tests.engine import run_campaign
 
 # ── clean_report / from_dict ────────────────────────────────────────────────
 
@@ -194,7 +194,7 @@ async def _bad_final(reporter) -> None:
 
 def test_malformed_reports_do_not_end_the_campaign() -> None:
     spec, ctl = _spec({"good": _good, "bad_live": _bad_live, "bad_final": _bad_final})
-    outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+    outcome = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=60.0))
     assert outcome.exit_reason == "controller_terminate"
     assert outcome.completed == {"good": 1, "bad_live": 1, "bad_final": 1}
     assert {r.workflow_type: r.final_score for r in ctl.results} == {
@@ -208,7 +208,7 @@ def test_unparsable_reported_spending_releases_the_hold() -> None:
     # The run's limit is held while it runs; a bad final cpu_hours must not
     # keep it held (it is charged resources x run time instead).
     spec, _ = _spec({"bad_final": _bad_final}, {"spending": {"cpu_hours": 10.0}})
-    outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+    outcome = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=60.0))
     assert outcome.completed == {"bad_final": 1}
     assert 0 < outcome.spent["cpu_hours"] < 0.01  # ~1 CPU x a fraction of a second
 
@@ -226,6 +226,6 @@ def test_a_failing_policy_cycle_is_skipped(monkeypatch, caplog) -> None:
     monkeypatch.setattr(_CampaignInstance, "_collect_telemetry", flaky)
     spec, _ = _spec({"good": _good})
     with caplog.at_level("ERROR", logger="aucam.campaign"):
-        outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+        outcome = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=60.0))
     assert outcome.completed == {"good": 1}
     assert "policy cycle failed (2 so far)" in caplog.text

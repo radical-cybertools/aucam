@@ -20,7 +20,6 @@ from aucam import (
     CampaignBudget,
     CampaignCheckpoint,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     PolicyResult,
     WorkflowConfig,
@@ -36,6 +35,7 @@ from aucam.checkpoint import (
     _from_json,
     _to_json,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -71,8 +71,7 @@ class _SimpleCtrl(CampaignController):
 
 
 async def _run(spec: CampaignSpec) -> None:
-    cm = CampaignManager()
-    await cm.run(spec)
+    await run_campaign(spec)
 
 
 # ── 1. Unit: CampaignCheckpoint JSON round-trip ───────────────────────────────

@@ -9,7 +9,6 @@ import pytest
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     FIFOSchedulingPolicy,
     LaunchPriority,
@@ -18,6 +17,7 @@ from aucam import (
     WorkflowConfig,
     WorkflowReporter,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -80,7 +80,7 @@ def test_each_type_keeps_its_own_cap(policy, priority):
         policy_interval_s=0.01,
         shutdown_timeout_s=5.0,
     )
-    asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
     assert ctl.peak["big"] == 1
     assert ctl.peak["small"] == 3
 

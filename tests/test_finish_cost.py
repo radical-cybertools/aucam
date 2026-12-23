@@ -14,13 +14,13 @@ from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignDecision,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
     WorkflowConfig,
     WorkflowReporter,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 64, "gpus": 8}
 
@@ -93,7 +93,7 @@ def test_a_finished_run_is_not_a_cost_sample() -> None:
         shutdown_timeout_s=5.0,
         min_cost_samples=1,
     )
-    asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=60.0))
 
     finished = {r.workflow_type for r in ctl.results if getattr(r, "finished", False)}
     assert "truncated" in finished, "the controller did not FINISH the truncated run"

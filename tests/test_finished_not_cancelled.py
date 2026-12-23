@@ -23,7 +23,6 @@ import time
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
@@ -33,6 +32,7 @@ from aucam._cancelling import _finished_itself
 from aucam.campaign import _WorkflowInstance
 from aucam.data_backend import LocalDictBackend
 from aucam.reporter import WorkflowReport
+from tests.engine import run_campaign
 
 H = 3600.0
 LIMIT_CPU_S = 2.0
@@ -159,7 +159,7 @@ def test_one_asked_to_stop_is_cancelled_even_if_it_then_reports_done() -> None:
         policy_interval_s=0.02,
         shutdown_timeout_s=5.0,
     )
-    outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+    outcome = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=60.0))
     first = ctl.results[0]
     assert first.returncode == -1 and first.cancel == "graceful"
     assert first.over_budget  # it was cancelled at its limit, so this stands
@@ -247,7 +247,7 @@ def _run(linger_s: float = 0.3):
         policy_interval_s=0.02,
         shutdown_timeout_s=5.0,
     )
-    outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+    outcome = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=60.0))
     return ctl.results, outcome
 
 

@@ -34,6 +34,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "src"))  # the packages live under src/
 
+from radical.asyncflow import WorkflowEngine  # noqa: E402
+from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend  # noqa: E402
+
 from aucam import (  # noqa: E402
     BanditSchedulingPolicy,
     CampaignBudget,
@@ -57,6 +60,14 @@ def cpu_s(hours: float) -> float:
 
 def cpu_limit(cpu_seconds: float) -> dict[str, float]:
     return {"cpu_hours": cpu_seconds / H}
+
+
+async def _run_campaign(spec: CampaignSpec):
+    flow = await WorkflowEngine.create(backend=await ConcurrentExecutionBackend())
+    try:
+        return await CampaignManager(flow).run(spec)
+    finally:
+        await flow.shutdown()
 
 
 # ── 1. Campaign spending limit ─────────────────────────────────────────────────
@@ -138,7 +149,7 @@ async def _budget_case(cpu_limited: bool) -> dict:
         # B: nothing learned during the run either, so nothing is held for CPU-hours.
         min_cost_samples=3 if cpu_limited else 1000,
     )
-    o = await CampaignManager().run(spec)
+    o = await _run_campaign(spec)
     return {
         "limit": limit,
         "samples": samples,
@@ -211,7 +222,7 @@ async def exp_bandit() -> dict:
         scheduling_policy=RecordingBandit(exploration=2.0),
         policy_interval_s=0.2,
     )
-    o = await CampaignManager().run(spec)
+    o = await _run_campaign(spec)
     return {"picks": picks, "exploration": 2.0, "exit_reason": o.exit_reason}
 
 
@@ -287,7 +298,7 @@ async def exp_runlimit() -> dict:
         ],
         policy_interval_s=0.1,
     )
-    o = await CampaignManager().run(spec)
+    o = await _run_campaign(spec)
     return {
         "limit": limit,
         "cpus": cpus,

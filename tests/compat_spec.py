@@ -17,7 +17,6 @@ from pathlib import Path
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     Goal,
     LaunchRequest,
@@ -25,6 +24,7 @@ from aucam import (
     WorkflowConfig,
     WorkflowDependency,
 )
+from tests.engine import run_campaign
 
 DATA = Path(__file__).parent / "data" / "compat"
 NAME = "compat"
@@ -120,7 +120,7 @@ def _write_fixtures() -> None:
             return super().decide(obs)
 
     ctl = Snap(n=5)
-    asyncio.run(asyncio.wait_for(CampaignManager().run(spec(str(tmp), ctl)), timeout=60))
+    asyncio.run(asyncio.wait_for(run_campaign(spec(str(tmp), ctl)), timeout=60))
     assert ctl.taken, "no mid-run checkpoint was taken"
     reports = {
         "emit": encode_report(

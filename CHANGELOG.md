@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `exit_reason="engine_shutdown"`: the engine was shut down under the campaign.
 - `aucam.__version__`.
 - `context["workflow_id"]`: a Python workflow that takes `context` now knows
   which instance it is, for example to seed each one differently. It replaces
@@ -19,6 +20,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** `CampaignManager` takes the AsyncFlow engine, instead of creating
+  one from `backend=`: `CampaignManager(flow)`, with
+  `flow = await WorkflowEngine.create(backend=[...])`. The engine is yours: AuCaM
+  leaves it running, and you call `await flow.shutdown()`, which also shuts down
+  its backends. A signal handler of your own has to be set after the engine is
+  created.
 - A command-line workflow can set `resources` next to its `task_description`,
   and AuCaM uses `resources`. Before, the two had to agree, so a Dragon task
   with 4 ranks of 8 CPUs could not be described. AuCaM now takes resources from

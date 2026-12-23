@@ -21,12 +21,12 @@ from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignDecision,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
     WorkflowConfig,
 )
+from tests.engine import run_campaign
 
 
 async def _long_running(reporter) -> None:
@@ -85,7 +85,7 @@ def _run(decision: CampaignDecision):
         policy_interval_s=0.05,
         shutdown_timeout_s=5.0,
     )
-    outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+    outcome = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=60.0))
     return ctl.results[0], outcome
 
 

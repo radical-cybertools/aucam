@@ -11,13 +11,13 @@ import pytest
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
     WorkflowConfig,
     WorkflowReporter,
 )
+from tests.engine import run_campaign
 
 
 async def work(reporter: WorkflowReporter, context: dict) -> None:
@@ -67,7 +67,7 @@ def _run(ctl, capacity, wfc):
         shutdown_timeout_s=5.0,
         idle_exit_s=0.3,
     )
-    return asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    return asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
 
 def test_workflows_start_only_within_capacity():

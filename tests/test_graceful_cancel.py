@@ -11,12 +11,12 @@ from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignDecision,
-    CampaignManager,
     CampaignSpec,
     PolicyResult,
     WorkflowConfig,
     WorkflowReporter,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -95,7 +95,7 @@ def _run(ctl, workflows, spending=None, on_limit="cancel", **spec_kw):
         **spec_kw,
     )
     t0 = time.monotonic()
-    out = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    out = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
     return out, time.monotonic() - t0
 
 

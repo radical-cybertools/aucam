@@ -7,6 +7,9 @@ no cluster.
 import asyncio
 import random
 
+from radical.asyncflow import WorkflowEngine
+from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
+
 from aucam import (
     CampaignBudget,
     CampaignController,
@@ -42,7 +45,11 @@ spec = CampaignSpec(
 
 
 async def main() -> None:
-    outcome = await CampaignManager().run(spec)
+    flow = await WorkflowEngine.create(backend=await ConcurrentExecutionBackend())
+    try:
+        outcome = await CampaignManager(flow).run(spec)
+    finally:
+        await flow.shutdown()
     print(outcome.exit_reason, outcome.completed, outcome.spent)
 
 

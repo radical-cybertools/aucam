@@ -12,6 +12,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from . import _asyncflow
 from .budget import BudgetAllocator
 from .campaign import _CampaignInstance
 from .spec import CampaignSpec
@@ -20,11 +21,8 @@ from .types import CampaignOutcome
 
 logger = logging.getLogger(__name__)
 
-# The signals AsyncFlow's WorkflowEngine takes over when it starts on the main
-# thread, with no way to ask it not to.  Windows has no SIGHUP.
-_ENGINE_SIGNALS = tuple(
-    getattr(signal, name) for name in ("SIGHUP", "SIGTERM", "SIGINT") if hasattr(signal, name)
-)
+# The signals AuCaM handles during a run (install_signal_handlers).
+_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
 
 def _registered_handler(loop: asyncio.AbstractEventLoop, sig: signal.Signals):
@@ -64,36 +62,40 @@ def _write_summary(spec: CampaignSpec, outcome: CampaignOutcome) -> None:
 
 class CampaignManager:
     """
-    Runs one campaign and returns its outcome::
+    Runs one campaign on an AsyncFlow engine and returns its outcome::
 
-        cm = CampaignManager()
-        outcome = asyncio.run(cm.run(spec))
-        print(outcome.exit_reason, outcome.completed, outcome.spent)
+        flow = await WorkflowEngine.create(backend=[cpu_backend, gpu_backend])
+        try:
+            outcome = await CampaignManager(flow).run(spec)
+        finally:
+            await flow.shutdown()
+
+    The engine is the caller's: it is created with the backends the campaign
+    needs, its first backend is the default for tasks that name none, and
+    AuCaM never shuts it down.
 
     An agent or a script that plans campaigns calls ``run()`` again with the
     next spec; one ``run()`` at a time.
 
-    For Dragon on HPC, pass the pre-started backend; it is reused across runs
-    and not shut down by AuCaM::
+    By default ``run()`` handles SIGTERM / SIGINT itself, and puts back the
+    handlers it found when it returns.  With ``install_signal_handlers=False``
+    it leaves them alone, and the host calls :meth:`stop`.  Creating the engine
+    installs handlers that shut it down, so such a host sets its own with
+    ``loop.add_signal_handler`` *after* creating the engine.
 
-        backend = await DragonExecutionBackend()
-        cm = CampaignManager(backend=backend)
-
-    By default ``run()`` handles SIGTERM / SIGINT itself.  A host that embeds
-    AuCaM and owns its own shutdown passes ``install_signal_handlers=False``
-    and calls :meth:`stop` instead: its handlers then stay in force during the
-    run.  Either way the host has its own handlers back when ``run()`` returns,
-    whether it set them on the event loop or with ``signal.signal()``.
+    ``enable_telemetry=True`` starts the engine's telemetry for each run and
+    stops it afterwards; it replaces telemetry already started on the engine.
     """
 
     def __init__(
         self,
-        backend: Any = None,
+        flow: Any,
         enable_telemetry: bool = False,
         telemetry_checkpoint_dir: str | None = None,
         install_signal_handlers: bool = True,
     ) -> None:
-        self._backend = backend
+        _asyncflow.check_engine(flow)
+        self._flow = flow
         self._install_handlers = install_signal_handlers
         self._enable_telemetry = enable_telemetry
         self._telemetry_checkpoint_dir = telemetry_checkpoint_dir
@@ -106,32 +108,20 @@ class CampaignManager:
     async def run(self, spec: CampaignSpec) -> CampaignOutcome:
         """Run the campaign until it ends and return its :class:`CampaignOutcome`.
 
-        Creates the AsyncFlow WorkflowEngine (and a local RHAPSODY backend if
-        none was given), runs the campaign, and shuts the engine down.  On
-        SIGTERM / SIGINT (unless ``install_signal_handlers=False``) or on
+        On SIGTERM / SIGINT (unless ``install_signal_handlers=False``) or on
         :meth:`stop`, the campaign shuts down gracefully and the outcome has
-        ``exit_reason="signal"``.
+        ``exit_reason="signal"``.  If the engine is shut down under the
+        campaign, it ends with ``"engine_shutdown"``.
         """
         if self._running:
             raise RuntimeError("CampaignManager runs one campaign at a time")
+        flow = self._flow
+        self._check_flow(flow)
         self._running = True
         self._signalled = False
-        # Before anything else: AsyncFlow's WorkflowEngine installs handlers of
-        # its own, so the host's are gone by the time AuCaM would see them.
-        host_handlers = self._snapshot_signal_handlers()
-
-        from radical.asyncflow import WorkflowEngine
-        from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
-
-        backend = self._backend if self._backend is not None else await ConcurrentExecutionBackend()
-        flow = await WorkflowEngine.create(backend=backend)
-        if not self._install_handlers:
-            # The engine has just replaced them: a signal would shut it down
-            # under the campaign, and the host would never hear of it.
-            self._restore_signal_handlers(host_handlers)
-        logger.info("[CM] WorkflowEngine ready")
+        host_handlers = self._snapshot_signal_handlers() if self._install_handlers else {}
+        telemetry = None
         try:
-            telemetry = None
             if self._enable_telemetry:
                 # start_telemetry returns the manager: keep it, rather than
                 # reading the engine's private attribute for it.
@@ -177,13 +167,10 @@ class CampaignManager:
             except Exception:
                 logger.warning("[CM] stopping asyncflow telemetry failed", exc_info=True)
             finally:
-                # Always shut the engine down, or its threads keep the process alive.
-                await flow.shutdown(skip_execution_backend=self._backend is not None)
-            logger.info("[CM] WorkflowEngine shut down")
-            self._instance = None
-            self._task = None
-            self._running = False
-            self._restore_signal_handlers(host_handlers)
+                self._instance = None
+                self._task = None
+                self._running = False
+                self._restore_signal_handlers(host_handlers)
 
     def stop(self) -> None:
         """Stop the running campaign gracefully, as SIGTERM does.
@@ -197,6 +184,18 @@ class CampaignManager:
             self._task.cancel()
 
     # ── Internals ──────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _check_flow(flow: Any) -> None:
+        """Refuse an engine that cannot run a campaign, before anything starts."""
+        if _asyncflow.is_shut_down(flow):
+            raise RuntimeError("the AsyncFlow engine has been shut down; create a new one")
+        loop = getattr(flow, "loop", None)
+        if loop is not None and loop is not asyncio.get_running_loop():
+            raise RuntimeError(
+                "the AsyncFlow engine belongs to another event loop: create it in the "
+                "coroutine that calls CampaignManager.run()"
+            )
 
     @staticmethod
     def _outcome(
@@ -242,18 +241,15 @@ class CampaignManager:
     def _snapshot_signal_handlers() -> dict[signal.Signals, tuple[tuple | None, Any]]:
         """Who handles each signal as run() begins: the callback on the event
         loop (``loop.add_signal_handler``), if any, and the process's handler
-        (``signal.signal``).  Both AsyncFlow's engine and AuCaM itself replace
-        these, and the host's own handling would otherwise be lost for good by
-        having called run() at all.
+        (``signal.signal``).  AuCaM replaces these, and the host's own handling
+        would otherwise be lost for good by having called run() at all.
 
-        Empty off the main thread, where neither of them installs any.
+        Empty off the main thread, where AuCaM installs none.
         """
         if threading.current_thread() is not threading.main_thread():
             return {}
         loop = asyncio.get_running_loop()
-        return {
-            sig: (_registered_handler(loop, sig), signal.getsignal(sig)) for sig in _ENGINE_SIGNALS
-        }
+        return {sig: (_registered_handler(loop, sig), signal.getsignal(sig)) for sig in _SIGNALS}
 
     @staticmethod
     def _restore_signal_handlers(
@@ -266,10 +262,10 @@ class CampaignManager:
                 if on_loop is not None:
                     callback, args = on_loop
                     loop.add_signal_handler(sig, callback, *args)
-                    continue
-                # Removing the loop's handler resets the process's to the
-                # system default, so the host's goes back after it.
-                loop.remove_signal_handler(sig)
+                else:
+                    loop.remove_signal_handler(sig)
+                # Both of these change the process's handler, so the host's
+                # goes back after them.
                 if process_handler is not None:  # None: not set from Python
                     signal.signal(sig, process_handler)
 
@@ -277,7 +273,7 @@ class CampaignManager:
         """On SIGTERM / SIGINT, stop the campaign gracefully."""
         loop = asyncio.get_running_loop()
         installed = []
-        for sig in (signal.SIGTERM, signal.SIGINT):
+        for sig in _SIGNALS:
             try:
                 loop.add_signal_handler(sig, self.stop)
                 installed.append(sig)

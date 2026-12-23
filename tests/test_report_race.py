@@ -12,13 +12,13 @@ import asyncio
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     LocalDictBackend,
     PolicyResult,
     WorkflowConfig,
 )
+from tests.engine import run_campaign
 
 FINISHED: set[str] = set()
 
@@ -74,6 +74,6 @@ def test_workflow_finishing_during_get_report_does_not_end_campaign() -> None:
         policy_interval_s=0.05,
         shutdown_timeout_s=5.0,
     )
-    outcome = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+    outcome = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=60.0))
     assert outcome.exit_reason == "controller_terminate"
     assert outcome.completed == {"quick": 3}
