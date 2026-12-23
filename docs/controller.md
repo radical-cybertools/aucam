@@ -78,6 +78,7 @@ PolicyResult(
     cancel_queued={"sim": 2},
     goals=[Goal("best", metric="best_energy", threshold=-8.0, direction="minimize")],
     remove_goals=["old_goal"],
+    add_workflows=[WorkflowConfig(name="refine", workflow=refine, ...)],
     terminate=False,
 )
 ```
@@ -92,10 +93,40 @@ Every field is optional:
   `WorkflowResult.reason`.
 - `launch_requests` — new requests. They join the queue, and the scheduler
   decides when each one starts.
+- `add_workflows` — [workflow types to add](#adding-workflow-types).
 - `cancel_queued` — how many queued requests of a type to drop, at most.
 - `goals` — goals to add; one with the same name is replaced.
 - `remove_goals` — names of goals to remove.
 - `terminate` — `True` ends the campaign.
+
+### Adding workflow types
+
+The spec does not have to list every workflow type. The controller can add one at
+any time, for example when the first results show what to run next:
+
+```python
+def decide(self, obs: dict) -> PolicyResult:
+    result = super().decide(obs)
+    if self.best is not None and self.best > 0.8 and not self.refining:
+        self.refining = True
+        result.add_workflows = [
+            WorkflowConfig(name="refine", workflow=refine, launch_on_start=False, ...)
+        ]
+        result.launch_requests.append(LaunchRequest.make("refine", context={"seed": 7}))
+    return result
+```
+
+- An added type is treated like one from the spec: same budget, same limits, and
+  one first request unless `launch_on_start=False`.
+- A type cannot be changed or removed once it is there. Use a new name for a
+  changed one.
+- If the engine lacks one of its `backends`, the type is not added; the log and
+  `CampaignOutcome.failure_examples` say why, and the campaign goes on. The controller
+  can add a corrected one under the same name.
+- [Dependencies](workflows.md#dependencies) cannot be added. Launch follow-up work
+  from `on_complete()` and `decide()` instead.
+- After a [restart](running.md#checkpoint-and-restart), the controller must add
+  its types again. Keep what you need for that in `state()`.
 
 ### When the controller fails
 

@@ -153,9 +153,9 @@ class WorkflowConfig(BaseModel):
     max_start_wait_s: float | None = None
     # The ``name`` of each engine backend this workflow routes tasks to, as in
     # ``@flow.function_task(backend="compute")``.  AuCaM checks them against the
-    # engine before anything starts, so an engine built without one is an error
-    # up front rather than a failure in every workflow.  Empty: only the
-    # engine's default backend.
+    # engine before anything starts (for a workflow added later: when it is
+    # added), so an engine built without one is an error up front rather than
+    # a failure in every workflow.  Empty: only the engine's default backend.
     backends: list[str] = []
     # Its program keeps running, and reporting through Redis or Dragon, when
     # AuCaM stops: after a restart AuCaM follows it by its reports instead of

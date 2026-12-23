@@ -36,6 +36,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `WorkflowConfig.backends`: names of the engine's backends a workflow type routes
   tasks to. `run()` raises `ValueError` before anything starts if the engine lacks one.
+- `PolicyResult.add_workflows`: the controller can add workflow types while the
+  campaign runs, so the spec need not list them all.
 - `exit_reason="engine_shutdown"`: the engine was shut down under the campaign.
 - `WorkflowConfig.survives_restart`.
 - `aucam.__version__`.

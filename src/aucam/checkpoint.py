@@ -151,6 +151,9 @@ class CampaignCheckpoint:
     # Last, so existing positional construction keeps working.
     finished: bool = False
     exit_reason: str | None = None
+    # Workflow types the controller added while the campaign ran.  Their code is
+    # not saved: after a restart the controller has to add them again.
+    added_workflows: list[str] = field(default_factory=list)
 
 
 # ── Serialization ─────────────────────────────────────────────────────────────
@@ -191,6 +194,7 @@ def _from_json(d: dict[str, Any]) -> CampaignCheckpoint:
         dep_satisfied=d.get("dep_satisfied", []),
         dep_triggered=d.get("dep_triggered", []),
         dep_pending=[_request(r) for r in d.get("dep_pending", [])],
+        added_workflows=d.get("added_workflows", []),
         spent=d.get("spent", {}),
         instances_run=d.get("instances_run", 0),
         completed=d.get("completed", 0),
