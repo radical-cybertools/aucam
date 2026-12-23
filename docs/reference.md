@@ -54,6 +54,7 @@ Every setting and result field. Classes and methods are in the
 | `cancel_grace_s` | spec's | Seconds to save and exit after CANCEL |
 | `supports_pause` | `False` | The workflow handles PAUSE and RESUME |
 | `pause_timeout_s` | `None` | Cancel a workflow that does not react to PAUSE in time |
+| `backends` | `[]` | Names of the [backends](workflows.md#choosing-a-backend) its tasks are routed to, checked before the start |
 | `survives_restart` | `False` | Its program may outlive AuCaM: [follow it](running.md#checkpoint-and-restart) after a restart |
 | `on_completion` | `None` | Plain function called with each `WorkflowResult`, for side effects |
 

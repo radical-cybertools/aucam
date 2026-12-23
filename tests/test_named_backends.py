@@ -1,4 +1,9 @@
-"""The engine AuCaM is given: its named backends, whose it is, and what is checked."""
+"""The engine AuCaM is given: its named backends, whose it is, and what is checked.
+
+A workflow type that routes tasks with ``@flow.function_task(backend=...)``
+names those backends in ``WorkflowConfig.backends``; a campaign whose engine
+lacks one must not start.
+"""
 
 from __future__ import annotations
 
@@ -63,7 +68,7 @@ def test_tasks_reach_the_backends_they_name() -> None:
         seen.extend([await on_local(), await on_default()])
 
     async def run(flow):
-        out = await CampaignManager(flow).run(_spec(_wf("routed", routed)))
+        out = await CampaignManager(flow).run(_spec(_wf("routed", routed, backends=["local"])))
 
         @flow.function_task
         async def later() -> str:
@@ -76,6 +81,46 @@ def test_tasks_reach_the_backends_they_name() -> None:
     assert out.completed == {"routed": 1}
     assert seen == ["local", "default"]
     assert after == "still running"
+
+
+def test_a_missing_backend_stops_the_campaign_before_it_starts() -> None:
+    started: list = []
+
+    async def block(flow) -> None:
+        started.append(1)
+
+    spec = _spec(
+        _wf("plain", block),
+        _wf("train", block, backends=["concurrent", "dragon"]),
+        _wf("ai", block, backends=["vllm"]),
+    )
+
+    async def run(flow):
+        with pytest.raises(ValueError) as err:
+            await CampaignManager(flow).run(spec)
+        return str(err.value)
+
+    message = _on_engine(run, "concurrent", "local")
+    # Every problem at once, with what the engine does have.
+    assert "'train'" in message and "'dragon'" in message
+    assert "'ai'" in message and "'vllm'" in message
+    assert "'concurrent', 'local'" in message
+    assert "'plain'" not in message
+    assert started == []
+
+
+def test_an_undeclared_missing_backend_fails_the_workflow_and_says_so() -> None:
+    async def block(flow) -> None:
+        @flow.function_task(backend="dragon")
+        async def step(): ...
+
+        await step()
+
+    spec = _spec(_wf("w", block))
+    spec.max_consecutive_failures = 1
+    out = _on_engine(lambda flow: CampaignManager(flow).run(spec))
+    assert out.exit_reason == "consecutive_failures"
+    assert "Unknown backend 'dragon'" in out.failure_examples["w"]
 
 
 def test_a_block_decorated_with_flow_block_works() -> None:

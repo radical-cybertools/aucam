@@ -72,7 +72,9 @@ class CampaignManager:
 
     The engine is the caller's: it is created with the backends the campaign
     needs, its first backend is the default for tasks that name none, and
-    AuCaM never shuts it down.
+    AuCaM never shuts it down.  A workflow type that routes tasks to other
+    backends names them in ``WorkflowConfig.backends``, and ``run()`` raises
+    ``ValueError`` before anything starts if the engine lacks one.
 
     An agent or a script that plans campaigns calls ``run()`` again with the
     next spec; one ``run()`` at a time.
@@ -116,7 +118,7 @@ class CampaignManager:
         if self._running:
             raise RuntimeError("CampaignManager runs one campaign at a time")
         flow = self._flow
-        self._check_flow(flow)
+        self._check_flow(flow, spec)
         self._running = True
         self._signalled = False
         host_handlers = self._snapshot_signal_handlers() if self._install_handlers else {}
@@ -186,8 +188,8 @@ class CampaignManager:
     # ── Internals ──────────────────────────────────────────────────────────────
 
     @staticmethod
-    def _check_flow(flow: Any) -> None:
-        """Refuse an engine that cannot run a campaign, before anything starts."""
+    def _check_flow(flow: Any, spec: CampaignSpec) -> None:
+        """Refuse an engine that cannot run ``spec``, before anything starts."""
         if _asyncflow.is_shut_down(flow):
             raise RuntimeError("the AsyncFlow engine has been shut down; create a new one")
         loop = getattr(flow, "loop", None)
@@ -196,6 +198,13 @@ class CampaignManager:
                 "the AsyncFlow engine belongs to another event loop: create it in the "
                 "coroutine that calls CampaignManager.run()"
             )
+        problems = [
+            f"workflow {wfc.name!r}: {problem}"
+            for wfc in spec.workflows
+            for problem in _asyncflow.backend_problems(flow, wfc.backends)
+        ]
+        if problems:
+            raise ValueError("; ".join(problems))
 
     @staticmethod
     def _outcome(

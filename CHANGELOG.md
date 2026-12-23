@@ -34,6 +34,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `WorkflowConfig.backends`: names of the engine's backends a workflow type routes
+  tasks to. `run()` raises `ValueError` before anything starts if the engine lacks one.
 - `exit_reason="engine_shutdown"`: the engine was shut down under the campaign.
 - `WorkflowConfig.survives_restart`.
 - `aucam.__version__`.

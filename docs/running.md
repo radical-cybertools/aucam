@@ -5,8 +5,12 @@
 
 ```python
 from radical.asyncflow import WorkflowEngine
+from rhapsody.backends import ConcurrentExecutionBackend, DragonExecutionBackend
 
-flow = await WorkflowEngine.create(backend=[cpu_backend, gpu_backend])
+compute = await DragonExecutionBackend(name="compute")
+local = await ConcurrentExecutionBackend(name="local")
+
+flow = await WorkflowEngine.create(backend=[compute, local])
 try:
     cm = CampaignManager(flow)
     outcome = await cm.run(spec)
@@ -28,9 +32,16 @@ machine with `ConcurrentExecutionBackend`, on a cluster with
 coroutine that calls `run()`. AuCaM leaves it running when the campaign ends, so
 you can use it again; shut it down yourself.
 
-With several backends, give each one a unique name. The first in the list is the
-default, and gets every task that does not name a backend. A workflow sends
-a task elsewhere with `@flow.function_task(backend="gpu")`.
+With [several backends](https://radical-cybertools.github.io/radical.asyncflow/multi_backend/),
+give each one a unique `name` when you create it, such as `"compute"` and `"local"`
+above. The first in the list is the default, and gets every task that does not name
+a backend. A workflow type that names backends [lists them](workflows.md#choosing-a-backend) in
+`WorkflowConfig.backends`. If the engine lacks one, `run()` raises `ValueError`
+before anything starts:
+
+```
+workflow 'train': Unknown backend 'compute': the engine's backends are 'local'
+```
 
 ## How a campaign ends
 
@@ -106,6 +117,7 @@ its README goes through the steps on NCSA Delta.
 |---|---|
 | The workflow does not get a reporter | Name the function's parameter exactly `reporter` |
 | Reports of a program do not arrive | Use the Redis or Dragon [data backend](workflows.md#data-backends), and pass `context["cm_env"]` to the [program](workflows.md#running-a-program) |
+| `Unknown backend` | Create the engine with a backend of that name; see [The engine and its backends](#the-engine-and-its-backends) |
 | A dependent workflow starts too early | Set `launch_on_start=False` on it |
 | The campaign ends with `campaign_idle` too early | Raise `idle_exit_s`, or set it to `None` to never end for this reason |
 | The campaign ends with `spending_limit` right away | Lower the workflows' `spending_limit`, or raise the campaign's: one workflow may not be allowed more than the whole campaign |

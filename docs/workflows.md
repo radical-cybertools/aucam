@@ -43,6 +43,30 @@ WorkflowConfig(
 
 A function you have already decorated with `@flow.block` works too.
 
+## Choosing a backend
+
+If the engine has [several backends](running.md#the-engine-and-its-backends), a
+task can name the one it runs on. It is the `name` you gave the
+backend, as in `DragonExecutionBackend(name="compute")`. List those names in
+`backends`:
+
+```python
+async def train(flow, reporter) -> None:
+    @flow.function_task(backend="local")
+    async def prepare(): ...
+
+    @flow.function_task(backend="compute")
+    async def fit(data): ...
+
+    await reporter.emit(score=await fit(prepare()))
+
+
+WorkflowConfig(name="train", workflow=train, backends=["compute", "local"], ...)
+```
+
+AuCaM checks the names before the campaign starts. Without `backends`, a missing
+one shows only when a workflow asks for it and fails.
+
 ## Running a program
 
 Wrap the program in a workflow that runs it as an executable task:

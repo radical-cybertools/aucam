@@ -2831,9 +2831,11 @@
    "stale_timeout_s",
    "on_completion",
    "max_start_wait_s",
+   "backends",
    "survives_restart"
   ],
   "fields": {
+   "backends": "[]",
    "budget_floor": "{}",
    "cancel_grace_s": "None",
    "launch_on_start": "True",
