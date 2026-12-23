@@ -28,8 +28,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `max_start_wait_s` applies to every workflow type. For a type that sets it, run
   time counts from the first task event or report instead of from the start of its
   block.
-- `WorkflowResult.returncode` of a failed workflow is the `returncode` of the
-  exception that ended it, such as `subprocess.CalledProcessError`, or 1.
+- `WorkflowResult.returncode` of a failed workflow is the `returncode` or `exit_code`
+  of the exception that ended it, such as `subprocess.CalledProcessError`, or 1.
 - After a restart, AuCaM follows a program that kept running only if its type has
   `survives_restart=True`.
 

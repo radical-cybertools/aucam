@@ -212,11 +212,14 @@ class FinishMixin:
                     fut.exception(),
                 )
         elif fut.exception() is not None:
-            # An exception with a returncode (subprocess.CalledProcessError)
-            # says how the workflow's program exited; a signal (negative code)
+            # An exception with a returncode (subprocess.CalledProcessError) or
+            # an exit_code (RHAPSODY's TaskExecutionError) says how the
+            # workflow's program exited; a signal (negative code)
             # maps to the shell convention 128 + N so that -1 keeps meaning
             # "cancelled".
             code = getattr(fut.exception(), "returncode", None)
+            if code is None:
+                code = getattr(fut.exception(), "exit_code", None)
             if not isinstance(code, int) or code == 0:
                 rc = 1
             else:

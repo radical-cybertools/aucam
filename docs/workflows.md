@@ -133,7 +133,17 @@ WorkflowConfig(
 
 `task_description` goes to the backend that runs the task. `resources` tells AuCaM
 how many CPUs and GPUs the workflow holds, so it must match. A program that exits
-with anything but 0 fails its task, and with it the workflow.
+with anything but 0 fails its task, and with it the workflow. Its
+`WorkflowResult.returncode` is then 1. To get the program's own exit code there, pass
+it on:
+
+```python
+    task = run()
+    try:
+        await task
+    except Exception as exc:
+        raise subprocess.CalledProcessError(task.task["exit_code"], "sim") from exc
+```
 
 `context["cm_env"]` has the variables a program needs to
 [report](#reporting) as this workflow. Leave it out if it does not report.
