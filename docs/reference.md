@@ -43,8 +43,8 @@ Every setting and result field. Classes and methods are in the
 | `name` | — | Required |
 | `block` or `launch_cmd` | — | Required: a Python function, or a command line |
 | `spending_limit` | — | Required: what one workflow may spend, at first |
-| `resources` | — | Required: CPUs / GPUs one workflow holds, at first. A command-line workflow can give `task_description` instead |
-| `task_description` | `{}` | Command line only: the task's resource request |
+| `resources` | — | Required: CPUs / GPUs one workflow holds, at first. A command-line workflow without it gets one CPU per process of its `task_description` |
+| `task_description` | `{}` | Command line only: the task's options for the RHAPSODY backend, passed unchanged |
 | `env` | `{}` | Command line only: extra environment variables |
 | `learn` | `True` | `False` keeps `spending_limit` and `resources` fixed |
 | `budget_floor` | `{}` | Drop launches whose limit is below this |

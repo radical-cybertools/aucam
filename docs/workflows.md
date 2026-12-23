@@ -6,10 +6,9 @@ program). All fields are in the [reference](reference.md#workflowconfig).
 
 ## Python workflows
 
-An `async def` that runs in AuCaM's own process and event loop, next to the
-campaign's other Python workflows. Blocking code stalls all of them, so submit
-heavy work as `@flow` tasks and wrap other blocking calls in
-`await asyncio.to_thread(...)`.
+AuCaM runs each Python workflow as an
+[AsyncFlow](https://radical-cybertools.github.io/radical.asyncflow/) block, and
+its tasks on RHAPSODY.
 
 AuCaM passes these arguments to any function that declares them **by exactly
 these names**:
@@ -48,16 +47,17 @@ WorkflowConfig(
     name="sim",
     launch_cmd=["./sim", "--fast"],
     spending_limit={"cpu_hours": 6.0},
-    task_description={"ranks": 4, "cores_per_rank": 8},  # resources: 32 CPUs
+    task_description={"process_templates": [(4, {})]},  # Dragon: 4 ranks
+    resources={"cpus": 32},  # 4 ranks × 8 CPUs
     env={"OMP_NUM_THREADS": "8"},
 )
 ```
 
-The program runs as one task. `task_description` says what the task needs, in the
-terms of the backend that runs it: `ranks`, `cores_per_rank` and `gpus_per_rank`
-for RADICAL-Pilot, `process_template(s)` for Dragon. AuCaM works out `resources`
-from it, here 4 × 8 = 32 CPUs. A program that exits with 0 has succeeded; with
-anything else, it has failed.
+AuCaM runs the program as one AsyncFlow executable task. `task_description`
+goes unchanged to the RHAPSODY backend that runs the task, for example Dragon.
+`resources` tells AuCaM how many CPUs and GPUs the workflow holds while it runs,
+so it can check that the workflow fits in the allocation. A program that exits
+with 0 has succeeded; with anything else, it has failed.
 
 | Variable the program gets | Value |
 |---|---|
@@ -74,6 +74,10 @@ by `_`: `my-key` becomes `CM_CTX_MY_KEY`.
 A report has a **score** and optional **metrics**, a dictionary of other values.
 Each report replaces the previous one, so include everything every time. A
 workflow that never reports still runs, but AuCaM cannot steer it by its results.
+
+A command-line program reports with `aucam-report`, which comes with AuCaM. It
+sends each report through the campaign's data backend, Redis or Dragon, using
+the variables AuCaM gives the program.
 
 === "Python"
 
@@ -97,7 +101,7 @@ Python programs can also use `from aucam_client import Reporter`. Other
 languages can talk to Redis directly; the protocol is in the `aucam_client`
 docstring.
 
-Some metric names mean something to AuCaM:
+Most metrics are yours, for goals and for your controller. AuCaM itself uses these:
 
 | Metric | Use |
 |---|---|
@@ -135,8 +139,9 @@ period (`cancel_grace_s`), PAUSE only with `supports_pause=True`:
     [ "$signal" = PAUSE ] && [ "$(aucam-report wait-resume)" = CANCEL ] && exit 0
     ```
 
-Give a grace period only to workflows that check for CANCEL. Any other workflow
-just keeps running, and spending, until the period is over.
+Give a grace period only to workflows that check for CANCEL. When the period is
+over, or if there is none, AuCaM stops the workflow at once, without warning, and
+any work it has not saved is lost.
 
 ## Data backends
 

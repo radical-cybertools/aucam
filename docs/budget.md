@@ -12,9 +12,9 @@ CampaignBudget(
 )
 ```
 
-You can limit `cpu_hours`, `gpu_hours`, or anything else that your workflows
-report, such as `llm_tokens`. To limit how long a workflow runs, use
-`WorkflowConfig.max_wall_time_s`.
+`spending` can limit any quantity the workflows report. Two limits are set per
+workflow type instead: `WorkflowConfig.max_wall_time_s`, how long one workflow
+may run, and `WorkflowConfig.max_running`, how many may run at once.
 
 Each workflow also gets its own spending limit and resources when it starts; see
 [how much each workflow gets](scheduling.md#how-much-each-workflow-gets).

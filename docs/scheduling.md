@@ -57,12 +57,15 @@ AuCaM sets each amount separately, using the first of these that applies:
    (`min_cost_samples`):
     - spending limit: what they spent on average, **+ 25 %**. Workflows ended
       with `FINISH` are left out, because they stopped early;
-    - resources: each one's peak use, averaged over those workflows, **+ 25 %**
-      and rounded up. This needs workflows that report `cpus_in_use` /
-      `gpus_in_use`;
+    - resources: the most CPUs and GPUs each one's tasks requested at once,
+      averaged over those workflows, **+ 25 %** and rounded up;
 3. after a workflow of the type was cancelled at its limit, that limit
    **+ 25 %**;
 4. the type's starting value (`WorkflowConfig.spending_limit`, `resources`).
+
+A scheduling policy can scale the learned amount in step 2 for each type, as the
+ADR policy does with its `value` factors, or replace these steps with its own
+`size()`.
 
 `learn=False` on a type skips steps 2 and 3. A request whose amount does not fit
 what is left waits while other workflows run, and is dropped once nothing else
@@ -87,15 +90,17 @@ Use [`LLMSchedulingPolicy`](api/aucam/scheduler.md) for language models, and
 
 ## Load-aware launching
 
-With telemetry on, AuCaM also adjusts how many workflows run at once to how busy
-the allocation is:
+With telemetry on, AuCaM adjusts how many workflows may run at once. It starts
+at `max_concurrent_workflows` and, every policy cycle:
 
-- **fewer** when too many tasks are waiting for resources;
-- **more** when the nodes are less busy than `target_utilization`, up to
-  `max_concurrent_workflows`.
+- allows a quarter fewer when more than `max_waiting_tasks` tasks of the
+  running workflows are waiting for resources (by default 2 ×
+  `max_concurrent_workflows`);
+- allows one more when the nodes' CPU or GPU use is below `target_utilization`
+  (default 0.85) and few tasks are waiting, up to `max_concurrent_workflows`.
 
-So set `max_concurrent_workflows` to the most that should ever run at once. To
-keep the number fixed instead, set `target_utilization=None`.
+Running workflows are never stopped; fewer just start. To keep the number fixed,
+set `target_utilization=None`.
 
 ## Writing your own policy
 

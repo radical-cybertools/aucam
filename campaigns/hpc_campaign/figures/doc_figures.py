@@ -452,6 +452,8 @@ def plot_runlimit(d: dict, plt) -> None:
         end = d["traj"][wf_id][-1][0]
         rows.append((info["start"], end, info["plan"], r))
     rows.sort(key=lambda x: x[0])
+    t0 = rows[0][0]  # time from the first workflow's start, so the axis starts at 0
+    rows = [(start - t0, dur, plan, r) for start, dur, plan, r in rows]
     t_lim = d["limit"] / d["cpus"]  # run time at which a run reaches its limit
     fig, ax = plt.subplots(figsize=(10, 0.32 * len(rows) + 1.8))
     n = {"steady": 0, "ok": 0, "cut": 0}
@@ -479,9 +481,12 @@ def plot_runlimit(d: dict, plt) -> None:
         ax.barh(y, dur, left=start, height=0.6, color=color)
         ax.plot([start + t_lim] * 2, [y - 0.38, y + 0.38], color=C_ANN, lw=1.2)
     ax.set_yticks([])
-    ax.set_xlabel("time since the campaign started (s)")
+    ax.set_xlim(left=0)
+    ax.xaxis.set_major_locator(plt.MultipleLocator(0.5))
+    ax.set_xlabel("time since the first workflow started (s)")
     ax.set_title(
-        f"Per-workflow spending limit: {d['limit']:.0f} CPU·s (2 CPUs, so {t_lim:.1f} s of run time)",
+        f"Each workflow may spend {d['limit']:.0f} CPU-seconds. It uses {d['cpus']:.0f} CPUs,"
+        f" so it reaches its limit after {t_lim:.1f} s",
         loc="left",
         fontsize=11,
     )
