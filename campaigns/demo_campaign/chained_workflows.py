@@ -12,9 +12,6 @@ Two ways to run an analysis after a simulation, chosen by the controller.
 AuCaM needs no setting for the chain.  The dependency is AsyncFlow's: a block that is
 given another block's future waits for it.
 
-FIFOSchedulingPolicy makes the controller's priorities decide what runs next.  The
-default bandit chooses between workflow types by how well they do instead.
-
 Usage:
   python chained_workflows.py
 """
@@ -38,7 +35,6 @@ from aucam import (
     CampaignManager,
     CampaignOutcome,
     CampaignSpec,
-    FIFOSchedulingPolicy,
     LaunchPriority,
     LaunchRequest,
     PolicyResult,
@@ -167,7 +163,6 @@ def build_spec() -> CampaignSpec:
             config("analysis", analysis, 0.001),
             config("sim_then_analysis", sim_then_analysis, 0.004),  # for both steps
         ],
-        scheduling_policy=FIFOSchedulingPolicy(),  # priority order, then queue order
         policy_interval_s=0.05,
     )
 

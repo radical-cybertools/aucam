@@ -31,6 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from .queue import PRIORITY_RANK
 from .types import (
     Allocation,
     LaunchRequest,
@@ -308,6 +309,12 @@ class BanditSchedulingPolicy(SchedulingPolicy):
     fields (triggered_by, etc.) encode urgency, which the priority system
     already handles — they are not scheduling-relevant parameters.
 
+    Priority comes first: the bandit chooses among the queued requests with
+    the highest LaunchRequest.priority, and gives a slot to a lower one only
+    if none of those can use it.  It goes by the priority the request was made
+    with, not by the one it ages to while it waits: aging would bring forward
+    the very types the bandit has learned to avoid.
+
     Reward is throughput-based (1.0 = slot produced a result, 0.0 = wasted).
     Science-domain scores belong to the CampaignController, not here.
 
@@ -435,15 +442,16 @@ class BanditSchedulingPolicy(SchedulingPolicy):
         c_eff = self._exploration * math.sqrt(max(0.0, ctx.budget_remaining_fraction))
 
         running = dict(ctx.running_by_type)
-        eligible: list[tuple[float, int, LaunchRequest]] = []
+        eligible: list[tuple[int, float, int, LaunchRequest]] = []
         for idx, req in enumerate(candidates):
             if running.get(req.workflow_type, 0) < ctx.cap(req.workflow_type):
                 ucb = self._ucb(self._arm_key(req), c=c_eff)
                 # idx as tiebreaker preserves original queue order for equal UCB
-                eligible.append((ucb, idx, req))
+                eligible.append((PRIORITY_RANK[req.priority], ucb, idx, req))
 
-        # Descending UCB; ties broken by original position (ascending idx)
-        eligible.sort(key=lambda x: (-x[0], x[1]))
+        # Highest priority, then descending UCB; ties broken by original
+        # position (ascending idx)
+        eligible.sort(key=lambda x: (x[0], -x[1], x[2]))
 
         logger.info(
             "[BANDIT] %s  budget_rem=%.1f%%  c_eff=%.3f  arms=%s",
@@ -454,12 +462,12 @@ class BanditSchedulingPolicy(SchedulingPolicy):
                 self._arm_key(
                     r
                 ): f"μ={self._arms.get(self._arm_key(r), {}).get('mean', float('nan')):.3f}"
-                for _, _, r in eligible
+                for _, _, _, r in eligible
             },
         )
 
         selected: list[LaunchRequest] = []
-        for ucb, _, req in eligible:
+        for _, ucb, _, req in eligible:
             if len(selected) >= slots:
                 break
             t = running.get(req.workflow_type, 0)
