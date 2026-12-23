@@ -18,7 +18,6 @@ from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignDecision,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     LLMSchedulingPolicy,
@@ -29,6 +28,7 @@ from aucam import (
     parse_ranking,
 )
 from aucam.scheduler import _json_from, _openai_chat
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -59,7 +59,7 @@ def _spec(policy, controller=None, n=12, decide_timeout_s=None):
 
 
 def _run(spec):
-    return asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    return asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
 
 def _ctx(cycle=0, running=None):

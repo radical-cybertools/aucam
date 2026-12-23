@@ -19,7 +19,6 @@ import pytest
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchPriority,
     LaunchRequest,
@@ -28,6 +27,7 @@ from aucam import (
     WorkflowReporter,
     WorkflowResult,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -84,8 +84,7 @@ def _run_and_capture(
 
 
 async def _run(spec: CampaignSpec) -> None:
-    cm = CampaignManager()
-    await cm.run(spec)
+    await run_campaign(spec)
 
 
 # ── Simple controller ─────────────────────────────────────────────────────────

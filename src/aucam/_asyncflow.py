@@ -1,4 +1,4 @@
-"""What AuCaM needs from AsyncFlow's telemetry, in one place.
+"""What AuCaM needs from the AsyncFlow engine it is given, in one place.
 
 Everything here goes through public API except reading the raw event log,
 for which radical.asyncflow and rhapsody offer no accessor: ``TelemetryReader``
@@ -8,7 +8,7 @@ only place to change.
 
 Each accessor degrades to "no telemetry" rather than raising, so a release
 that moves something underneath leaves campaigns running, uncharged by task
-rather than stopped.  Checked against radical.asyncflow 0.7 / rhapsody 0.7.
+rather than stopped.  Checked against radical.asyncflow 0.7–0.8 / rhapsody 0.7–0.8.
 """
 
 from __future__ import annotations
@@ -29,6 +29,25 @@ def _missing(what: str) -> None:
     if what not in _warned:
         _warned.add(what)
         logger.debug("[ASYNCFLOW] %s not available in this radical.asyncflow", what)
+
+
+def check_engine(flow: Any) -> None:
+    """Raise TypeError unless ``flow`` can run AuCaM's blocks."""
+    if not all(callable(getattr(flow, a, None)) for a in ("block", "function_task")):
+        raise TypeError(
+            "CampaignManager needs an AsyncFlow engine, got "
+            f"{type(flow).__name__}: flow = await WorkflowEngine.create(backend=[...]); "
+            "CampaignManager(flow)"
+        )
+
+
+def is_shut_down(flow: Any) -> bool:
+    """True once the engine's shutdown has begun: nothing runs on it any more."""
+    down = getattr(flow, "is_shutting_down", None)  # radical.asyncflow >= 0.8
+    if down is None:
+        event = getattr(flow, "_shutdown_event", None)
+        down = event is not None and event.is_set()
+    return down is True
 
 
 def session_id(tel: Any) -> str | None:

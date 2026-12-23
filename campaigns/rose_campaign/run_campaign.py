@@ -43,6 +43,7 @@ from controller import (  # noqa: E402
     slice_reward,
     validate_type,
 )
+from radical.asyncflow import WorkflowEngine  # noqa: E402
 from ranked_bandit import RankedBanditPolicy  # noqa: E402
 from workflows import make_learner, make_validator  # noqa: E402
 
@@ -243,12 +244,16 @@ async def main() -> int:
         ccfg.rose.workdir(),
     )
 
+    flow = await WorkflowEngine.create(backend=await _backend(gcfg.engine, gcfg.task_threads))
     manager = CampaignManager(
-        backend=await _backend(gcfg.engine, gcfg.task_threads),
+        flow,
         enable_telemetry=bool(args.telemetry_dir) or gcfg.telemetry.enabled,
         telemetry_checkpoint_dir=args.telemetry_dir,
     )
-    outcome = await manager.run(spec)
+    try:
+        outcome = await manager.run(spec)
+    finally:
+        await flow.shutdown()
     logger.info(
         "exit_reason=%s spent=%s wall=%s", outcome.exit_reason, outcome.spent, outcome.elapsed_s
     )

@@ -38,6 +38,7 @@ from aucam.checkpoint import (
     _from_json,
     _to_json,
 )
+from tests.engine import engine, run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -51,8 +52,7 @@ async def quick(reporter: WorkflowReporter) -> None:
 
 
 async def _run_campaign(spec: CampaignSpec, timeout: float = 20.0) -> None:
-    cm = CampaignManager()
-    await asyncio.wait_for(cm.run(spec), timeout=timeout)
+    await asyncio.wait_for(run_campaign(spec), timeout=timeout)
 
 
 # ── B0: any budget dimension ──────────────────────────────────────────────────
@@ -206,7 +206,7 @@ def test_campaign_idle_exit() -> None:
         shutdown_timeout_s=5.0,
     )
 
-    out = asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=15.0))
+    out = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=15.0))
     assert out.exit_reason == "campaign_idle", f"got: {out.exit_reason}"
 
 
@@ -259,10 +259,9 @@ def test_idle_exit_s_values() -> None:
 
 def test_idle_exit_s_custom_value_ends_campaign() -> None:
     """With idle_exit_s=0.5 an idle campaign ends well before the 5 s default."""
-    cm = CampaignManager()
     t0 = time.time()
     out = asyncio.run(
-        asyncio.wait_for(cm.run(_idle_spec("idle_custom", idle_exit_s=0.5)), timeout=15.0)
+        asyncio.wait_for(run_campaign(_idle_spec("idle_custom", idle_exit_s=0.5)), timeout=15.0)
     )
     assert out.exit_reason == "campaign_idle"
     assert time.time() - t0 < 4.5
@@ -272,14 +271,15 @@ def test_idle_exit_s_none_keeps_campaign_waiting() -> None:
     """With idle_exit_s=None an idle campaign keeps waiting until stopped."""
 
     async def run() -> str:
-        cm = CampaignManager()
-        task = asyncio.ensure_future(cm.run(_idle_spec("idle_never", idle_exit_s=None)))
-        await asyncio.sleep(6.5)  # longer than the 5 s 'auto' window
-        inst = cm._instance
-        still_running = not task.done() and inst.exit_reason == "unknown"
-        cm.stop()
-        out = await asyncio.wait_for(task, timeout=15.0)
-        return "waiting" if still_running else out.exit_reason
+        async with engine() as flow:
+            cm = CampaignManager(flow)
+            task = asyncio.ensure_future(cm.run(_idle_spec("idle_never", idle_exit_s=None)))
+            await asyncio.sleep(6.5)  # longer than the 5 s 'auto' window
+            inst = cm._instance
+            still_running = not task.done() and inst.exit_reason == "unknown"
+            cm.stop()
+            out = await asyncio.wait_for(task, timeout=15.0)
+            return "waiting" if still_running else out.exit_reason
 
     assert asyncio.run(asyncio.wait_for(run(), timeout=20.0)) == "waiting"
 

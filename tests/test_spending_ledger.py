@@ -7,10 +7,10 @@ import asyncio
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     WorkflowConfig,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -44,7 +44,7 @@ def _spec(name: str, limit_cpu_h: float) -> CampaignSpec:
 
 
 def test_spending_is_charged_and_returned_in_outcome() -> None:
-    out = asyncio.run(asyncio.wait_for(CampaignManager().run(_spec("a", 6.0)), timeout=30.0))
+    out = asyncio.run(asyncio.wait_for(run_campaign(_spec("a", 6.0)), timeout=30.0))
     assert out.goal_reached
     assert out.exit_reason == "goals_satisfied"
     assert 0.0 < out.spent.get("cpu_hours", 0.0) < 1e-3

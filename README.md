@@ -38,6 +38,9 @@ pip install aucam    # Python 3.11 or newer
 import asyncio
 import random
 
+from radical.asyncflow import WorkflowEngine
+from rhapsody.backends.execution.concurrent import ConcurrentExecutionBackend
+
 from aucam import CampaignBudget, CampaignController, CampaignManager, CampaignSpec, WorkflowConfig
 
 
@@ -61,8 +64,17 @@ spec = CampaignSpec(
     policy_interval_s=0.5,
 )
 
-outcome = asyncio.run(CampaignManager().run(spec))
-print(outcome.exit_reason, outcome.completed, outcome.spent)
+
+async def main() -> None:
+    flow = await WorkflowEngine.create(backend=await ConcurrentExecutionBackend())
+    try:
+        outcome = await CampaignManager(flow).run(spec)
+    finally:
+        await flow.shutdown()
+    print(outcome.exit_reason, outcome.completed, outcome.spent)
+
+
+asyncio.run(main())
 ```
 
 ## Documentation

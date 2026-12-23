@@ -22,7 +22,6 @@ from aucam import (  # noqa: E402
     CampaignBudget,
     CampaignController,
     CampaignDecision,
-    CampaignManager,
     CampaignSpec,
     LaunchPriority,
     LaunchRequest,
@@ -32,6 +31,7 @@ from aucam import (  # noqa: E402
 )
 from aucam_client import Reporter, ReporterConfigError, encode_report  # noqa: E402
 from aucam_client.cli import main as cli_main  # noqa: E402
+from tests.engine import run_campaign  # noqa: E402
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -299,8 +299,7 @@ def test_shell_workflow_reports_through_cli(redis_endpoint) -> None:
         policy_interval_s=0.05,
         shutdown_timeout_s=5.0,
     )
-    cm = CampaignManager()
-    asyncio.run(asyncio.wait_for(cm.run(spec), timeout=60.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=60.0))
     r = ctl.results[0]
     assert r.returncode == 0
     assert r.final_score == 0.9
@@ -340,7 +339,7 @@ def test_python_workflow_reports_through_redis(redis_endpoint) -> None:
         policy_interval_s=0.05,
         shutdown_timeout_s=5.0,
     )
-    asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=60.0))
     r = ctl.results[0]
     assert r.returncode == 0
     assert r.final_score == 0.8  # the last report, read back as JSON

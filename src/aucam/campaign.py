@@ -370,6 +370,13 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         _idle_since: float | None = None
         while not self._done:
             self._slot_event.clear()
+            if _asyncflow.is_shut_down(self._flow):
+                # Its owner, or a signal, shut the engine down: whatever is
+                # launched now is cancelled at once, and would be relaunched
+                # forever.
+                logger.error("[CM] %s: the AsyncFlow engine was shut down", self.name)
+                await self._shutdown(reason="engine_shutdown")
+                return
             await self._drain_queue()
             if (
                 not self._queue

@@ -37,3 +37,6 @@ another AuCaM campaign.
 - **Execution** — every workflow runs as one AsyncFlow block on a RHAPSODY
   backend. *Why:* Python functions and command-line programs can then be
   launched, cancelled, followed and charged in the same way.
+- **Engine** — created by you, with its RHAPSODY backends, and passed to AuCaM.
+  *Why:* you know the machine, and can use
+  [several backends](running.md#the-engine-and-its-backends) at once.

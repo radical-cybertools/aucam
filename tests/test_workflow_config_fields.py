@@ -21,13 +21,13 @@ from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignDecision,
-    CampaignManager,
     CampaignSpec,
     PolicyResult,
     WorkflowConfig,
     WorkflowReporter,
     WorkflowResult,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -152,8 +152,7 @@ def _run_pause_scenario(supports_pause: bool) -> tuple[int, list[str]]:
             policy_interval_s=0.05,
             shutdown_timeout_s=5.0,
         )
-        cm = CampaignManager()
-        asyncio.run(asyncio.wait_for(cm.run(spec), timeout=15.0))
+        asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=15.0))
     finally:
         log.removeHandler(handler)
 

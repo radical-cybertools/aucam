@@ -22,8 +22,9 @@ from pathlib import Path
 
 import pytest
 
-from aucam import CampaignManager, WorkflowReport, read_checkpoint
+from aucam import WorkflowReport, read_checkpoint
 from tests.compat_spec import DATA, NAME, Driver, spec
+from tests.engine import run_campaign
 
 CHECKPOINT = DATA / "checkpoint_running.json"
 REPORTS = DATA / "reports_aucam_client.json"
@@ -40,9 +41,7 @@ def test_campaign_resumes_from_an_old_checkpoint(tmp_path: Path) -> None:
     old = json.loads(CHECKPOINT.read_text())
     shutil.copy(CHECKPOINT, tmp_path / f"{NAME}.json")
     ctl = Driver(n=5)
-    outcome = asyncio.run(
-        asyncio.wait_for(CampaignManager().run(spec(str(tmp_path), ctl)), timeout=60)
-    )
+    outcome = asyncio.run(asyncio.wait_for(run_campaign(spec(str(tmp_path), ctl)), timeout=60))
     assert outcome.exit_reason == "controller_terminate"
     # Resumed, not restarted: earlier spending and completed work still count.
     assert outcome.spent["cpu_hours"] >= old["spent"]["cpu_hours"]

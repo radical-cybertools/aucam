@@ -25,6 +25,8 @@ Guidance for Claude Code in this repository.
   caller (a script or an agent) plans the next campaign from the outcome.
 - Every workflow runs as one AsyncFlow block (`launch_cmd` = a block with one
   executable task).
+- The caller creates the AsyncFlow engine, with its backends, and owns it:
+  `CampaignManager(flow)` never creates or shuts one down.
 - Other people's code uses AuCaM: keep the public API (`aucam.__all__`,
   `aucam_client`, `aucam-report`) compatible. Add, don't remove or rename;
   new fields and parameters go last and have defaults. `tests/test_api_snapshot.py`
@@ -44,6 +46,8 @@ Guidance for Claude Code in this repository.
   function declares parameters with exactly these names.
 - `_on_done` (in `_launch`) is a synchronous done-callback: it cannot await.
 - Command-line workflows can report only with the Redis or Dragon backend.
+- `WorkflowEngine.create()` takes over SIGHUP / SIGTERM / SIGINT: a host's own
+  handlers must be set after it.
 - `terminate=True` ends a campaign with `goals_satisfied` if the controller's
   `is_goal_reached()` is true (as with the built-in `goal_type`/`goal_n`), else
   with `controller_terminate`.

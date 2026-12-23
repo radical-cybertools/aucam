@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -35,6 +36,7 @@ from aucam import (
     WorkflowConfig,
 )
 from aucam.campaign import _correlate_events
+from tests.engine import engine, run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -73,15 +75,13 @@ def test_signal_shuts_campaign_down_gracefully(tmp_path) -> None:
         ],
         checkpoint_dir=str(tmp_path),
     )
-    cm = CampaignManager()
 
     async def main() -> None:
-        async def stop() -> None:
-            await asyncio.sleep(0.5)
-            cm.stop()  # what the SIGTERM handler does
-
-        asyncio.ensure_future(stop())
-        out["o"] = await asyncio.wait_for(cm.run(spec), timeout=20.0)
+        async with engine() as flow:
+            cm = CampaignManager(flow)
+            # what the SIGTERM handler does
+            asyncio.get_running_loop().call_later(0.5, cm.stop)
+            out["o"] = await asyncio.wait_for(cm.run(spec), timeout=20.0)
 
     out: dict = {}
     asyncio.run(main())
@@ -146,8 +146,7 @@ def test_per_type_cap_enforced(priority) -> None:
         ),
         scheduling_policy=GreedyPolicy(),
     )
-    cm = CampaignManager()
-    asyncio.run(asyncio.wait_for(cm.run(spec), timeout=30.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
     assert running["max"] == 1
 
 
@@ -193,8 +192,7 @@ def test_restore_does_not_duplicate_initial_requests(tmp_path) -> None:
         ],
         checkpoint_dir=str(tmp_path),
     )
-    cm = CampaignManager()
-    asyncio.run(asyncio.wait_for(cm.run(spec), timeout=30.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
     assert ctl.completed == {"q": 1}
 
 
@@ -212,7 +210,6 @@ class GoalCtl(CampaignController):
 
 
 def test_goal_reached_when_goals_satisfied() -> None:
-    cm = CampaignManager()
     spec = _spec(
         "goal",
         GoalCtl(),
@@ -222,7 +219,7 @@ def test_goal_reached_when_goals_satisfied() -> None:
             )
         ],
     )
-    outcome = asyncio.run(asyncio.wait_for(cm.run(spec), timeout=30.0))
+    outcome = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
     assert outcome.goal_reached is True
     assert outcome.exit_reason == "goals_satisfied"
 
@@ -257,7 +254,7 @@ def test_budget_observation_is_campaign_ledger() -> None:
             spending={"cpu_hours": 2.0},
         ),
     )
-    asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
     assert set(spy.seen) == {"limits", "spent", "in_flight", "burn", "by_type", "capacity"}
     assert spy.seen["limits"] == {"cpu_hours": 2.0}
 
@@ -307,16 +304,19 @@ def test_final_report_read_for_remote_backend() -> None:
         data_backend=RemoteLikeBackend(),
         policy_interval_s=30.0,
     )
-    cm = CampaignManager()
 
     async def main() -> None:
-        async def stop() -> None:
-            while not ctl.results:
-                await asyncio.sleep(0.05)
-            cm.stop()
+        async with engine() as flow:
+            cm = CampaignManager(flow)
 
-        asyncio.ensure_future(stop())
-        await asyncio.wait_for(cm.run(spec), timeout=20.0)
+            async def stop() -> None:
+                while not ctl.results:
+                    await asyncio.sleep(0.05)
+                cm.stop()
+
+            stopper = asyncio.ensure_future(stop())
+            await asyncio.wait_for(cm.run(spec), timeout=20.0)
+            await stopper
 
     asyncio.run(main())
     r = ctl.results[0]
@@ -343,9 +343,8 @@ def test_correlation_recognises_task_canceled() -> None:
 
 
 def test_run_returns_outcome_and_runs_again() -> None:
-    cm = CampaignManager()
-
-    async def main() -> None:
+    async def main(flow) -> None:
+        cm = CampaignManager(flow)
         spec = _spec(
             "r1",
             CampaignController(),
@@ -388,16 +387,20 @@ def test_run_returns_outcome_and_runs_again() -> None:
         assert second.campaign_name == "r2"
         assert second.exit_reason == "controller_terminate"
 
-    asyncio.run(main())
+    async def on_one_engine() -> None:
+        async with engine() as flow:
+            await main(flow)
+
+    asyncio.run(on_one_engine())
 
 
 # ── 9. removed settings ─────────────────────────────────────────────────────
 
 
 def test_removed_manager_settings() -> None:
-    for kw in ("slurm_account", "qos", "telemetry_interval_s", "global_budget"):
+    for kw in ("backend", "slurm_account", "qos", "telemetry_interval_s", "global_budget"):
         with pytest.raises(TypeError):
-            CampaignManager(**{kw: "x"})
+            CampaignManager(MagicMock(), **{kw: "x"})
     wfc = WorkflowConfig(
         spending_limit={"cpu_hours": 1000.0}, resources={"cpus": 1}, name="w", block=sleeper
     )
@@ -411,7 +414,6 @@ def test_policy_instance_reused_across_runs() -> None:
     from aucam import BanditSchedulingPolicy
 
     shared = BanditSchedulingPolicy()
-    cm = CampaignManager()
 
     async def quick(reporter) -> None:
         await reporter.emit(score=1.0)
@@ -431,7 +433,7 @@ def test_policy_instance_reused_across_runs() -> None:
             ],
             scheduling_policy=shared,
         )
-        asyncio.run(asyncio.wait_for(cm.run(spec), timeout=30.0))
+        asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
         pulls.append(shared.arm_stats()["q"]["n"])
     # The second campaign adds to what the policy learned in the first.
     assert 0 < pulls[0] < pulls[1]

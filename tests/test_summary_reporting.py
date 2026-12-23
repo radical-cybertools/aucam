@@ -23,7 +23,6 @@ import numbers
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     CostCancelRule,
     Goal,
@@ -31,6 +30,7 @@ from aucam import (
     WorkflowConfig,
     WorkflowReporter,
 )
+from tests.engine import run_campaign
 
 
 class UpTo(CampaignController):
@@ -78,7 +78,7 @@ def _spec(block, ctl) -> CampaignSpec:
 
 
 def _run(spec):
-    return asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    return asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
 
 # ── report_issues ───────────────────────────────────────────────────────────

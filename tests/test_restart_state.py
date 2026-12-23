@@ -10,7 +10,6 @@ from aucam import (
     CampaignBudget,
     CampaignCheckpoint,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
@@ -28,6 +27,7 @@ from aucam.checkpoint import (
     _from_json,
     _to_json,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -145,7 +145,7 @@ def test_held_requests_and_triggers_are_restored(tmp_path: Path):
         shutdown_timeout_s=5.0,
         checkpoint_dir=str(tmp_path),
     )
-    asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
     sims = [r for r in ctl.results if r.workflow_type == "sim"]
     ans = [r for r in ctl.results if r.workflow_type == "analysis"]

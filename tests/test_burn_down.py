@@ -8,13 +8,13 @@ import asyncio
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
     WorkflowConfig,
     WorkflowReporter,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -72,7 +72,7 @@ def test_burn_down_fields():
         policy_interval_s=0.05,
         shutdown_timeout_s=5.0,
     )
-    asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
     first, last = ctl.views[0], ctl.views[-1]
     assert first["burn"]["cpu_hours"]["rate_per_hour"] == 0.0
@@ -131,7 +131,7 @@ def test_projected_includes_queued_requests():
         policy_interval_s=0.03,
         shutdown_timeout_s=5.0,
     )
-    asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
     queued, view = next((q, v) for q, v in ctl.views if q == 2)
     b = view["burn"]["cpu_hours"]
     expected = view["spent"].get("cpu_hours", 0.0) + view["in_flight"]["cpu_hours"] + 2 * 2.0 / H

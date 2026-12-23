@@ -15,7 +15,6 @@ from aucam import (
     CampaignCheckpoint,
     CampaignController,
     CampaignDecision,
-    CampaignManager,
     CampaignSpec,
     Goal,
     LocalDictBackend,
@@ -28,6 +27,7 @@ from aucam import (
     write_checkpoint,
 )
 from aucam.checkpoint import ActiveWorkflowRecord
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -98,7 +98,7 @@ def _ckpt(tmp_path, **kw):
 
 
 def _run(spec):
-    return asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=30.0))
+    return asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
 
 def test_lost_workflow_is_charged_and_run_again(tmp_path: Path):
@@ -194,7 +194,7 @@ def _adopt_case(tmp_path, feed, stale=None, n=1):
 
     async def main():
         task = asyncio.ensure_future(feed(backend))
-        out = await asyncio.wait_for(CampaignManager().run(spec), timeout=30.0)
+        out = await asyncio.wait_for(run_campaign(spec), timeout=30.0)
         task.cancel()
         return out
 
@@ -312,7 +312,7 @@ def test_cancelling_an_adopted_workflow_sends_cancel(tmp_path: Path):
 
     async def main():
         task = asyncio.ensure_future(feed(backend))
-        await asyncio.wait_for(CampaignManager().run(spec), timeout=30.0)
+        await asyncio.wait_for(run_campaign(spec), timeout=30.0)
         task.cancel()
 
     asyncio.run(main())

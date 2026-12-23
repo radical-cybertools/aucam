@@ -10,7 +10,6 @@ from pathlib import Path
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
@@ -19,6 +18,7 @@ from aucam import (
     checkpoint_path,
     read_checkpoint,
 )
+from tests.engine import run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -77,7 +77,7 @@ def _run(ctl, wfc, tmp_path=None):
         shutdown_timeout_s=5.0,
         checkpoint_dir=str(tmp_path) if tmp_path else None,
     )
-    asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=60.0))
     return [round(r.spending_limit.get("cpu_hours", 0) * H, 4) for r in ctl.results]
 
 

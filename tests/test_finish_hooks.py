@@ -12,7 +12,6 @@ import asyncio
 from aucam import (
     CampaignBudget,
     CampaignController,
-    CampaignManager,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
@@ -21,6 +20,7 @@ from aucam import (
 )
 from aucam.campaign import _CampaignInstance
 from aucam.scheduler import FIFOSchedulingPolicy
+from tests.engine import run_campaign
 
 
 async def _quick() -> None:
@@ -53,7 +53,7 @@ def _run(controller, workflows, **spec_kw):
         idle_exit_s=1.0,
         **spec_kw,
     )
-    return asyncio.run(asyncio.wait_for(CampaignManager().run(spec), timeout=60.0))
+    return asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=60.0))
 
 
 class RaisingOnComplete(CampaignController):

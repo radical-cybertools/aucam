@@ -4,18 +4,33 @@
 [outcome](reference.md#campaignoutcome):
 
 ```python
-cm = CampaignManager()
-outcome = await cm.run(spec)
+from radical.asyncflow import WorkflowEngine
+
+flow = await WorkflowEngine.create(backend=[cpu_backend, gpu_backend])
+try:
+    cm = CampaignManager(flow)
+    outcome = await cm.run(spec)
+finally:
+    await flow.shutdown()
 print(outcome.exit_reason, outcome.goal_reached, outcome.spent)
 ```
 
 To run several campaigns, call `run()` again: read one outcome, then decide what
 the next campaign should do. A manager runs one campaign at a time.
 
-By default, AuCaM runs tasks on the local machine. To run them elsewhere, for
-example with Dragon on a cluster, pass a RHAPSODY backend:
-`CampaignManager(backend=...)`. AuCaM leaves your backend running when the
-campaign ends, so you can use it again.
+## The engine and its backends
+
+Workflows run on an
+[AsyncFlow](https://radical-cybertools.github.io/radical.asyncflow/) engine that
+you create and pass to `CampaignManager`. It decides where tasks run: on this
+machine with `ConcurrentExecutionBackend`, on a cluster with
+`DragonExecutionBackend`, or on several backends at once. Create it in the same
+coroutine that calls `run()`. AuCaM leaves it running when the campaign ends, so
+you can use it again; shut it down yourself.
+
+With several backends, give each one a unique name. The first in the list is the
+default, and gets every task that does not name a backend. A workflow sends
+a task elsewhere with `@flow.function_task(backend="gpu")`.
 
 ## How a campaign ends
 
@@ -28,14 +43,16 @@ campaign ends, so you can use it again.
 | `spending_limit` | The budget is used up, or too little is left for any queued workflow |
 | `campaign_idle` | Nothing was queued or running for `idle_exit_s` |
 | `consecutive_failures` | `max_consecutive_failures` workflows failed in a row (off by default) |
+| `engine_shutdown` | The AsyncFlow engine was shut down while the campaign ran |
 | `signal` | It was told to stop: by `cm.stop()`, Ctrl+C, or SIGTERM, which a cluster sends before it ends a job |
 
 AuCaM then stops what is still running, saves a final checkpoint if checkpoints
 are on, and returns the outcome.
 
 If AuCaM runs inside a program that handles SIGINT and SIGTERM itself, use
-`CampaignManager(install_signal_handlers=False)` and call `cm.stop()` from that
-program.
+`CampaignManager(flow, install_signal_handlers=False)` and call `cm.stop()` from
+that program. Creating the engine installs handlers that shut it down, so set
+yours after it, with `loop.add_signal_handler()`, which replaces them.
 
 ## The summary file
 
