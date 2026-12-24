@@ -32,6 +32,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   of the exception that ended it, such as `subprocess.CalledProcessError`, or 1.
 - After a restart, AuCaM follows a program that kept running only if its type has
   `survives_restart=True`.
+- Telemetry belongs to the engine, and the engine belongs to the driver.
+  `CampaignManager.run()` uses the telemetry already started on the engine, and
+  `enable_telemetry=True` starts one only when the engine has none, stopping
+  afterwards only what it started itself. It used to start one unconditionally,
+  which replaced any the driver had started and left it running but detached.
+- `CampaignBudget.overcommit` defaults to 1.25, so load-aware launching can give
+  out a quarter more than the capacity while the nodes are under
+  `target_utilization`. A workflow holds what it was given for its whole run
+  while its tasks hold the nodes for part of it, so at 1.0 the resource check
+  kept nodes idle. Set `overcommit=1.0` to keep the old behaviour.
+- A campaign running without engine telemetry says so once at the start, naming
+  what is inactive: load-aware launching, overcommit, and resource sizing from
+  anything but `cpus_in_use` / `gpus_in_use` reports.
 
 ### Removed
 
@@ -88,6 +101,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   improving.
 - When `observe()` returns something other than a number for a goal's metric,
   `goals_without_data` says so, instead of that no workflow reported it.
+- The controller's `take_usage()` is collected even when `decide()` fails or
+  times out, as the scheduling policy's already was: an agentic controller's
+  tokens are spent whether or not its decision came back.
 
 ## [0.2.0] 2026-12-16
 
