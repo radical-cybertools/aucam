@@ -759,10 +759,12 @@
    "policy_state",
    "controller_state",
    "finished",
-   "exit_reason"
+   "exit_reason",
+   "added_workflows"
   ],
   "fields": {
    "active": "<factory>",
+   "added_workflows": "<factory>",
    "allocations": "<factory>",
    "budget_cancels": "0",
    "campaign_name": "<required>",
@@ -1947,9 +1949,11 @@
    "cancel_queued",
    "goals",
    "remove_goals",
-   "reasons"
+   "reasons",
+   "add_workflows"
   ],
   "fields": {
+   "add_workflows": "<factory>",
    "cancel_queued": "None",
    "decisions": "<factory>",
    "goals": "<factory>",

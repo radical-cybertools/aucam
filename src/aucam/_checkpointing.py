@@ -42,6 +42,9 @@ class CheckpointMixin:
         """Snapshot current mutable state into a serializable checkpoint."""
         now = time.time()
         queue_records = [_request_record(req, pri) for req, pri in self._queue.entries()]
+        queue_records += [
+            _request_record(r) for reqs in self._awaiting_config.values() for r in reqs
+        ]
         active_records = [
             ActiveWorkflowRecord(
                 wf_id=inst.wf_id,
@@ -57,6 +60,7 @@ class CheckpointMixin:
         return CampaignCheckpoint(
             campaign_name=self.name,
             queue=queue_records,
+            added_workflows=sorted(self._added_types | self._types_to_add_again),
             active=active_records,
             paused_wf_ids=[],  # populated by caller when needed
             dep_satisfied=list(self._dep_satisfied),
@@ -143,7 +147,16 @@ class CheckpointMixin:
         when CM died; for block-based tasks the coroutine is gone and must
         restart from scratch).
         Counters and spent are restored so the summary log is accurate.
+        Requests for a type the controller had added wait until it adds that
+        type again: a checkpoint cannot hold the workflow's code.
         """
+        self._types_to_add_again = set(ckpt.added_workflows) - set(self._workflows)
+        if self._types_to_add_again:
+            logger.info(
+                "[CKPT] %s: requests for %s wait until the controller adds these types again",
+                self.name,
+                sorted(self._types_to_add_again),
+            )
         # Restore DAG unlock state BEFORE re-pushing queued requests so that
         # enqueue() admits requests for already-satisfied targets immediately.
         self._dep_satisfied.update(ckpt.dep_satisfied)

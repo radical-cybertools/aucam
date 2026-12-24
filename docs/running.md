@@ -101,6 +101,11 @@ running:
   longer), AuCaM assumes it was lost and starts it again. Such a program must end
   with `aucam-report done`, so that AuCaM knows it has finished.
 
+Workflow types that the controller
+[added during the run](controller.md#adding-workflow-types) are not in the
+checkpoint, because it cannot hold their code. Their queued requests are kept, and
+start once the controller adds the types again.
+
 **It had finished.** A new campaign starts. With `learn_from_last_run=True`, it
 keeps what the last one learned: the cost of each type, and what the scheduling
 policy knows.

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .reporter import WorkflowReport
+from .spec import WorkflowConfig
 from .types import CampaignDecision, LaunchRequest, QueueSnapshot, WorkflowResult
 
 logger = logging.getLogger(__name__)
@@ -178,6 +179,11 @@ class PolicyResult:
     #: a run that ended early says why without the controller keeping its own
     #: record.
     reasons: dict[str, str] = field(default_factory=dict)
+    #: Workflow types to add to the running campaign, from this cycle on (a
+    #: launch request in the same result can already name them).  As in the
+    #: spec, one with ``launch_on_start`` gets a first request.  A type that is
+    #: already there stays as it is, so returning it again does nothing.
+    add_workflows: list[WorkflowConfig] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

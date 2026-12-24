@@ -21,6 +21,8 @@ Capabilities shown:
                        --overcpu makes it use twice its CPUs, and AuCaM cancels it
   Named backends       The engine has two: sims run on "compute", analyses on "local".
                        --missing-backend leaves "local" out, and AuCaM refuses to start
+  Workflows added      --refine: a good sim makes the controller add a new workflow type,
+  while running        which continues from that sim's score until the goal is reached
 
 Scheduling policies (see scheduler.py):
   bandit        — UCB1, reward = 1 for any completion.  Learns which arm succeeds more often.
@@ -38,6 +40,7 @@ Usage:
   python run_campaign.py --overspend        # precise_sim ignores its budget → cancelled
   python run_campaign.py --overcpu          # precise_sim uses 2× its CPUs → cancelled
   python run_campaign.py --missing-backend  # the engine lacks a backend → refused
+  python run_campaign.py --refine           # the controller adds workflow types as it runs
 """
 
 from __future__ import annotations
@@ -91,6 +94,8 @@ STEP_S = 0.05  # wall time of one sim step, seconds
 BAD_REPORT_STEP_S = 0.6
 FAST_STEP_CPU_H = 0.0002  # CPU-hours per step
 PRECISE_STEP_CPU_H = 0.0003
+REFINE_STEPS = 12
+REFINE_STEP_CPU_H = 0.0002
 ANALYSIS_S = 0.08
 ANALYSIS_CPU_H = 0.0001
 
@@ -157,11 +162,13 @@ def make_sim(
     overuse_cpus: bool = False,
     bad_reports: bool = False,
     bad_score: bool = False,
+    start: float = 0.5,
 ):
     """A synthetic sim: ``steps`` steps of ``step_cpu_h`` each, ~``p_converge`` convergence.
 
     It uses the CPUs AuCaM gives it (context["resources"]["cpus"]), or twice
-    that with ``overuse_cpus``, and reports them as cpus_in_use.
+    that with ``overuse_cpus``, and reports them as cpus_in_use.  Its score
+    starts at ``start``.
     """
     up, down = (0.06, -0.10) if arm == "fast" else (0.04, -0.08)
 
@@ -176,7 +183,7 @@ def make_sim(
         cpus = float(context.get("resources", {}).get("cpus", 1.0))
         if overuse_cpus:
             cpus *= 2
-        score = 0.5
+        score = start
         converging = random.random() < p_converge
         spent = 0.0
         for step in range(steps):
@@ -260,6 +267,23 @@ async def analysis(flow, reporter: WorkflowReporter) -> None:
 # ── Controller ─────────────────────────────────────────────────────────────────
 
 
+# --refine: a workflow type that is not in the spec.  Where it starts is known
+# only once a sim has finished, so the controller makes it while the campaign
+# runs and adds it with PolicyResult.add_workflows.
+def refine_config(name: str, start: float) -> WorkflowConfig:
+    """A workflow type that continues from a sim's final score, ``start``."""
+    return WorkflowConfig(
+        name=name,
+        workflow=make_sim(
+            name, steps=REFINE_STEPS, step_cpu_h=REFINE_STEP_CPU_H, p_converge=0.90, start=start
+        ),
+        launch_on_start=True,  # its first request comes with it
+        cancel_grace_s=2.0,
+        spending_limit={"cpu_hours": round(1.25 * REFINE_STEPS * REFINE_STEP_CPU_H, 6)},
+        resources={"cpus": 1},
+    )
+
+
 class ShowcaseController(CampaignController):
     """Showcase controller — every CampaignController hook demonstrated.
 
@@ -267,9 +291,14 @@ class ShowcaseController(CampaignController):
     precise_sim: launched by decide() with dynamic priority (imperative).
     Both sims : cancelled by CancelRule when score drops below threshold.
     Campaign  : terminates after goal_n analyses OR on a perfect score.
+    refine_N  : with refine=True, added while the campaign runs, one for each sim
+                that beats the best score so far.  Then only a perfect score ends
+                the campaign.
     """
 
-    def __init__(self, goal_analyses: int = 4, cancel_threshold: float = 0.3) -> None:
+    def __init__(
+        self, goal_analyses: int = 4, cancel_threshold: float = 0.3, refine: bool = False
+    ) -> None:
         super().__init__(
             # LaunchRule inside rules= is the explicit form of the launch= shorthand.
             # fast_sim is kept to exactly one queued request by the rule engine.
@@ -288,6 +317,9 @@ class ShowcaseController(CampaignController):
         )
         self._best: float | None = None
         self._cancel_threshold = cancel_threshold
+        self._refine = refine
+        self._to_add: list[WorkflowConfig] = []  # made in on_complete(), added in decide()
+        self._n_added = 0
 
     # ── observe: augment the snapshot passed to decide() ─────────────────────
 
@@ -321,11 +353,15 @@ class ShowcaseController(CampaignController):
         # High cancel rate: drop queued fast_sims to reclaim slots for analysis.
         cancel_queued = {"fast_sim": 2} if obs["cancel_rate"] > 0.6 else None
 
+        # --refine: new workflow types join the running campaign here.
+        to_add, self._to_add = self._to_add, []
+
         return PolicyResult(
             decisions=base.decisions,
             launch_requests=base.launch_requests + extra,
             terminate=base.terminate,
             cancel_queued=cancel_queued,
+            add_workflows=to_add,
         )
 
     # ── is_goal_reached: custom early-stop on top of the default counter ─────
@@ -334,6 +370,8 @@ class ShowcaseController(CampaignController):
         """Also stop when a perfect score is found, regardless of analysis count."""
         if self._best is not None and self._best >= 0.99:
             return True
+        if self._refine:
+            return False
         return super().is_goal_reached()
 
     # ── goals: targets AuCaM checks every policy cycle ───────────────────────
@@ -347,7 +385,8 @@ class ShowcaseController(CampaignController):
     def on_complete(self, result: WorkflowResult) -> None:
         super().on_complete(result)  # keeps completed/cancelled/failed counters accurate
         # Best simulation score (analysis runs always report 1.0).
-        is_sim = result.workflow_type in ("fast_sim", "precise_sim")
+        refined = result.workflow_type.startswith("refine_")
+        is_sim = refined or result.workflow_type in ("fast_sim", "precise_sim")
         # A score is whatever the workflow sent: a controller must check it is
         # a number before comparing it, or a workflow reporting text takes the
         # controller down with it (AuCaM catches that and counts it as
@@ -358,6 +397,16 @@ class ShowcaseController(CampaignController):
             if isinstance(score, (int, float)) and not isinstance(score, bool):
                 if self._best is None or score > self._best:
                     self._best = float(score)
+                    if self._refine and not refined and 0.7 <= score < 0.99:
+                        self._n_added += 1
+                        name = f"refine_{self._n_added}"
+                        logging.info(
+                            "[controller] %s reached %.2f: adding workflow type %s",
+                            result.workflow_type,
+                            score,
+                            name,
+                        )
+                        self._to_add.append(refine_config(name, float(score)))
 
     # ── get_summary: returned in CampaignOutcome.summary ─────────────────────
 
@@ -367,6 +416,7 @@ class ShowcaseController(CampaignController):
         return {
             "best_score": self._best,
             "analyses_done": self.completed.get("analysis", 0),
+            "types_added": self._n_added,
             "sims_done": sims_done,
             "sims_cancelled": sims_cancelled,
             "cancel_rate": sims_cancelled / max(1, sims_done + sims_cancelled),
@@ -389,6 +439,7 @@ def build_spec(
     badreports: bool = False,
     badscore: bool = False,
     analysis_threshold: float | None = None,
+    refine: bool = False,
 ) -> CampaignSpec:
     """Wire workflows, dependencies, controller, budget, and policy into one spec."""
 
@@ -408,7 +459,7 @@ def build_spec(
             spending={"cpu_hours": 0.05},  # per-campaign spending cap
         ),
         controller=ShowcaseController(
-            goal_analyses=goal_analyses, cancel_threshold=cancel_threshold
+            goal_analyses=goal_analyses, cancel_threshold=cancel_threshold, refine=refine
         ),
         workflows=[
             # spending_limit: the starting limit per workflow (fast_sim 1.5x its
@@ -500,6 +551,7 @@ async def run(args: argparse.Namespace) -> None:
         # learn: an analysis only for a sim that reached 0.75, so how much a sim
         # is given matters for reaching the goal.
         analysis_threshold=0.75 if args.policy == "learn" else None,
+        refine=args.refine,
     )
 
     t0 = time.monotonic()
@@ -568,6 +620,12 @@ def main() -> None:
         action="store_true",
         help="create the engine without the backend that analysis names; AuCaM refuses "
         "the campaign before anything starts",
+    )
+    p.add_argument(
+        "--refine",
+        action="store_true",
+        help="a sim with a good score makes the controller add a new workflow type that "
+        "continues from it; the campaign ends when one reaches 0.99",
     )
     p.add_argument(
         "--bad-reports",

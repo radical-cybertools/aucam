@@ -231,6 +231,16 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # workflow.  The in-flight estimate is always derived from it.
         self._estimates: dict[str, dict[str, float]] = {}
 
+        # The campaign's workflow types: the spec's, and those the controller
+        # adds while it runs (PolicyResult.add_workflows).
+        self._workflows: dict[str, WorkflowConfig] = {w.name: w for w in spec.workflows}
+        self._added_types: set[str] = set()
+        self._add_refused: dict[str, str] = {}  # name -> why, so each reason is said once
+        # After a restart: types the controller had added and has not added
+        # again yet, and the restored requests waiting for them.
+        self._types_to_add_again: set[str] = set()
+        self._awaiting_config: dict[str, list[LaunchRequest]] = {}
+
         # Determine which types start without waiting for a DAG dependency.
         target_types = {d.target for d in spec.dependencies}
         for wfc in spec.workflows:
@@ -244,7 +254,10 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         if not request.campaign_name:
             request.campaign_name = self.name
         wf_type = request.workflow_type
-        if not any(w.name == wf_type for w in self.spec.workflows):
+        if wf_type in self._types_to_add_again:
+            self._awaiting_config.setdefault(wf_type, []).append(request)
+            return
+        if wf_type not in self._workflows:
             # Not a type of this campaign (a typo, an AI policy's guess): it
             # could never run, and held it would keep the campaign from
             # going idle.
@@ -256,7 +269,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                     "(from %s); known types: %s",
                     wf_type,
                     request.requester,
-                    sorted(w.name for w in self.spec.workflows),
+                    sorted(self._workflows),
                 )
             return
         if wf_type in self._dep_satisfied:
@@ -268,10 +281,58 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     # ── Internals ────────────────────────────────────────────────────────────
 
     def _wf_config(self, workflow_type: str) -> WorkflowConfig:
-        for wfc in self.spec.workflows:
-            if wfc.name == workflow_type:
-                return wfc
-        raise KeyError(f"Unknown workflow type: {workflow_type!r}")
+        try:
+            return self._workflows[workflow_type]
+        except KeyError:
+            raise KeyError(f"Unknown workflow type: {workflow_type!r}") from None
+
+    def _add_workflow(self, wfc: WorkflowConfig) -> None:
+        """Add a workflow type to the running campaign (PolicyResult.add_workflows).
+
+        A type that cannot be added is refused with one error in the log and
+        in the campaign summary; the campaign goes on without it.  It is
+        checked again each time, so the controller can add a corrected one
+        under the same name.
+        """
+        name = getattr(wfc, "name", repr(wfc))
+        known = self._workflows.get(name)
+        if known is not None and known == wfc:
+            return  # added already
+        if not isinstance(wfc, WorkflowConfig):
+            problem = f"add_workflows takes WorkflowConfig, not {type(wfc).__name__}"
+        elif known is not None:
+            if name not in self._add_refused:
+                self._add_refused[name] = "already there"
+                logger.warning(
+                    "[CM] workflow type %r is already in the campaign and stays as it is; "
+                    "add a changed one under a new name",
+                    name,
+                )
+            return
+        else:
+            problem = "; ".join(_asyncflow.backend_problems(self._flow, wfc.backends))
+        if problem:
+            if self._add_refused.get(name) != problem:
+                self._add_refused[name] = problem
+                self._failure_examples[name] = f"not added: {problem}"
+                logger.error("[CM] workflow type %r not added: %s", name, problem)
+            return
+
+        if self._add_refused.pop(name, None):
+            self._failure_examples.pop(name, None)
+        self._workflows[name] = wfc
+        self._added_types.add(name)
+        self._dep_satisfied.add(name)  # the spec's dependencies cannot name it
+        self._unknown_types.discard(name)
+        logger.info("[CM] %s: workflow type %r added", self.name, name)
+        self._warn_limits_over_budget([wfc])
+        if name in self._types_to_add_again:
+            # Added before the restart: its requests were restored.
+            self._types_to_add_again.discard(name)
+            for request in self._awaiting_config.pop(name, []):
+                self.enqueue(request)
+        elif wfc.launch_on_start:
+            self.enqueue(LaunchRequest.make(name, requester="cm:init"))
 
     def _running_by_type(self) -> dict[str, int]:
         counts: dict[str, int] = {}
@@ -1002,6 +1063,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 if removed:
                     logger.info(f"[POLICY-{self.name}] evicted {removed} queued {wf_type}")
 
+        for wfc in result.add_workflows:  # before requests, which may name them
+            self._add_workflow(wfc)
+
         for req in result.launch_requests:
             if len(self._queue) >= self.spec.max_queue_depth:
                 logger.warning(
@@ -1476,7 +1540,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
     async def run(self) -> None:
         logger.info(f"[CM] Campaign {self.name}: starting")
-        self._warn_limits_over_budget()
+        self._warn_limits_over_budget(self.spec.workflows)
 
         # Task-level accounting needs AsyncFlow telemetry (enable_telemetry=True).
         telemetry = self._telemetry
@@ -1559,7 +1623,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 await self._shutdown(reason=reason)
             await self._finish_backend_writes()
 
-    def _warn_limits_over_budget(self) -> None:
+    def _warn_limits_over_budget(self, workflows: list[WorkflowConfig]) -> None:
         """Warn about a workflow type whose starting spending limit is more than
         the whole campaign may spend.
 
@@ -1569,7 +1633,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         campaign soon ends with exit_reason "spending_limit".
         """
         budget = self.spec.budget.spending or {}
-        for wfc in self.spec.workflows:
+        for wfc in workflows:
             for key, limit in sorted((wfc.spending_limit or {}).items()):
                 total = budget.get(key)
                 if limit is None or not total or total <= 0 or float(limit) <= float(total):

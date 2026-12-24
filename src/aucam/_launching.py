@@ -234,7 +234,9 @@ class LaunchMixin:
 
     def _type_caps(self) -> dict[str, int]:
         """Per-type caps of workflow types that set WorkflowConfig.max_running."""
-        return {w.name: w.max_running for w in self.spec.workflows if w.max_running is not None}
+        return {
+            w.name: w.max_running for w in self._workflows.values() if w.max_running is not None
+        }
 
     def _free_capacity(self, overcommit: bool = False) -> dict[str, float]:
         """Capacity minus the resources running workflows were given (step 3).
