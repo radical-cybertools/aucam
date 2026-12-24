@@ -707,7 +707,7 @@
    "overcommit"
   ],
   "fields": {
-   "capacity": "<required>",
+   "capacity": "<factory>",
    "max_concurrency_per_workflow": "<required>",
    "max_concurrent_workflows": "<required>",
    "max_waiting_tasks": "None",
