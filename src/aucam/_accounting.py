@@ -212,6 +212,27 @@ class AccountingMixin:
             counts[state] += 1
         return counts
 
+    def _note_no_task_resources(self) -> None:
+        """Say once that task telemetry cannot measure spending on this engine.
+
+        Charging a workflow from its tasks needs each task event to carry the
+        resources it asked for.  An engine that tags its events but omits those
+        leaves AuCaM with nothing to multiply by a duration, so spending falls
+        back to what workflows report, else resources x run time.  Silently,
+        until now: an operator who turned telemetry on to get measured figures
+        had no way to learn they were not getting them.
+        """
+        if self._warned_no_task_resources:
+            return
+        self._warned_no_task_resources = True
+        logger.warning(
+            "[SPEND] %s: this engine's task events carry no resources, so spending "
+            "cannot be measured from them. It comes from what each workflow reports "
+            "(cpu_hours / gpu_hours), else from resources x run time. Have workflows "
+            "report their spending for exact figures.",
+            self.name,
+        )
+
     def _task_observation(self) -> dict | None:
         """obs["tasks"]: this campaign's AsyncFlow task counts per state.
 
@@ -236,6 +257,8 @@ class AccountingMixin:
         tag = attrs.get("asyncflow.workflow_id")
         task_uid = getattr(event, "task_id", None)
         self._track_task_state(etype, tag, task_uid)
+        if tag and not res and etype in ("TaskStarted", *self._TASK_END_EVENTS):
+            self._note_no_task_resources()
 
         # Inner-block registration: asyncflow emits TaskCreated (no resources)
         # for every block, tagged with its parent block/workflow.  If the parent

@@ -1,7 +1,10 @@
-"""Task-level spending accounting: requested resources × duration from AsyncFlow events.
+"""What AuCaM gets from engine telemetry: task counts, and task-level spending.
 
-Needs a radical.asyncflow that puts attributes["resources"] on task events
-(workflow_manager.requested_resources); skipped otherwise.
+Task counts need only that the engine tags its task events, which it does, so
+that test runs everywhere.  Charging a workflow from its tasks also needs each
+event to carry the resources the task asked for, which no AsyncFlow backend does
+today: that test is expected to fail, and will say so by passing if an engine
+ever starts emitting them.
 """
 
 from __future__ import annotations
@@ -10,10 +13,6 @@ import asyncio
 import sys
 
 import pytest
-
-wm = pytest.importorskip("radical.asyncflow.workflow_manager")
-if not hasattr(wm, "requested_resources"):
-    pytest.skip("radical.asyncflow without task resource telemetry", allow_module_level=True)
 
 from aucam import (  # noqa: E402
     CampaignBudget,
@@ -39,6 +38,11 @@ async def gpu_workflow(flow=None) -> None:
     await step()
 
 
+@pytest.mark.xfail(
+    reason="no AsyncFlow backend puts a task's requested resources on its task "
+    "events, so spending falls back to resources x run time",
+    strict=False,
+)
 def test_task_level_accounting_charges_requested_resources() -> None:
     spec = CampaignSpec(
         name="acct",

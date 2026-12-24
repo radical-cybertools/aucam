@@ -337,6 +337,7 @@ class FinishMixin:
         # (their events still in flight are recorded when they arrive);
         # their other dimensions (e.g. llm_tokens) come from their reports.
         task_level = _inst.wf_id in self._task_level
+        reported = any(final_metrics.get(k) is not None for k in ("cpu_hours", "gpu_hours"))
         other = {k: v for k, v in contribution.items() if k not in ("cpu_hours", "gpu_hours")}
         if not task_level:
             self._allocator.record(self.name, contribution)
@@ -344,24 +345,32 @@ class FinishMixin:
             self._allocator.record(self.name, other)
         self._estimates.pop(_inst.wf_id, None)
 
-        if task_level:
+        # Sources in order: what the workflow reported, then task telemetry,
+        # then resources x run time.  The workflow's own figure comes first
+        # because it knows what it spent, and because on most engines it is the
+        # only exact source there is: task telemetry needs the engine to emit
+        # each task's requested resources, which not every backend does.
+        if reported:
+            actual_spent = contribution
+            spend_method = "exact"
+            spend_source = "wf_reported"
+            if task_level:
+                self._compare_spend_sources(_inst, contribution)
+        elif task_level:
             # .get(): a workflow can be marked task-level (TaskCreated) and
             # end before any task was charged (cancelled mid-task, zero
             # duration, or end events still in flight).
             actual_spent = {**dict(self._task_usage.get(_inst.wf_id, {})), **other}
             spend_method = "exact"
             spend_source = "task_telemetry"
+        elif contribution:
+            actual_spent = contribution
+            spend_method = "estimated"
+            spend_source = "resources_x_time"
         else:
             actual_spent = contribution
-            if any(final_metrics.get(k) is not None for k in ("cpu_hours", "gpu_hours")):
-                spend_method = "exact"
-                spend_source = "wf_reported"
-            elif contribution:
-                spend_method = "estimated"
-                spend_source = "resources_x_time"
-            else:
-                spend_method = "none"
-                spend_source = "not_measured"
+            spend_method = "none"
+            spend_source = "not_measured"
         # Update the per-type cost model only from runs that ran to
         # completion on their own: a run that was cancelled, failed, or stopped
         # by FINISH is partial and would bias the mean.  The FINISH case needs
@@ -572,6 +581,40 @@ class FinishMixin:
             wf_type,
         )
         self._start_shutdown("goal_type_quarantined")
+
+    # A reported figure and a measured one that disagree by more than this are
+    # worth saying out loud: one of them is wrong, and the campaign is charged
+    # the measured one while its outcome shows the reported one.
+    SPEND_DISAGREEMENT = 0.2
+
+    def _compare_spend_sources(self, _inst: Any, reported: dict[str, float]) -> None:
+        """Say when a workflow's own figure disagrees with what its tasks measured.
+
+        Both exist only on an engine that emits each task's resources.  AuCaM
+        charges the campaign from the task events as they arrive, and reports
+        the workflow's own figure, so a disagreement shows up as a campaign
+        total that does not match the sum of its workflows.  Correcting it would
+        mean charging a negative amount and ignoring events still in flight, to
+        make a misreported number look right: better to say so and let the
+        workflow's author fix it.
+        """
+        measured = dict(self._task_usage.get(_inst.wf_id, {}))
+        for key in ("cpu_hours", "gpu_hours"):
+            said, saw = float(reported.get(key) or 0.0), float(measured.get(key) or 0.0)
+            if saw <= 0.0 and said <= 0.0:
+                continue
+            scale = max(saw, said)
+            if abs(said - saw) / scale <= self.SPEND_DISAGREEMENT:
+                continue
+            logger.warning(
+                "[SPEND] %s: reports %s=%.4g but its tasks measured %.4g. The outcome "
+                "shows what it reported and the campaign is charged what was measured, "
+                "so the two will not add up. Fix what the workflow reports.",
+                _inst.wf_id,
+                key,
+                said,
+                saw,
+            )
 
     def _count_failure(self, status: WorkflowStatus) -> None:
         """Count failures in a row; end the campaign at max_consecutive_failures."""

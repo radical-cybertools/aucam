@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 import logging
 
+import pytest
+
 from aucam import (
     CampaignBudget,
     CampaignController,
@@ -75,20 +77,36 @@ def test_reported_dimension_of_the_campaign_limit_is_charged(caplog):
     assert "spent_llm_tokens=" in caplog.text  # [SPEND] campaign
 
 
-def test_task_charged_workflow_still_gets_other_dimensions(monkeypatch):
+def test_task_charged_workflow_still_gets_other_dimensions(monkeypatch, caplog):
     # Pretend AsyncFlow telemetry charged this workflow's CPU/GPU per task.
     orig = _CampaignInstance._launch
 
     def launch(self, request, alloc=None):
         orig(self, request, alloc)
         for wf_id in self._active:
+            if wf_id in self._task_level:
+                continue
             self._task_level.add(wf_id)
             self._task_usage.setdefault(wf_id, {"cpu_hours": 0.5})
+            # _on_task_event charges the ledger as each task event arrives;
+            # fabricating _task_usage without that would leave the campaign
+            # charged nothing for CPU hours, which no real run does.
+            self._allocator.record(self.name, {"cpu_hours": 0.5})
 
     monkeypatch.setattr(_CampaignInstance, "_launch", launch)
     ctl = N(1)
-    out = _run(ctl, {"llm_tokens": 1e6})
+    with caplog.at_level(logging.WARNING, logger="aucam.campaign"):
+        out = _run(ctl, {"llm_tokens": 1e6})
     r = ctl.results[0]
-    assert r.spent == {"cpu_hours": 0.5, "llm_tokens": 1500}
+    # The workflow's own report comes first, for every dimension it names.
+    assert r.spent == {"cpu_hours": 0.01, "llm_tokens": 1500}
     assert out.spent["llm_tokens"] == 1500
-    assert "cpu_hours" not in out.spent or out.spent["cpu_hours"] != 0.01  # not double-charged
+    # The campaign keeps what the task events charged as they arrived: 0.5.
+    # So its total and this workflow's figure disagree -- which is exactly what
+    # a workflow misreporting its spending looks like, and is said below.
+    assert out.spent["cpu_hours"] == pytest.approx(0.5)
+    # The two sources disagreeing is still said: one of the numbers is wrong.
+    assert any(
+        "reports cpu_hours=0.01" in m.getMessage() and "measured 0.5" in m.getMessage()
+        for m in caplog.records
+    )
