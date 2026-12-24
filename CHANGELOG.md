@@ -45,6 +45,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A campaign running without engine telemetry says so once at the start, naming
   what is inactive: load-aware launching, overcommit, and resource sizing from
   anything but `cpus_in_use` / `gpus_in_use` reports.
+- `RankingSchedulingPolicy` says once, after `max_age_cycles`, when no ranking
+  has ever been set. It is a base class in practice -- a subclass fills the
+  ranking in `refresh()` -- so used directly, or with a subclass whose model or
+  directives never answer, its `fallback` decided every cycle and the campaign
+  ran as a bandit with nothing in the log to say so.
 
 ### Removed
 
