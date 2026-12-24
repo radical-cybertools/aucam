@@ -288,9 +288,12 @@ class CampaignBudget:
     #   2 × max_concurrent_workflows.
     # overcommit — while there is room (as above), give out up to this many
     #   times the capacity in CPUs / GPUs; 1.0: never more than the capacity.
+    #   A workflow holds what it was given for its whole run, while its tasks
+    #   hold the nodes only part of that time, so the default gives out a
+    #   quarter more than the capacity while the nodes are under target.
     target_utilization: float | None = 0.85
     max_waiting_tasks: int | None = None
-    overcommit: float = 1.0
+    overcommit: float = 1.25
 
     def __post_init__(self) -> None:
         if self.on_limit not in ("cancel", "finish"):

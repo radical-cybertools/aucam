@@ -85,8 +85,10 @@ class CampaignManager:
     installs handlers that shut it down, so such a host sets its own with
     ``loop.add_signal_handler`` *after* creating the engine.
 
-    ``enable_telemetry=True`` starts the engine's telemetry for each run and
-    stops it afterwards; it replaces telemetry already started on the engine.
+    Telemetry belongs to the engine, so it belongs to whoever created it.  If
+    the driver has already started it, ``run()`` uses it and leaves it running.
+    ``enable_telemetry=True`` starts telemetry for each run only when the engine
+    has none, and stops afterwards only what it started itself.
     """
 
     def __init__(
@@ -122,16 +124,29 @@ class CampaignManager:
         self._running = True
         self._signalled = False
         host_handlers = self._snapshot_signal_handlers() if self._install_handlers else {}
-        telemetry = None
+        telemetry = _asyncflow.telemetry(flow)
+        started_here = False
         try:
-            if self._enable_telemetry:
+            if telemetry is not None:
+                logger.info("[CM] using the telemetry already started on the engine")
+            elif self._enable_telemetry:
                 # start_telemetry returns the manager: keep it, rather than
                 # reading the engine's private attribute for it.
                 telemetry = await flow.start_telemetry(
                     checkpoint_path=self._telemetry_checkpoint_dir,
                     resource_poll_interval=1.0,
                 )
+                started_here = True
                 logger.info("[CM] asyncflow telemetry started")
+            if telemetry is None:
+                logger.warning(
+                    "[CM] %s: no engine telemetry. Load-aware launching and overcommit "
+                    "are inactive, and resources are learned only from workflows that "
+                    "report cpus_in_use / gpus_in_use. Spending is charged from what "
+                    "workflows report, else resources x run time. Start telemetry on the "
+                    "engine, or pass enable_telemetry=True, for the measured figures.",
+                    spec.name,
+                )
 
             allocator = BudgetAllocator()
             inst = _CampaignInstance(
@@ -163,7 +178,8 @@ class CampaignManager:
             return outcome
         finally:
             try:
-                if telemetry is not None:
+                # Only what AuCaM started is AuCaM's to stop.
+                if started_here and telemetry is not None:
                     await telemetry.stop()
                     logger.info("[CM] asyncflow telemetry stopped")
             except Exception:
