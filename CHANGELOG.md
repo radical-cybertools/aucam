@@ -50,6 +50,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   ranking in `refresh()` -- so used directly, or with a subclass whose model or
   directives never answer, its `fallback` decided every cycle and the campaign
   ran as a bandit with nothing in the log to say so.
+- **Breaking:** a `LaunchRequest.spending_limit` is the controller's intent, not
+  the final figure: it is a floor, and learning may raise it when the type turns
+  out to cost more, but never lower it, because lowering a cap cancels work that
+  was meant to be allowed. It used to be used exactly as given, which switched
+  learning off for a type for as long as the controller kept setting one. Set
+  `LaunchRequest.exact=True` for the old behaviour. `resources` are unchanged.
 
 ### Removed
 
@@ -93,6 +99,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `CampaignOutcome.exit_reason` can be `goal_type_quarantined`: the goal needs a
   type that was set aside, so nothing can reach it and the campaign ends instead
   of running to its budget.
+- `LaunchRequest.exact`: use the spending limit this request names as given,
+  with no learning applied to it.
 
 ### Fixed
 
