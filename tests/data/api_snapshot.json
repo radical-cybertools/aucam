@@ -712,7 +712,7 @@
    "max_concurrent_workflows": "<required>",
    "max_waiting_tasks": "None",
    "on_limit": "'cancel'",
-   "overcommit": "1.0",
+   "overcommit": "1.25",
    "spending": "<factory>",
    "target_utilization": "0.85"
   },
