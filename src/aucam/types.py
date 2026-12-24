@@ -236,7 +236,8 @@ class CampaignOutcome:
     elapsed_s: float
     goal_reached: bool
     # Why the campaign ended: goals_satisfied, controller_terminate,
-    # spending_limit, campaign_idle, consecutive_failures, engine_shutdown or signal.
+    # spending_limit, campaign_idle, consecutive_failures, goal_type_quarantined,
+    # engine_shutdown or signal.
     exit_reason: str = "unknown"
     spent: dict[str, float] = field(default_factory=dict)  # actual resource consumption
     summary: dict = field(default_factory=dict)  # controller-provided scientific aggregates
@@ -268,3 +269,12 @@ class CampaignOutcome:
     failure_examples: dict[str, str] = field(default_factory=dict)
     # Of the completions, those the controller ended with FINISH, per type.
     finished: dict[str, int] = field(default_factory=dict)
+    # Workflow types set aside after failing without producing anything, and
+    # why: nothing of these ran after that point.  A type listed here is a bug
+    # in the campaign, not a poor result.
+    quarantined: dict[str, str] = field(default_factory=dict)
+    # Types that could never run because every source of their dependency was
+    # set aside.
+    stranded: dict[str, str] = field(default_factory=dict)
+    # Launch requests dropped because their workflow type was set aside.
+    quarantine_dropped: int = 0

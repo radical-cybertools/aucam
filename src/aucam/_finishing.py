@@ -439,7 +439,139 @@ class FinishMixin:
 
         progress["dag_checked"] = True
         self._check_dag(result)
+        self._check_quarantine(result, status)
         self._count_failure(status)
+
+    # Structural failure: the workflow failed having produced nothing — a bad
+    # backend name, a wrong signature, a missing import.  A run that reported,
+    # or whose tasks ran, did real work, and a poor result is the science
+    # failing, not the type being broken.
+    QUARANTINE_AFTER = 2
+    # Spending is no help here: with nothing measured, a run is charged its
+    # resources times its run time, so even an instant failure costs something.
+    # Instead, a run that produced nothing has to have failed quickly to count
+    # as broken -- generous enough for an engine's launch latency, far below
+    # any real workflow.  It only matters for a type that never reports and
+    # runs without telemetry: with either, the checks above decide.
+    QUARANTINE_MAX_WALL_S = 30.0
+
+    def _is_structural_failure(self, result: WorkflowResult) -> bool:
+        produced_nothing = (
+            result.final_score is None
+            and not result.final_metrics
+            and result.workflow_id not in self._task_level
+        )
+        return produced_nothing and result.wall_time_s < self.QUARANTINE_MAX_WALL_S
+
+    def _check_quarantine(self, result: WorkflowResult, status: WorkflowStatus) -> None:
+        """Set a workflow type aside once it has failed structurally twice.
+
+        A broken type would otherwise be launched again every cycle until the
+        budget ran out, because the only backstop (max_consecutive_failures)
+        ends the whole campaign and is off by default.
+        """
+        wf_type = result.workflow_type
+        if status == WorkflowStatus.COMPLETED:
+            self._structural_failures.pop(wf_type, None)
+            return
+        if status != WorkflowStatus.FAILED or wf_type in self._quarantined:
+            return
+        if not self._is_structural_failure(result):
+            self._structural_failures.pop(wf_type, None)
+            return
+        n = self._structural_failures.get(wf_type, 0) + 1
+        self._structural_failures[wf_type] = n
+        if n < self.QUARANTINE_AFTER:
+            logger.warning(
+                "[CM] %s: %s failed without producing anything (%d of %d before it is set aside)",
+                self.name,
+                wf_type,
+                n,
+                self.QUARANTINE_AFTER,
+            )
+            return
+        others = [t for t in self._workflows if t != wf_type and t not in self._quarantined]
+        if not others:
+            # Setting it aside would leave nothing to run, so there is no
+            # campaign to keep going.  max_consecutive_failures is the setting
+            # for this case, and it is the user's to make: AuCaM does not end a
+            # campaign for failures unless asked to.
+            if n == self.QUARANTINE_AFTER:
+                logger.error(
+                    "[CM] %s: %r keeps failing without producing anything, but it is "
+                    "the only workflow type left, so it is not set aside -- there "
+                    "would be nothing to run. Set max_consecutive_failures to end a "
+                    "campaign whose only type keeps failing.",
+                    self.name,
+                    wf_type,
+                )
+            return
+        self._quarantine(wf_type, f"{n} runs failed without producing anything")
+
+    def _quarantine(self, wf_type: str, why: str) -> None:
+        """Stop launching ``wf_type``; the rest of the campaign carries on."""
+        self._quarantined[wf_type] = why
+        dropped = self._queue.remove_by_type(wf_type, len(self._queue))
+        self._dep_pending.pop(wf_type, None)
+        # Its failures are this type's problem, not the campaign's: do not let
+        # them end a campaign whose other types are working.
+        self._consecutive_failures = 0
+        logger.error(
+            "[CM] %s: workflow type %r set aside (%s); %d queued request(s) dropped. "
+            "The campaign continues without it.",
+            self.name,
+            wf_type,
+            why,
+            dropped,
+        )
+        self._strand_dependents(wf_type)
+        self._end_if_goal_type(wf_type)
+
+    def _strand_dependents(self, wf_type: str) -> None:
+        """Say which types can now never run: their only source is set aside.
+
+        A target is unlocked by a source completing.  With every source of a
+        dependency quarantined, the target waits for something that will never
+        happen, and nothing in the log would say so.
+        """
+        for dep in self.spec.dependencies:
+            if dep.source != wf_type or dep.target in self._dep_satisfied:
+                continue
+            sources = {d.source for d in self.spec.dependencies if d.target == dep.target}
+            if not sources - set(self._quarantined):
+                self._stranded[dep.target] = (
+                    f"every source of this type is set aside: {sorted(sources)}"
+                )
+                self._dep_pending.pop(dep.target, None)
+                logger.error(
+                    "[CM] %s: workflow type %r can no longer run: %s",
+                    self.name,
+                    dep.target,
+                    self._stranded[dep.target],
+                )
+
+    def _end_if_goal_type(self, wf_type: str) -> None:
+        """End the campaign when the goal needs the type that was set aside.
+
+        Nothing else can reach the goal, so the campaign would run to its
+        budget achieving nothing.
+        """
+        if self._stopping:
+            return
+        blocked = vars(self.spec.controller).get("_goal_type") == wf_type
+        for goal in self._goals or []:
+            wanted = getattr(goal, "workflows", None)
+            if wanted and not set(wanted) - set(self._quarantined):
+                blocked = True
+        if not blocked:
+            return
+        self._stopping = True
+        logger.error(
+            "[CM] %s: the goal needs %r, which is set aside — ending the campaign",
+            self.name,
+            wf_type,
+        )
+        self._start_shutdown("goal_type_quarantined")
 
     def _count_failure(self, status: WorkflowStatus) -> None:
         """Count failures in a row; end the campaign at max_consecutive_failures."""

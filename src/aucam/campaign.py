@@ -156,6 +156,14 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._finish_errors = 0  # workflows whose finish raised and were settled
         self._unknown_dropped = 0  # launch requests for unknown workflow types
         self._unknown_types: set[str] = set()
+        # Workflow types set aside because they failed structurally: type -> why.
+        # Not checkpointed, so a restart gives every type another chance.
+        self._quarantined: dict[str, str] = {}
+        # Structural failures in a row, per type (reset by a completion).
+        self._structural_failures: dict[str, int] = {}
+        self._quarantine_dropped = 0  # requests dropped for a quarantined type
+        # Types that can never unlock because a dependency source is quarantined.
+        self._stranded: dict[str, str] = {}
         self._slow_decide: asyncio.Future | None = None  # decide() still running past its timeout
         # Checkpoints: sequence of the latest one built and written (see _write_ckpt).
         self._ckpt_seq = 0
@@ -277,6 +285,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                     request.requester,
                     sorted(self._workflows),
                 )
+            return
+        if wf_type in self._quarantined:
+            # Set aside: it produced nothing the last times it ran.  Held, it
+            # would keep the campaign from going idle.
+            self._quarantine_dropped += 1
             return
         if wf_type in self._dep_satisfied:
             self._queue.push(request)
@@ -1017,6 +1030,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             # load: node utilization, tasks waiting and how many workflows may
             # run now; None without telemetry.
             load=self._load,
+            # quarantined: workflow_type -> why it was set aside.  Requests for
+            # these are dropped, so a controller should stop asking for them.
+            quarantined=dict(self._quarantined),
         )
         try:
             result, decided_by = await self._decide(obs)
@@ -1729,6 +1745,21 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     def unfit_dropped(self) -> int:
         """Launch requests dropped because their allocation did not fit."""
         return self._unfit_dropped
+
+    @property
+    def quarantined(self) -> dict[str, str]:
+        """Workflow types set aside after failing without producing anything."""
+        return dict(self._quarantined)
+
+    @property
+    def stranded(self) -> dict[str, str]:
+        """Types that could never run: every source of their dependency is set aside."""
+        return dict(self._stranded)
+
+    @property
+    def quarantine_dropped(self) -> int:
+        """Launch requests dropped because their workflow type was set aside."""
+        return self._quarantine_dropped
 
     @property
     def report_issues(self) -> dict[str, dict[str, int]]:

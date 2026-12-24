@@ -559,6 +559,7 @@ class RankingSchedulingPolicy(SchedulingPolicy):
         self.factors: dict[str, float] = {}
         self._ranked_cycle = -(10**9)
         self._cycle = 0  # latest policy cycle seen
+        self._warned_never_ranked = False
 
     def set_ranking(self, ranking: list[str], factors: dict[str, float] | None, cycle: int) -> None:
         self.ranking = list(ranking)
@@ -574,6 +575,7 @@ class RankingSchedulingPolicy(SchedulingPolicy):
     ) -> list[LaunchRequest]:
         self._cycle = max(self._cycle, ctx.policy_cycles)
         if not self.fresh():
+            self._warn_if_never_ranked()
             return self.fallback.select(candidates, ctx)
         order = {t: i for i, t in enumerate(self.ranking or [])}
         # As in the bandit: the priority the request was made with comes first.
@@ -582,6 +584,28 @@ class RankingSchedulingPolicy(SchedulingPolicy):
             key=lambda r: (PRIORITY_RANK[r.priority], order.get(r.workflow_type, len(order))),
         )
         return SchedulingPolicy.select(self, ranked, ctx)
+
+    def _warn_if_never_ranked(self) -> None:
+        """Say once when a ranking has never arrived, after a few cycles.
+
+        This class is a base: on its own, or with a subclass whose refresh()
+        never calls set_ranking(), the fallback decides every cycle and the
+        campaign runs as that policy, with nothing in the log to say the
+        ranking half never started.
+        """
+        if self._warned_never_ranked or self.ranking is not None:
+            return
+        if self._cycle <= self.max_age_cycles:
+            return  # before the first refresh() has had a chance
+        self._warned_never_ranked = True
+        logger.warning(
+            "[POLICY] %s has never set a ranking (%d cycles): %s is deciding "
+            "every cycle. A subclass fills the ranking in refresh() by calling "
+            "set_ranking(); check its model, endpoint or directives.",
+            type(self).__name__,
+            self._cycle,
+            type(self.fallback).__name__,
+        )
 
     def value(self, workflow_type: str, ctx: SizingContext) -> float:
         if self.fresh():

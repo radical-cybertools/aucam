@@ -45,6 +45,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A campaign running without engine telemetry says so once at the start, naming
   what is inactive: load-aware launching, overcommit, and resource sizing from
   anything but `cpus_in_use` / `gpus_in_use` reports.
+- `RankingSchedulingPolicy` says once, after `max_age_cycles`, when no ranking
+  has ever been set. It is a base class in practice -- a subclass fills the
+  ranking in `refresh()` -- so used directly, or with a subclass whose model or
+  directives never answer, its `fallback` decided every cycle and the campaign
+  ran as a bandit with nothing in the log to say so.
 
 ### Removed
 
@@ -73,6 +78,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   https://radical-cybertools.github.io/aucam/. It replaces the Markdown guides
   in `docs/`.
 - Links and classifiers on the PyPI page.
+- A workflow type that fails twice having produced nothing -- no report, no
+  metrics, no task events, and quickly -- is set aside: its queued requests are
+  dropped, later requests for it are dropped, and `obs["quarantined"]` tells the
+  controller to stop asking. The rest of the campaign carries on. Before, a type
+  broken by a bad backend name, a wrong signature or a missing import was
+  launched again every cycle until the budget ran out, because
+  `max_consecutive_failures` ends the whole campaign and is off by default.
+  A failure that reported or charged anything leaves the type alone, a
+  completion resets the count, and the only remaining type is never set aside.
+- `CampaignOutcome.quarantined`, `.stranded` and `.quarantine_dropped`: the types
+  set aside and why, the types that can never run because every source of their
+  dependency was set aside, and how many requests were dropped.
+- `CampaignOutcome.exit_reason` can be `goal_type_quarantined`: the goal needs a
+  type that was set aside, so nothing can reach it and the campaign ends instead
+  of running to its budget.
 
 ### Fixed
 
