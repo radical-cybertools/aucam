@@ -3,9 +3,10 @@
 # Every workflow gets resources from AuCaM (resources below), passed in
 # context["resources"] / CM_RESOURCES_CPUS.  sim_worker uses what it is given.
 # sim_worker_b is configured to use twice its CPUs (respect_resources: false)
-# and reports cpus_in_use, so AuCaM cancels every sim_worker_b workflow once it
-# reports using more than it was given.  Look for
-#   [WORKFLOW-…sim_worker_b…] resources exceeded cpus=2 > 1 — auto-cancel
+# and reports cpus_in_use.  AuCaM tracks the budget, not capacity, so it does
+# not cancel the run for that: the engine's backend places tasks and decides
+# what its nodes can hold.  The campaign runs to its goal, and sim_worker_b is
+# charged for what it spends like any other workflow.
 # and "resources=N" in the campaign SUMMARY line.
 #
 # Run:
@@ -42,7 +43,7 @@ workflows:
     respect_limit: true
     resources:
       cpus: 1
-    respect_resources: false  # uses 2 CPUs: AuCaM cancels it
+    respect_resources: false  # uses 2 CPUs: tolerated, and charged as usual
   analysis_worker:
     steps: 2                  # post-processing steps
     spending_limit:

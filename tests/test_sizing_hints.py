@@ -22,7 +22,6 @@ def _ctx(**kw) -> SizingContext:
         requested=Allocation(),
         start=Allocation(),
         raised={},
-        raised_resources={},
     )
     base.update(kw)
     return SizingContext(**base)

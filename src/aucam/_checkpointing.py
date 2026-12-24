@@ -76,7 +76,6 @@ class CheckpointMixin:
             stale_cancels=self._stale_cancels,
             walltime_cancels=self._walltime_cancels,
             budget_cancels=self._budget_cancels,
-            resource_cancels=self._resource_cancels,
             unfit_dropped=self._unfit_dropped,
             controller_errors=self._controller_errors,
             policy_cancels=self._policy_cancels,
@@ -84,7 +83,7 @@ class CheckpointMixin:
             type_cost_stats=self._type_cost_stats,
             type_resource_stats=self._type_resource_stats,
             type_totals=self._type_totals,
-            type_raised={"spending": self._type_raised, "resources": self._type_raised_res},
+            type_raised={"spending": self._type_raised},
             allocations=[dataclasses.asdict(r) for r in self._allocations],
             pending_credit=dict(self._pending_credit),
             goals=[dataclasses.asdict(g) for g in self._goals],
@@ -174,7 +173,6 @@ class CheckpointMixin:
         self._stale_cancels = ckpt.stale_cancels
         self._walltime_cancels = ckpt.walltime_cancels
         self._budget_cancels = ckpt.budget_cancels
-        self._resource_cancels = ckpt.resource_cancels
         self._unfit_dropped = ckpt.unfit_dropped
         self._controller_errors = ckpt.controller_errors
         self._policy_cancels = ckpt.policy_cancels
@@ -192,7 +190,6 @@ class CheckpointMixin:
         self._pending_credit = dict(ckpt.pending_credit)
         raised = ckpt.type_raised or {}
         self._type_raised = {k: dict(v) for k, v in (raised.get("spending") or {}).items()}
-        self._type_raised_res = {k: dict(v) for k, v in (raised.get("resources") or {}).items()}
         # Goals as they were (with the controller's changes), and what the
         # scheduling policy and the controller learned.
         if ckpt.goals is not None:

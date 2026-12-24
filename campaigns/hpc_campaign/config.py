@@ -77,7 +77,7 @@ class SimWorkerConfig:
     spending_limit: dict = field(default_factory=dict)  # most one run may spend
     respect_limit: bool = True  # False: the run ignores its limit (AuCaM cancels it)
     resources: dict = field(default_factory=dict)  # CPUs/GPUs one run may use at once
-    respect_resources: bool = True  # False: the run uses twice its CPUs (AuCaM cancels it)
+    respect_resources: bool = True  # False: the run uses twice its CPUs (tolerated)
 
 
 @dataclass

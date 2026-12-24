@@ -7,7 +7,6 @@ methods use the instance state that _CampaignInstance.__init__ sets up.
 from __future__ import annotations
 
 import json
-import math
 import numbers
 from collections.abc import Iterable
 from pathlib import Path
@@ -370,10 +369,6 @@ class AccountingMixin:
                 f"[SCHEDULER-{self.name}] {inst.workflow_type}: cancelled at its limit — "
                 f"next ones get {raised}"
             )
-        if inst.over_resources:
-            raised_r = self._type_raised_res.setdefault(inst.workflow_type, {})
-            for k, v in inst.resources.items():
-                raised_r[k] = max(raised_r.get(k, 0.0), float(math.ceil(v * margin - 1e-9)))
 
     def _record_type_totals(self, result: WorkflowResult, spent: dict[str, float]) -> None:
         """Add one finished workflow to its type's totals (``budget["by_type"]``)."""

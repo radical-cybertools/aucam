@@ -303,35 +303,23 @@ class CampaignBudget:
     # charge what they used and end with spending_limit; "finish" — let them
     # finish (the campaign can end above its limit).
     on_limit: str = "cancel"
-    # Load-aware launching.  With RHAPSODY / AsyncFlow telemetry, how many
-    # workflows may run follows how busy the allocation's nodes are and how
-    # many tasks wait to run; max_concurrent_workflows stays the upper limit.
-    # Without telemetry nothing changes.
-    # target_utilization — while the nodes' CPU / GPU use (0–1, smoothed) is
-    #   below this and few tasks wait, one more workflow may run each cycle;
-    #   None turns load-aware launching off.
+    # How much work AuCaM keeps in flight.  Not how busy the nodes are: the
+    # engine's backend places tasks and decides what its nodes can hold.  This
+    # is about AuCaM not handing the backend more than it can absorb.
     # max_waiting_tasks — above this many tasks ready but not running yet (not
-    #   yet handed to the backend, or queued in it), fewer workflows may run;
-    #   tasks still waiting for their dependencies do not count; None:
-    #   2 × max_concurrent_workflows.
-    # overcommit — while there is room (as above), give out up to this many
-    #   times the capacity in CPUs / GPUs; 1.0: never more than the capacity.
-    #   A workflow holds what it was given for its whole run, while its tasks
-    #   hold the nodes only part of that time, so the default gives out a
-    #   quarter more than the capacity while the nodes are under target.
-    target_utilization: float | None = 0.85
+    #   yet handed to the backend, or queued in it), fewer workflows may run,
+    #   and below half of it one more may; tasks still waiting for their
+    #   dependencies do not count, since more resources would not start them.
+    #   None: 2 × max_concurrent_workflows.  Needs engine telemetry for the
+    #   task counts; without it nothing changes and
+    #   max_concurrent_workflows alone applies.
     max_waiting_tasks: int | None = None
-    overcommit: float = 1.25
 
     def __post_init__(self) -> None:
         if self.on_limit not in ("cancel", "finish"):
             raise ValueError("on_limit must be 'cancel' or 'finish'")
-        if self.target_utilization is not None and not 0 < self.target_utilization <= 1:
-            raise ValueError("target_utilization must be in (0, 1], or None")
         if self.max_waiting_tasks is not None and self.max_waiting_tasks < 0:
             raise ValueError("max_waiting_tasks must be >= 0, or None")
-        if self.overcommit < 1:
-            raise ValueError("overcommit must be >= 1.0")
         for name in ("max_concurrent_workflows", "max_concurrency_per_workflow"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:

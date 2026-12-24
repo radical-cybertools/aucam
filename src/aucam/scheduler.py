@@ -123,7 +123,6 @@ class SizingContext:
     requested: Allocation | None = None
     start: Allocation | None = None
     raised: dict[str, float] = field(default_factory=dict)
-    raised_resources: dict[str, float] = field(default_factory=dict)
     # Every finished workflow so far, oldest first (AllocationRecord): what it
     # got, how it ended, its progress and credit.  For learners overriding size().
     allocations: list = field(default_factory=list)
@@ -285,19 +284,12 @@ class SchedulingPolicy:
             spend[key] = float(value)
 
         res: dict[str, float] = {}
-        r_keys = (
-            set(requested.resources)
-            | set(ctx.learned_resources)
-            | set(ctx.raised_resources)
-            | set(start.resources)
-        )
+        r_keys = set(requested.resources) | set(ctx.learned_resources) | set(start.resources)
         for key in r_keys:
             if key in requested.resources:
                 value = requested.resources[key]
             elif key in ctx.learned_resources:
                 value = math.ceil(ctx.learned_resources[key] * margin - 1e-9)
-            elif key in ctx.raised_resources:
-                value = ctx.raised_resources[key]
             else:
                 value = start.resources[key]
             res[key] = float(value)

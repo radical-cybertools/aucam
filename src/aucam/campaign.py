@@ -147,7 +147,6 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._stale_cancels = 0
         self._walltime_cancels = 0
         self._budget_cancels = 0  # runs cancelled for exceeding their own spending limit
-        self._resource_cancels = 0  # runs cancelled for using more resources than given
         self._unfit_dropped = 0  # requests dropped: their allocation did not fit
         self._unfit_logged: set[int] = set()  # id() of queued requests logged as not fitting
         self._controller_errors = 0  # cycles where decide()/observe() failed or timed out
@@ -171,11 +170,10 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._ckpt_seq = 0
         self._ckpt_written = 0
         self._ckpt_lock = threading.Lock()
-        # How many workflows may run now (<= max_concurrent_workflows), the
-        # smoothed node utilization, and whether there is room to overcommit.
+        # How many workflows may run now (<= max_concurrent_workflows) and the
+        # smoothed node utilization, which is reported but no longer launched by.
         self._allowed = spec.budget.max_concurrent_workflows
         self._util: float | None = None
-        self._room = False
         self._load: dict | None = None
         # A scheduling policy's background refresh(), and model usage.
         self._has_refresh = type(self._policy).refresh is not SchedulingPolicy.refresh
@@ -212,7 +210,6 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._allocations: list[AllocationRecord] = []
         self._alloc_by_id: dict[str, AllocationRecord] = {}
         self._pending_credit: dict[str, float] = {}
-        self._type_raised_res: dict[str, dict[str, float]] = {}
         # Per-type peak CPUs / GPUs in use at once, successful workflows:
         # {workflow_type: {key: {"n": int, "mean": float}}}
         self._type_resource_stats: dict[str, dict[str, dict]] = {}
@@ -663,7 +660,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                     f"exceed the campaign's capacity {cap}"
                 )
                 return "dropped"
-            free = self._free_capacity(overcommit=True) if cap else {}
+            free = self._free_capacity() if cap else {}
             if cap and any(v > free.get(k, 0.0) + 1e-9 for k, v in alloc.resources.items()):
                 unfit.add(id(req))
                 self._no_room_since.setdefault(id(req), time.monotonic())
@@ -1200,59 +1197,62 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             logger.info(f"[CM] {self.name}: all goals satisfied")
             await self._shutdown(reason="goals_satisfied")
 
-    # ── Load-aware launching ─────────────────────────────────────────────
+    # ── Keeping the backlog in hand ──────────────────────────────────────
 
     def _update_load(self, telemetry: Any, tasks: dict | None) -> None:
-        """Set how many workflows may run now from node utilization and waiting tasks.
+        """Set how many workflows may run now from the backend's task backlog.
 
-        Tasks ready but not running yet (waiting to be handed to the backend,
-        or queued in it) above max_waiting_tasks; tasks still blocked by their
-        dependencies do not count, since more resources would not start them: allow a quarter fewer (at least one fewer, never
-        below 1).  Utilization below target_utilization and at most half that
-        many tasks waiting: allow one more, up to max_concurrent_workflows, and
-        let the capacity count overcommit times.  Otherwise keep the count.
-        Without telemetry (no utilization and no task counts) nothing changes.
+        This is not about how busy the nodes are -- the engine's backend places
+        tasks and decides what its nodes can hold.  It is about AuCaM not
+        handing the backend more work than it can absorb: tasks piling up
+        unstarted means the campaign has launched more workflows than the
+        allocation can work through, and launching more would only lengthen the
+        queue.
+
+        Above max_waiting_tasks ready but not running yet (not yet handed to the
+        backend, or queued in it): allow a quarter fewer (at least one fewer,
+        never below 1).  At or below half of it: allow one more, up to
+        max_concurrent_workflows.  Between the two, hold.  Tasks still blocked
+        by their dependencies do not count, since more resources would not start
+        them.  Without telemetry there are no task counts and nothing changes.
+
+        Node utilization is still reported to the controller in
+        ``obs["load"]["utilization"]`` when telemetry has it; AuCaM no longer
+        launches by it.
         """
         b = self.spec.budget
         cap = b.max_concurrent_workflows
         nodes = getattr(telemetry, "node_resources", None) or {}
         util_now = _node_utilization(nodes, gpus=float(b.capacity.get("gpus", 0)) > 0)
+        if util_now is not None:
+            self._util = util_now if self._util is None else 0.5 * self._util + 0.5 * util_now
         backlog = (
             None if tasks is None else int(tasks.get("waiting", 0)) + int(tasks.get("submitted", 0))
         )
-        if b.target_utilization is None or (util_now is None and backlog is None):
-            self._allowed, self._room, self._load = cap, False, None
+        if backlog is None:
+            self._allowed, self._load = cap, None
             return
-        if util_now is not None:
-            self._util = util_now if self._util is None else 0.5 * self._util + 0.5 * util_now
         max_wait = b.max_waiting_tasks if b.max_waiting_tasks is not None else 2 * cap
         prev = self._allowed
-        if backlog is not None and backlog > max_wait:
+        if backlog > max_wait:
             self._allowed = max(1, min(prev - 1, int(prev * 0.75)))
-            self._room = False
-        elif (self._util is None or self._util < b.target_utilization) and (
-            backlog is None or backlog <= max_wait // 2
-        ):
+        elif backlog <= max_wait // 2:
             self._allowed = min(cap, prev + 1)
-            self._room = self._util is not None
-        else:
-            self._room = False
         self._allowed = min(self._allowed, cap)
         self._load = {
             "utilization": self._util,
             "waiting_tasks": backlog,
             "allowed": self._allowed,
             "max": cap,
-            "room": self._room,
         }
         if self._allowed != prev:
             logger.info(
-                "[LOAD-%s] workflows allowed %d → %d (utilization=%s, tasks waiting=%s)",
+                "[LOAD-%s] workflows allowed %d → %d (tasks waiting=%d, max=%d)",
                 self.name,
                 prev,
                 self._allowed,
-                "n/a" if self._util is None else f"{self._util:.2f}",
-                "n/a" if backlog is None else backlog,
+                backlog,
+                max_wait,
             )
 
     # ── Background refresh() and model usage ────────────────────────────
@@ -1561,7 +1561,6 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             f"(stale={self._stale_cancels} "
             f"walltime={self._walltime_cancels} "
             f"budget={self._budget_cancels} "
-            f"resources={self._resource_cancels} "
             f"policy={self._policy_cancels}) "
             f"failed={self._failed} "
             f"cycles={self._policy_cycles} "
@@ -1740,11 +1739,6 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     def budget_cancels(self) -> int:
         """Runs AuCaM cancelled for spending past their own spending limit."""
         return self._budget_cancels
-
-    @property
-    def resource_cancels(self) -> int:
-        """Runs AuCaM cancelled for using more resources at once than they were given."""
-        return self._resource_cancels
 
     @property
     def controller_errors(self) -> int:

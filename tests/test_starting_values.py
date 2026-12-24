@@ -140,22 +140,6 @@ def test_limit_raised_after_cancels_until_it_fits(tmp_path: Path):
     assert abs(ck.type_raised["spending"]["sim"]["cpu_hours"] * H - limits[-1]) < 1e-3
 
 
-def test_resources_raised_after_overuse():
-    ctl = Collect(ok=1, n=3)
-    wfc = WorkflowConfig(
-        spending_limit={"cpu_hours": 1000.0},
-        name="sim",
-        workflow=worker(1.0, cpus_in_use=3),
-        launch_on_start=False,
-        resources={"cpus": 2},
-    )
-    _run(ctl, wfc)
-    cpus = [r.resources["cpus"] for r in ctl.results]
-    assert cpus[0] == 2 and ctl.results[0].over_resources
-    assert cpus[1] == 3  # ceil(2 × 1.25)
-    assert ctl.results[1].returncode == 0
-
-
 def test_fixed_amount_is_not_learned():
     # learn=False: the starting value stays, even after 3 successes.
     ctl = Collect(ok=5)

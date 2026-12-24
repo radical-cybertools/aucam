@@ -140,11 +140,12 @@ class CampaignManager:
                 logger.info("[CM] asyncflow telemetry started")
             if telemetry is None:
                 logger.warning(
-                    "[CM] %s: no engine telemetry. Load-aware launching and overcommit "
-                    "are inactive, and resources are learned only from workflows that "
-                    "report cpus_in_use / gpus_in_use. Spending is charged from what "
-                    "workflows report, else resources x run time. Start telemetry on the "
-                    "engine, or pass enable_telemetry=True, for the measured figures.",
+                    "[CM] %s: no engine telemetry. max_waiting_tasks is inactive "
+                    "(no task counts), so max_concurrent_workflows alone bounds what "
+                    "runs, and resources are learned only from workflows that report "
+                    "cpus_in_use / gpus_in_use. Spending is charged from what workflows "
+                    "report, else cost_rate x run time. Start telemetry on the engine, "
+                    "or pass enable_telemetry=True, for the measured figures.",
                     spec.name,
                 )
 
@@ -252,7 +253,6 @@ class CampaignManager:
             spent=spent,
             summary=ctrl.get_summary() if hasattr(ctrl, "get_summary") else {},
             budget_cancels=getattr(inst, "budget_cancels", 0),
-            resource_cancels=getattr(inst, "resource_cancels", 0),
             unfit_dropped=getattr(inst, "unfit_dropped", 0),
             controller_errors=getattr(inst, "controller_errors", 0),
             report_issues=getattr(inst, "report_issues", {}),

@@ -1,6 +1,12 @@
-"""L1 — load-aware launching: with telemetry, how many workflows may run
-follows node utilization and the tasks waiting in the backend; without
-telemetry nothing changes.  Telemetry is faked per policy cycle."""
+"""L1 — keeping the backlog in hand: with telemetry, how many workflows may run
+follows the tasks waiting in the backend; without telemetry nothing changes.
+
+AuCaM does not launch by node utilization.  The engine's backend places tasks
+and decides what its nodes can hold; a pile of unstarted tasks, on the other
+hand, is evidence that AuCaM has handed it more work than the allocation can
+work through, and that is AuCaM's own business.  Utilization is still reported
+to the controller, it just no longer gates anything.  Telemetry is faked per
+policy cycle."""
 
 from __future__ import annotations
 
@@ -121,43 +127,58 @@ def test_many_waiting_tasks_allow_fewer_workflows(monkeypatch, caplog):
     assert "allowed=1/4" in caplog.text
 
 
-def test_room_and_few_waiting_tasks_allow_one_more_per_cycle():
+def _bare_instance(**budget):
     inst = campaign_mod._CampaignInstance.__new__(campaign_mod._CampaignInstance)
     inst.spec = type("Spec", (), {})()
     inst.spec.budget = CampaignBudget(
-        capacity={"cpus": 8}, max_concurrent_workflows=4, max_concurrency_per_workflow=4
+        capacity={"cpus": 8},
+        max_concurrent_workflows=4,
+        max_concurrency_per_workflow=4,
+        **budget,
     )
-    inst.name, inst._allowed, inst._util, inst._room, inst._load = "x", 1, None, False, None
+    inst.name, inst._allowed, inst._util, inst._load = "x", 1, None, None
+    return inst
+
+
+def test_a_small_backlog_allows_one_more_per_cycle():
+    inst = _bare_instance()
     nodes = {"a": NodeResources("dragon", "a", cpu_percent=30)}
     snap = type("Snap", (), {"node_resources": nodes})()
     for expected in (2, 3, 4, 4):  # never above max_concurrent_workflows
         inst._update_load(snap, {"waiting": 0, "submitted": 0})
-        assert inst._allowed == expected and inst._room
-    inst._update_load(snap, {"waiting": 6, "submitted": 0})  # > 4 // 2, not > 8: keep
-    assert inst._allowed == 4 and not inst._room
+        assert inst._allowed == expected
+    inst._update_load(snap, {"waiting": 6, "submitted": 0})  # > 4 // 2, not > 8: hold
+    assert inst._allowed == 4
 
 
-def test_room_lets_the_capacity_count_overcommit_times(monkeypatch):
-    # 4 CPUs per workflow, capacity 8: two fit; with room and overcommit 1.5, three.
+def test_busy_nodes_do_not_hold_work_back():
+    """The gate used to be utilization: nodes at 95 % stopped AuCaM launching
+    more.  Now only the backlog counts, and an idle queue opens the gate however
+    busy the nodes are -- what the nodes can hold is the backend's call."""
+    inst = _bare_instance()
+    nodes = {"a": NodeResources("dragon", "a", cpu_percent=95)}
+    snap = type("Snap", (), {"node_resources": nodes})()
+    for expected in (2, 3, 4):
+        inst._update_load(snap, {"waiting": 0, "submitted": 0})
+        assert inst._allowed == expected
+
+
+def test_utilization_is_still_reported_to_the_controller():
+    inst = _bare_instance()
+    nodes = {"a": NodeResources("dragon", "a", cpu_percent=60)}
+    snap = type("Snap", (), {"node_resources": nodes})()
+    inst._update_load(snap, {"waiting": 0, "submitted": 0})
+    assert inst._load["utilization"] == pytest.approx(0.6)
+    assert "room" not in inst._load
+
+
+def test_the_capacity_ceiling_is_never_exceeded(monkeypatch):
+    """4 CPUs per workflow against a capacity of 8: two fit, and with the nodes
+    idle AuCaM no longer hands out more than the ceiling it was given."""
     _fake_telemetry(monkeypatch, cpu_percent=20.0, waiting=0)
     ctl = Watch(cycles=25)
-    _run(ctl, cpus={"cpus": 4}, capacity={"cpus": 8}, overcommit=1.5)
-    assert RUNNING["peak"] == 3
-
-
-def test_busy_nodes_give_no_room_to_overcommit(monkeypatch):
-    _fake_telemetry(monkeypatch, cpu_percent=95.0, waiting=0)
-    ctl = Watch(cycles=25)
-    _run(ctl, cpus={"cpus": 4}, capacity={"cpus": 8}, overcommit=1.5)
+    _run(ctl, cpus={"cpus": 4}, capacity={"cpus": 8})
     assert RUNNING["peak"] == 2
-    assert all(load["allowed"] == 4 and not load["room"] for load, _ in ctl.seen)
-
-
-def test_target_utilization_none_turns_it_off(monkeypatch):
-    _fake_telemetry(monkeypatch, cpu_percent=20.0, waiting=50)
-    ctl = Watch(cycles=10)
-    _run(ctl, target_utilization=None)
-    assert all(load is None for load, _ in ctl.seen)
 
 
 def test_gpu_use_counts_when_the_capacity_has_gpus():
@@ -170,10 +191,7 @@ def test_gpu_use_counts_when_the_capacity_has_gpus():
 @pytest.mark.parametrize(
     "kw",
     [
-        {"target_utilization": 0},
-        {"target_utilization": 1.5},
         {"max_waiting_tasks": -1},
-        {"overcommit": 0.5},
     ],
 )
 def test_settings_are_checked(kw):

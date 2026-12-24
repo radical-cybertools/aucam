@@ -47,9 +47,9 @@ To charge a workflow, AuCaM uses the first source it has, in this order:
 
 The workflow's own figure comes first because it knows what it spent, and
 because on most engines it is the only exact source there is. Telemetry is still
-worth turning on for what it does do: node utilization and task counts, which
-drive load-aware launching, and accurate run times when a block's first task
-waits in a queue.
+worth turning on for what it does do: task counts, which keep AuCaM from
+outrunning the backend's queue; node utilization, which it reports to your
+controller; and accurate run times when a block's first task waits in a queue.
 
 When both a report and task telemetry exist and they disagree by more than 20 %,
 AuCaM logs it. The outcome shows the reported figure while the campaign was
@@ -86,11 +86,12 @@ with a limit of 10 can start, one with a limit of 20 has to wait.
 
 **While it runs.** The workflow can read its own limit, in
 `context["spending_limit"]`. Every policy cycle,
-AuCaM cancels a workflow that:
+AuCaM cancels a workflow that has spent more than its limit. Its result then
+has `over_budget=True`.
 
-- has spent more than its limit. Its result then has `over_budget=True`;
-- uses more CPUs / GPUs at once than it was given. Its result then has
-  `over_resources=True`.
+A workflow that uses more CPUs or GPUs at once than it was given is **not**
+cancelled: the engine's backend places tasks and decides what its nodes can
+hold, and AuCaM tracks the budget.
 
 Your controller receives the result in
 [`on_complete()`](controller.md#your-own-logic) and can use these flags, for
@@ -149,5 +150,5 @@ After the campaign, spending is in `CampaignOutcome.spent` and
 | `[SPEND] campaign=… budget_used=…%` | The campaign so far, every policy cycle |
 | `[SCHEDULER-…] WAIT <type>` | A request does not fit yet, and waits |
 | `[SCHEDULER-…] DROP <type>` | A request can no longer fit, or would get less than its `budget_floor` |
-| `[WORKFLOW-…] spending limit exceeded` / `resources exceeded` | AuCaM cancels a workflow past its own limit |
+| `[WORKFLOW-…] spending limit exceeded` | AuCaM cancels a workflow past its own spending limit |
 | `[SCHEDULER-…] campaign spending limit exceeded` | AuCaM cancels the running workflows |

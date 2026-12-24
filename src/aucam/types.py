@@ -66,7 +66,6 @@ class WorkflowResult:
     # The resources it was given at once (e.g. {"cpus": 8, "gpus": 1}), and
     # whether AuCaM cancelled it for using more.
     resources: dict = field(default_factory=dict)
-    over_resources: bool = False
     # How a cancelled workflow ended: "graceful" — it received CANCEL and
     # exited on its own within its grace period; "forced" — AuCaM cancelled it
     # (no grace period, or it did not exit in time).  None if not cancelled.
@@ -249,10 +248,8 @@ class CampaignOutcome:
     exit_reason: str = "unknown"
     spent: dict[str, float] = field(default_factory=dict)  # actual resource consumption
     summary: dict = field(default_factory=dict)  # controller-provided scientific aggregates
-    # Workflows cancelled for spending past their own spending limit, or for
-    # using more resources at once than they were given.
+    # Workflows cancelled for spending past their own spending limit.
     budget_cancels: int = 0
-    resource_cancels: int = 0
     # Launch requests dropped because their allocation did not fit the
     # remaining budget or the capacity, with nothing else running.
     unfit_dropped: int = 0

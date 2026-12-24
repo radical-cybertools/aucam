@@ -90,6 +90,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   failed run does not count, since it may have ended before it could report. A
   type that is the only one left is not set aside -- there would be nothing to
   run -- and AuCaM logs that the campaign's spending will not account for it.
+- `max_waiting_tasks` now works on its own. `target_utilization` was the on/off
+  switch for the whole adjustment block, so removing it meant rewiring the brake:
+  above `max_waiting_tasks` tasks waiting to run, allow a quarter fewer; at or
+  below half of it, allow one more; between the two, hold. This is the part that
+  was never about capacity -- tasks piling up unstarted means AuCaM has handed
+  the backend more work than the allocation can work through, and how much work
+  AuCaM has in flight is AuCaM's own business. Without telemetry there are no
+  task counts and `max_concurrent_workflows` alone applies, as before.
+- `docs/reference.md` gave `overcommit` as 1.0 where the default had become 1.25;
+  the row is gone with the field.
 
 ### Removed
 
@@ -98,6 +108,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the documentation. The variables that AuCaM set for the program are in
   `context["cm_env"]`, except `CM_CTX_<KEY>`: pass what the program needs from
   `context` yourself. `resources` is now always required.
+- **Breaking:** over-use cancellation. AuCaM no longer cancels a workflow for
+  using more CPUs or GPUs at once than it was given. Dragon places tasks with a
+  real view of its nodes and will not oversubscribe them, and the concurrent
+  backend runs on a pool sized from the machine, so this was a second, coarser
+  check in front of a scheduler that knows more -- and it killed real scientific
+  work on the strength of a number the campaign author had guessed. The budget
+  still cancels a workflow that spends past its own limit.
+  `WorkflowResult.over_resources`, `CampaignOutcome.resource_cancels` and the
+  `resource_cancels` property are removed with it.
+- **Breaking:** `CampaignBudget.target_utilization` and
+  `CampaignBudget.overcommit`. Both inferred free capacity from a utilization
+  average across nodes, which is what the backend measures directly. Passing
+  either now raises `TypeError`; drop the argument. Node utilization is still
+  collected and still reported to the controller in `obs["load"]["utilization"]`
+  -- only the gating is gone.
+- `SizingContext.raised_resources`, and the per-type raised-resources store
+  behind it. Only over-use cancellation ever wrote to it, so it would have been a
+  dead input to every scheduling policy.
 
 ### Added
 

@@ -242,25 +242,3 @@ class CancelMixin:
                     inst.over_budget = True
                     inst.cancel_counted = inst.cancel_counted or "budget"
                     continue
-
-            # Resources in use at once.
-            if inst.resources:
-                used = self._in_use(inst)
-                over = next(
-                    (
-                        (k, used[k], lim)
-                        for k, lim in inst.resources.items()
-                        if used.get(k) is not None and used[k] > lim + 1e-9
-                    ),
-                    None,
-                )
-                if over is not None:
-                    key, val, lim = over
-                    logger.warning(
-                        f"[WORKFLOW-{wf_id}] resources exceeded "
-                        f"{key}={val:.4g} > {lim:.4g} — auto-cancel"
-                    )
-                    result.decisions[wf_id] = CampaignDecision.CANCEL
-                    self._auto_cancelled.add(wf_id)
-                    inst.over_resources = True
-                    inst.cancel_counted = inst.cancel_counted or "resources"
