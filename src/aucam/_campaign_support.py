@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 import logging
 import math
@@ -17,6 +16,7 @@ from .checkpoint import (
     QueuedRequestRecord,
 )
 from .controller import Goal
+from .spec import accepts_keyword
 from .types import (
     LaunchPriority,
     LaunchRequest,
@@ -205,37 +205,14 @@ def _correlate_events(
     return prof, spending
 
 
-def _accepts_keyword(fn: Any, name: str) -> bool:
-    """True if ``fn`` can be called with ``name=...``.
-
-    A positional-only parameter of that name cannot be passed by keyword, and
-    AuCaM passes reporter, flow and context by keyword; ``**kwargs`` alone does
-    not count (the workflow did not ask for it).
-    """
-    try:
-        param = inspect.signature(fn).parameters.get(name)
-    except (ValueError, TypeError):
-        return False
-    return param is not None and param.kind not in (
-        inspect.Parameter.POSITIONAL_ONLY,
-        inspect.Parameter.VAR_POSITIONAL,
-        inspect.Parameter.VAR_KEYWORD,
-    )
-
-
 def _wants_reporter(fn: Any) -> bool:
     """Return True if fn accepts a 'reporter' keyword argument (any position)."""
-    return _accepts_keyword(fn, "reporter")
-
-
-def _wants_flow(fn: Any) -> bool:
-    """Return True if fn accepts a 'flow' keyword argument."""
-    return _accepts_keyword(fn, "flow")
+    return accepts_keyword(fn, "reporter")
 
 
 def _wants_context(fn: Any) -> bool:
     """Return True if fn accepts a 'context' keyword argument."""
-    return _accepts_keyword(fn, "context")
+    return accepts_keyword(fn, "context")
 
 
 def _jsonable(value: Any, what: str) -> Any:
@@ -354,8 +331,8 @@ class _WorkflowInstance:
         # the grace period runs, "forced" once AuCaM cancelled the block.
         self.cancel_mode: str | None = None
         self.cancel_handle: asyncio.TimerHandle | None = None
-        # Set when a restarted AuCaM adopted this still-running command-line
-        # workflow (it has no task handle; it ends on its "done" report).
+        # Set when a restarted AuCaM adopted this workflow, whose program is
+        # still running (WorkflowConfig.survives_restart; it has no task handle; it ends on its "done" report).
         self.adopted_at: float | None = None
         # Durations use the monotonic clock; started_at stays wall-clock
         # time for checkpoints and for comparing with reports' emitted_at.
@@ -372,8 +349,9 @@ class _WorkflowInstance:
         # Ended by the controller with FINISH (counted as completed), and why.
         self.finish = False
         self.reason: str | None = None
-        # A command-line workflow's block only submits its task, so the block
-        # starting says nothing about when its program did.
+        # The type limits how long its tasks may wait to start
+        # (max_start_wait_s): its block starting is then not evidence that its
+        # work did.
         self.awaits_real_start = False
 
     def launch_seconds(self) -> float:

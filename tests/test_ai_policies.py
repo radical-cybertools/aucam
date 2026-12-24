@@ -33,7 +33,7 @@ from tests.engine import run_campaign
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
 
-async def quick(reporter: WorkflowReporter) -> None:
+async def quick(flow, reporter: WorkflowReporter) -> None:
     await asyncio.sleep(0.02)
     await reporter.emit(score=1.0)
 
@@ -47,7 +47,7 @@ def _spec(policy, controller=None, n=12, decide_timeout_s=None):
         controller=controller or CampaignController(launch=["a", "b"], goal_type="b", goal_n=n),
         workflows=[
             WorkflowConfig(
-                spending_limit={"cpu_hours": 1000.0}, resources={"cpus": 1}, name=t, block=quick
+                spending_limit={"cpu_hours": 1000.0}, resources={"cpus": 1}, name=t, workflow=quick
             )
             for t in ("a", "b")
         ],

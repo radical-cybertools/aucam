@@ -46,7 +46,7 @@ CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 # ── helpers ───────────────────────────────────────────────────────────────────
 
 
-async def quick(reporter: WorkflowReporter) -> None:
+async def quick(flow, reporter: WorkflowReporter) -> None:
     await asyncio.sleep(0.05)
     await reporter.emit(score=1.0)
 
@@ -113,7 +113,7 @@ def test_b1_burn_in_observation() -> None:
         controller=BurnObserver(),
         workflows=[
             WorkflowConfig(
-                spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, name="w", block=quick
+                spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, name="w", workflow=quick
             )
         ],
         policy_interval_s=0.05,
@@ -145,7 +145,10 @@ def test_b3_learned_cost_unit() -> None:
         controller=CampaignController(),
         workflows=[
             WorkflowConfig(
-                spending_limit={"cpu_hours": 1000.0}, resources={"cpus": 1}, name="wf", block=quick
+                spending_limit={"cpu_hours": 1000.0},
+                resources={"cpus": 1},
+                name="wf",
+                workflow=quick,
             )
         ],
         policy_interval_s=60.0,
@@ -198,7 +201,7 @@ def test_campaign_idle_exit() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="w",
-                block=quick,
+                workflow=quick,
                 launch_on_start=False,
             )
         ],
@@ -231,7 +234,7 @@ def _idle_spec(name: str, **kw) -> CampaignSpec:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="w",
-                block=quick,
+                workflow=quick,
                 launch_on_start=False,
             )
         ],
@@ -355,14 +358,14 @@ def test_dep_satisfied_restored_before_queue(tmp_path: Path) -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="source",
-                block=quick,
+                workflow=quick,
                 launch_on_start=False,
             ),
             WorkflowConfig(
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="target",
-                block=quick,
+                workflow=quick,
                 launch_on_start=False,
                 # depends on source; satisfied by checkpoint dep_satisfied list
                 dependencies=[WorkflowDependency(source="source", target="target")],
@@ -401,7 +404,10 @@ def test_inner_block_uid_registered_in_wf_tags() -> None:
         controller=CampaignController(),
         workflows=[
             WorkflowConfig(
-                spending_limit={"cpu_hours": 1000.0}, resources={"cpus": 1}, name="w", block=quick
+                spending_limit={"cpu_hours": 1000.0},
+                resources={"cpus": 1},
+                name="w",
+                workflow=quick,
             )
         ],
         policy_interval_s=60.0,
@@ -463,7 +469,10 @@ def test_inner_block_cross_campaign_not_registered() -> None:
         controller=CampaignController(),
         workflows=[
             WorkflowConfig(
-                spending_limit={"cpu_hours": 1000.0}, resources={"cpus": 1}, name="w", block=quick
+                spending_limit={"cpu_hours": 1000.0},
+                resources={"cpus": 1},
+                name="w",
+                workflow=quick,
             )
         ],
         policy_interval_s=60.0,
@@ -494,7 +503,7 @@ def test_live_inflight_holds_the_limit_while_it_runs() -> None:
     """A workflow not charged per task is charged only when it ends, so while it
     runs the ledger holds its full limit: in_flight never drops below it."""
 
-    async def slow_wf(reporter):
+    async def slow_wf(flow, reporter):
         await asyncio.sleep(0.5)
         await reporter.emit(score=1.0)
 
@@ -520,7 +529,7 @@ def test_live_inflight_holds_the_limit_while_it_runs() -> None:
         controller=SamplingController(),
         workflows=[
             WorkflowConfig(
-                name="w", block=slow_wf, spending_limit={"cpu_hours": 4.0}, resources={"cpus": 1}
+                name="w", workflow=slow_wf, spending_limit={"cpu_hours": 4.0}, resources={"cpus": 1}
             )
         ],
         policy_interval_s=0.1,
@@ -538,7 +547,7 @@ def test_live_inflight_reported_below_the_limit_keeps_it() -> None:
     """For a workflow not charged per task that reports cumulative cpu_hours,
     in_flight is max(limit, reported): reports below the limit leave it there."""
 
-    async def reporting_wf(reporter):
+    async def reporting_wf(flow, reporter):
         await asyncio.sleep(0.1)
         await reporter.emit(score=0.5, metrics={"cpu_hours": 1.5})
         await asyncio.sleep(0.3)
@@ -565,7 +574,7 @@ def test_live_inflight_reported_below_the_limit_keeps_it() -> None:
         workflows=[
             WorkflowConfig(
                 name="w",
-                block=reporting_wf,
+                workflow=reporting_wf,
                 spending_limit={"cpu_hours": 4.0},
                 resources={"cpus": 1},
             )
@@ -596,7 +605,10 @@ def _bare_instance(name: str = "fx", wf_type: str = "w") -> _CampaignInstance:
         controller=CampaignController(),
         workflows=[
             WorkflowConfig(
-                name=wf_type, block=quick, spending_limit={"cpu_hours": 8.0}, resources={"cpus": 1}
+                name=wf_type,
+                workflow=quick,
+                spending_limit={"cpu_hours": 8.0},
+                resources={"cpus": 1},
             )
         ],
         policy_interval_s=60.0,
@@ -613,7 +625,7 @@ def test_task_level_workflow_without_charges_finishes() -> None:
     on _task_usage), with empty spending."""
     results: list[WorkflowResult] = []
 
-    async def cancelled_mid_task(reporter):
+    async def cancelled_mid_task(flow, reporter):
         await asyncio.sleep(0.05)
         raise asyncio.CancelledError
 
@@ -636,7 +648,7 @@ def test_task_level_workflow_without_charges_finishes() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="w",
-                block=cancelled_mid_task,
+                workflow=cancelled_mid_task,
             )
         ],
         policy_interval_s=0.1,
@@ -689,11 +701,11 @@ def test_learned_cost_only_from_successful_runs() -> None:
     task-level workflow the model gets its actual per-task charges."""
     results: list[WorkflowResult] = []
 
-    async def ok(reporter):
+    async def ok(flow, reporter):
         await asyncio.sleep(0.05)
         await reporter.emit(score=1.0)
 
-    async def boom(reporter):
+    async def boom(flow, reporter):
         await asyncio.sleep(0.05)
         raise RuntimeError("fail")
 
@@ -722,8 +734,8 @@ def test_learned_cost_only_from_successful_runs() -> None:
         ),
         controller=Ctrl(),
         workflows=[
-            WorkflowConfig(name="ok", block=ok, launch_on_start=False, **cfg),
-            WorkflowConfig(name="boom", block=boom, launch_on_start=False, **cfg),
+            WorkflowConfig(name="ok", workflow=ok, launch_on_start=False, **cfg),
+            WorkflowConfig(name="boom", workflow=boom, launch_on_start=False, **cfg),
         ],
         policy_interval_s=0.1,
         shutdown_timeout_s=5.0,
@@ -771,7 +783,10 @@ def _counting_instance():
         controller=CampaignController(),
         workflows=[
             WorkflowConfig(
-                spending_limit={"cpu_hours": 1000.0}, resources={"cpus": 1}, name="w", block=quick
+                spending_limit={"cpu_hours": 1000.0},
+                resources={"cpus": 1},
+                name="w",
+                workflow=quick,
             )
         ],
         policy_interval_s=60.0,

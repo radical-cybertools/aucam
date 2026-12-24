@@ -22,7 +22,7 @@ from tests.engine import run_campaign
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
 
-async def work(reporter: WorkflowReporter) -> None:
+async def work(flow, reporter: WorkflowReporter) -> None:
     await asyncio.sleep(0.1)
     await reporter.emit(score=1.0)
 
@@ -64,7 +64,7 @@ def test_each_type_keeps_its_own_cap(policy, priority):
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="big",
-                block=work,
+                workflow=work,
                 launch_on_start=False,
                 max_running=1,
             ),
@@ -72,7 +72,7 @@ def test_each_type_keeps_its_own_cap(policy, priority):
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="small",
-                block=work,
+                workflow=work,
                 launch_on_start=False,
             ),
         ],
@@ -91,6 +91,6 @@ def test_max_running_validation():
             spending_limit={"cpu_hours": 1000.0},
             resources={"cpus": 1},
             name="x",
-            block=work,
+            workflow=work,
             max_running=0,
         )

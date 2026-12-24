@@ -23,7 +23,7 @@ H = 3600.0
 
 
 def make(cpu_s: float, score: float, fail: bool = False):
-    async def wf(reporter: WorkflowReporter) -> None:
+    async def wf(flow, reporter: WorkflowReporter) -> None:
         await asyncio.sleep(0.05)
         await reporter.emit(score=score, metrics={"cpu_hours": cpu_s / H})
         if fail:
@@ -58,13 +58,13 @@ def test_burn_down_fields():
         workflows=[
             WorkflowConfig(
                 name="good",
-                block=make(2.0, 0.8),
+                workflow=make(2.0, 0.8),
                 spending_limit={"cpu_hours": 2.0 / H},
                 resources={"cpus": 1},
             ),
             WorkflowConfig(
                 name="bad",
-                block=make(1.0, 0.1, fail=True),
+                workflow=make(1.0, 0.1, fail=True),
                 spending_limit={"cpu_hours": 1.0 / H},
                 resources={"cpus": 1},
             ),
@@ -93,7 +93,7 @@ def test_burn_down_fields():
 
 
 def test_projected_includes_queued_requests():
-    async def long(reporter: WorkflowReporter) -> None:
+    async def long(flow, reporter: WorkflowReporter) -> None:
         await asyncio.sleep(0.3)
         await reporter.emit(score=1.0, metrics={"cpu_hours": 2.0 / H})
 
@@ -122,7 +122,7 @@ def test_projected_includes_queued_requests():
         workflows=[
             WorkflowConfig(
                 name="w",
-                block=long,
+                workflow=long,
                 launch_on_start=False,
                 spending_limit={"cpu_hours": 2.0 / H},
                 resources={"cpus": 1},

@@ -40,7 +40,7 @@ from tests.engine import run_campaign
 H = 3600.0
 
 
-async def sim(reporter) -> None:
+async def sim(flow, reporter) -> None:
     await asyncio.sleep(0.03)
     await reporter.emit(score=0.5, metrics={"cpu_hours": 2.0 / H})
 
@@ -77,7 +77,10 @@ def _spec(ctl, ckpt_dir: Path, name: str = "life", **kw) -> CampaignSpec:
         controller=ctl,
         workflows=[
             WorkflowConfig(
-                name="sim", block=sim, spending_limit={"cpu_hours": 10 / H}, resources={"cpus": 4}
+                name="sim",
+                workflow=sim,
+                spending_limit={"cpu_hours": 10 / H},
+                resources={"cpus": 4},
             )
         ],
         policy_interval_s=0.02,

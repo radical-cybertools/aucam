@@ -25,7 +25,7 @@ def _finished_itself(inst: _WorkflowInstance) -> bool:
     That report is the only evidence available in time: when a report puts a
     workflow over a limit, it is usually its last and the program has
     already exited, while neither its future nor its exit code shows that
-    yet.  A command-line program says so with ``aucam-report done --rc N``
+    yet.  A program says so with ``aucam-report done --rc N``
     (``Reporter().done(rc)`` in Python).
 
     A workflow AuCaM has already asked to stop never reaches here -- both

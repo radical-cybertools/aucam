@@ -20,10 +20,14 @@ from aucam import (
 )
 
 
-async def my_sim(reporter: WorkflowReporter) -> None:
-    for step in range(5):
+async def my_sim(flow, reporter: WorkflowReporter) -> None:
+    @flow.function_task
+    async def step() -> float:
         await asyncio.sleep(0.05)
-        await reporter.emit(score=random.random(), iteration=step)
+        return random.random()
+
+    for i in range(5):
+        await reporter.emit(score=await step(), iteration=i)
 
 
 spec = CampaignSpec(
@@ -35,7 +39,7 @@ spec = CampaignSpec(
     workflows=[
         WorkflowConfig(
             name="sim",
-            block=my_sim,
+            workflow=my_sim,
             spending_limit={"cpu_hours": 0.01},  # most one workflow may spend, at first
             resources={"cpus": 1},  # what one workflow holds at once
         )

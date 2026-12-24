@@ -24,7 +24,7 @@ from tests.engine import run_campaign
 RUNNING = {"now": 0, "peak": 0}  # workflows running at once, measured inside them
 
 
-async def work(reporter: WorkflowReporter) -> None:
+async def work(flow, reporter: WorkflowReporter) -> None:
     RUNNING["now"] += 1
     RUNNING["peak"] = max(RUNNING["peak"], RUNNING["now"])
     try:
@@ -90,7 +90,7 @@ def _run(ctl, cpus=None, capacity=None, **budget):
             WorkflowConfig(
                 spending_limit={"cpu_hours": 1000.0},
                 name="sim",
-                block=work,
+                workflow=work,
                 resources=cpus or {"cpus": 1},
             )
         ],

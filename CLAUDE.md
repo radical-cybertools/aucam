@@ -23,8 +23,9 @@ Guidance for Claude Code in this repository.
   automatic stale-reporter, wall-time and per-workflow spending-limit cancels).
 - AuCaM runs one campaign at a time: `outcome = await cm.run(spec)`; the
   caller (a script or an agent) plans the next campaign from the outcome.
-- Every workflow runs as one AsyncFlow block (`launch_cmd` = a block with one
-  executable task).
+- Every workflow is one AsyncFlow block: `WorkflowConfig.workflow`, an async
+  function that takes `flow` and submits its work as `@flow` tasks. There is no other kind;
+  a program is an executable task inside a wrapper block.
 - The caller creates the AsyncFlow engine, with its backends, and owns it:
   `CampaignManager(flow)` never creates or shuts one down.
 - Other people's code uses AuCaM: keep the public API (`aucam.__all__`,
@@ -42,10 +43,11 @@ Guidance for Claude Code in this repository.
 - Imports are `from aucam import ...`.
 - A `WorkflowDependency` target needs `launch_on_start=False`, or it starts
   immediately.
-- A Python workflow gets `reporter`, `flow` and `context` only if its
+- A workflow must declare `flow`; it gets `reporter` and `context` only if its
   function declares parameters with exactly these names.
 - `_on_done` (in `_launch`) is a synchronous done-callback: it cannot await.
-- Command-line workflows can report only with the Redis or Dragon backend.
+- Programs can report only with the Redis or Dragon backend, and only if their
+  wrapper passes them `context["cm_env"]`.
 - `WorkflowEngine.create()` takes over SIGHUP / SIGTERM / SIGINT: a host's own
   handlers must be set after it.
 - `terminate=True` ends a campaign with `goals_satisfied` if the controller's

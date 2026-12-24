@@ -120,7 +120,7 @@ def _asked_to_stop_then_says_done(backend: LocalDictBackend):
     AuCaM has asked; this is here so that stays true.
     """
 
-    async def wf(reporter) -> None:
+    async def wf(flow, reporter) -> None:
         await reporter.emit(score=1.0, metrics={"cpu_hours": OVERSPEND_CPU_S / H})
         await asyncio.sleep(0.4)  # long enough for AuCaM to decide
         backend._store[reporter.wf_id] = WorkflowReport(
@@ -148,7 +148,7 @@ def test_one_asked_to_stop_is_cancelled_even_if_it_then_reports_done() -> None:
         workflows=[
             WorkflowConfig(
                 name="sim",
-                block=_asked_to_stop_then_says_done(backend),
+                workflow=_asked_to_stop_then_says_done(backend),
                 resources={"cpus": 1},
                 spending_limit={"cpu_hours": LIMIT_CPU_S / H},
                 cancel_grace_s=5.0,  # so it is asked, not killed outright
@@ -206,7 +206,7 @@ def _finished_but_still_held(backend: LocalDictBackend, linger_s: float):
     has not recorded yet.
     """
 
-    async def wf(reporter) -> None:
+    async def wf(flow, reporter) -> None:
         wf_id = reporter.wf_id
         # Written as `aucam-report done --rc 0` writes it: the spending it
         # used, and done/returncode saying the program has finished.  The
@@ -237,7 +237,7 @@ def _run(linger_s: float = 0.3):
         workflows=[
             WorkflowConfig(
                 name="sim",
-                block=_finished_but_still_held(backend, linger_s),
+                workflow=_finished_but_still_held(backend, linger_s),
                 resources={"cpus": 1},
                 spending_limit={"cpu_hours": LIMIT_CPU_S / H},
                 launch_on_start=False,

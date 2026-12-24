@@ -45,13 +45,13 @@ LOSS_THRESHOLD = 1.0  # cancel if loss > this
 # -- scalar-score workers --
 
 
-async def good_worker(reporter: WorkflowReporter) -> None:
+async def good_worker(flow, reporter: WorkflowReporter) -> None:
     for i in range(5):
         await asyncio.sleep(0.05)
         await reporter.emit(score=0.9, metrics={"iter": i})
 
 
-async def bad_worker(reporter: WorkflowReporter) -> None:
+async def bad_worker(flow, reporter: WorkflowReporter) -> None:
     i = 0
     while True:  # runs until cancelled
         await asyncio.sleep(0.05)
@@ -62,7 +62,7 @@ async def bad_worker(reporter: WorkflowReporter) -> None:
 # -- dict-score workers --
 
 
-async def sim_worker(reporter: WorkflowReporter) -> None:
+async def sim_worker(flow, reporter: WorkflowReporter) -> None:
     """Converging simulation — emits a dict score."""
     for i in range(5):
         await asyncio.sleep(0.05)
@@ -72,7 +72,7 @@ async def sim_worker(reporter: WorkflowReporter) -> None:
         )
 
 
-async def diverging_worker(reporter: WorkflowReporter) -> None:
+async def diverging_worker(flow, reporter: WorkflowReporter) -> None:
     """Diverging simulation — should be cancelled."""
     i = 0
     while True:
@@ -198,7 +198,7 @@ async def _run_scalar() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="good_worker",
-                block=good_worker,
+                workflow=good_worker,
                 launch_on_start=False,
                 on_completion=good_hook,
             ),
@@ -206,7 +206,7 @@ async def _run_scalar() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="bad_worker",
-                block=bad_worker,
+                workflow=bad_worker,
                 launch_on_start=False,
             ),
         ],
@@ -240,7 +240,7 @@ async def _run_dict() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="sim_worker",
-                block=sim_worker,
+                workflow=sim_worker,
                 launch_on_start=False,
                 on_completion=sim_hook,
             ),
@@ -248,7 +248,7 @@ async def _run_dict() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="diverging_worker",
-                block=diverging_worker,
+                workflow=diverging_worker,
                 launch_on_start=False,
             ),
         ],
@@ -285,7 +285,7 @@ async def _run_both() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="good_worker",
-                block=good_worker,
+                workflow=good_worker,
                 launch_on_start=False,
                 on_completion=good_hook,
             ),
@@ -293,7 +293,7 @@ async def _run_both() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="bad_worker",
-                block=bad_worker,
+                workflow=bad_worker,
                 launch_on_start=False,
             ),
         ],
@@ -311,7 +311,7 @@ async def _run_both() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="sim_worker",
-                block=sim_worker,
+                workflow=sim_worker,
                 launch_on_start=False,
                 on_completion=sim_hook,
             ),
@@ -319,7 +319,7 @@ async def _run_both() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="diverging_worker",
-                block=diverging_worker,
+                workflow=diverging_worker,
                 launch_on_start=False,
             ),
         ],

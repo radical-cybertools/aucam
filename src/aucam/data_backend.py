@@ -102,7 +102,7 @@ class DataBackend(Protocol):
     # ── Connection descriptor ─────────────────────────────────────────────────
 
     def endpoint(self) -> str | None:
-        """Return the connection string for launch_cmd workflows (None = in-process)."""
+        """Return the connection string for programs that report (None = in-process)."""
         ...
 
 

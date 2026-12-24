@@ -1,7 +1,7 @@
-"""Lightweight reporting client for command-line workflows.
+"""Lightweight reporting client for programs that workflows run.
 
-A program launched by CM through ``WorkflowConfig.launch_cmd`` can be written
-in any language.  It reports to CM and receives PAUSE / RESUME / CANCEL signals through
+A program that a workflow runs as an executable task can be written in any
+language.  It reports to CM and receives PAUSE / RESUME / CANCEL signals through
 the campaign's DataBackend (Redis or Dragon), using CM's language-neutral
 protocol:
 
@@ -18,9 +18,10 @@ protocol:
   program should save what it needs and exit; when the grace period ends, or
   without one, CM stops the task through AsyncFlow.
 
-CM exports ``CM_WORKFLOW_ID``, ``CM_DATA_ENDPOINT`` (``host:port`` for Redis,
+CM passes the workflow ``context["cm_env"]``, and the workflow puts it into the
+program's environment: ``CM_WORKFLOW_ID``, ``CM_DATA_ENDPOINT`` (``host:port`` for Redis,
 the serialized DDict descriptor for Dragon) and ``CM_DATA_BACKEND``
-(``redis`` | ``dragon``) into the program's environment.
+(``redis`` | ``dragon``).
 
 Three ways to use it:
 
@@ -76,14 +77,14 @@ def encode_report(
         json.dumps(report)
     except (TypeError, ValueError) as exc:
         raise TypeError(
-            f"report is not JSON-serializable ({exc}); score and metrics of a "
-            "command-line workflow must be numbers, strings, lists or dicts"
+            f"report is not JSON-serializable ({exc}); score and metrics of "
+            "a program's report must be numbers, strings, lists or dicts"
         ) from exc
     return report
 
 
 class Reporter:
-    """Report to CM and poll signals from a command-line workflow.
+    """Report to CM and poll signals from a program.
 
     By default every setting comes from the environment CM exports; pass
     ``wf_id``, ``endpoint`` or ``backend`` to override.
@@ -104,7 +105,7 @@ class Reporter:
             )
         if not self.endpoint:
             raise ReporterConfigError(
-                "CM_DATA_ENDPOINT is not set — command-line workflows can report "
+                "CM_DATA_ENDPOINT is not set — programs can report "
                 "only when the campaign uses a Redis or Dragon DataBackend"
             )
         if self.backend not in ("redis", "dragon"):

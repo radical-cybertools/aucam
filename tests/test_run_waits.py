@@ -35,13 +35,13 @@ class SlowDeletes(LocalDictBackend):
         self.finished += 1
 
 
-async def quick(reporter) -> None:
+async def quick(flow, reporter) -> None:
     await reporter.emit(score=1.0)
 
 
-def _wf(name: str, block, **kw) -> WorkflowConfig:
+def _wf(name: str, workflow, **kw) -> WorkflowConfig:
     return WorkflowConfig(
-        name=name, block=block, spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, **kw
+        name=name, workflow=workflow, spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, **kw
     )
 
 
@@ -96,14 +96,14 @@ def test_a_failed_delete_is_logged_and_does_not_fail_the_run(caplog) -> None:
 def test_failures_in_a_row_leave_the_others_their_grace_period() -> None:
     saved: list = []
 
-    async def saves_on_cancel(reporter) -> None:
+    async def saves_on_cancel(flow, reporter) -> None:
         await reporter.emit(score=1.0)
         while await reporter.poll() != CampaignDecision.CANCEL:
             await asyncio.sleep(0.02)
         await asyncio.sleep(0.5)
         saved.append(1)
 
-    async def fails() -> None:
+    async def fails(flow) -> None:
         await asyncio.sleep(0.1)
         raise RuntimeError("no")
 

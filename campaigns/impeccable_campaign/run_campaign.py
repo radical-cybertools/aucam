@@ -87,7 +87,7 @@ def build_spec(name: str, ccfg: CampaignConfig, *, summary_path: str | None = No
     types = [
         WorkflowConfig(
             name=stage,
-            block=make_stage_block(stage, funnel, time_scale=ccfg.impeccable.time_scale),
+            workflow=make_stage_block(stage, funnel, time_scale=ccfg.impeccable.time_scale),
             launch_on_start=False,  # the controller launches
             resources=fixed(stage),
             spending_limit=ccfg.stages[stage].spending_limit,

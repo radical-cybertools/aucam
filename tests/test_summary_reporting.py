@@ -67,7 +67,7 @@ def _spec(block, ctl) -> CampaignSpec:
         workflows=[
             WorkflowConfig(
                 name="wf",
-                block=block,
+                workflow=block,
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
             )
@@ -84,7 +84,7 @@ def _run(spec):
 # ── report_issues ───────────────────────────────────────────────────────────
 
 
-async def misreports(reporter: WorkflowReporter) -> None:
+async def misreports(flow, reporter: WorkflowReporter) -> None:
     for _ in range(3):
         await reporter.emit(score=0.5, metrics={"cpu_hours": "n/a", "cpus_in_use": "two"})
         await asyncio.sleep(0.05)
@@ -98,7 +98,7 @@ def test_report_issues_name_the_workflow_type_and_fields():
     assert fields.get("cpus_in_use", 0) >= 1
 
 
-async def reports_well(reporter: WorkflowReporter) -> None:
+async def reports_well(flow, reporter: WorkflowReporter) -> None:
     await reporter.emit(score=0.5, metrics={"cpu_hours": 0.001, "sim_score": 1.0})
     await asyncio.sleep(0.05)
 
@@ -113,7 +113,7 @@ def test_a_clean_campaign_reports_no_issues():
 # ── goals_without_data ──────────────────────────────────────────────────────
 
 
-async def text_score(reporter: WorkflowReporter) -> None:
+async def text_score(flow, reporter: WorkflowReporter) -> None:
     # Neither clean_report nor anything else rejects this: a score may be a
     # dict for richer policies.  The goal simply never gets a number.
     await reporter.emit(score="high", metrics={"sim_score": "high"})
@@ -134,7 +134,7 @@ def test_a_metric_reported_as_text_is_named_with_its_workflow(caplog):
     assert "this goal cannot be reached" in caplog.text
 
 
-async def no_metric_at_all(reporter: WorkflowReporter) -> None:
+async def no_metric_at_all(flow, reporter: WorkflowReporter) -> None:
     await reporter.emit(score=1.0, metrics={"something_else": 1.0})
     await asyncio.sleep(0.05)
 
@@ -155,7 +155,7 @@ def test_nothing_is_said_before_enough_workflows_have_finished():
 
 
 def test_a_goal_that_does_get_data_is_not_listed():
-    async def good(reporter: WorkflowReporter) -> None:
+    async def good(flow, reporter: WorkflowReporter) -> None:
         await reporter.emit(score=1.0, metrics={"sim_score": 1.0})
         await asyncio.sleep(0.05)
 
@@ -231,7 +231,7 @@ def test_a_numpy_like_observation_meets_a_goal():
 
 
 def test_a_numpy_like_report_meets_a_goal():
-    async def block(reporter: WorkflowReporter) -> None:
+    async def block(flow, reporter: WorkflowReporter) -> None:
         await reporter.emit(score=1.0, metrics={"sim_score": Scalar(0.95)})
 
     out = _run(_spec(block, UpTo(6, goals=[_goal()])))
@@ -258,7 +258,7 @@ def test_an_observation_goal_without_the_key_says_so():
 # ── failure_examples ────────────────────────────────────────────────────────
 
 
-async def broken(reporter: WorkflowReporter) -> None:
+async def broken(flow, reporter: WorkflowReporter) -> None:
     await asyncio.sleep(0.01)
     raise ModuleNotFoundError("No module named 'gemmi'")
 
@@ -269,7 +269,7 @@ def test_the_first_error_per_workflow_type_is_kept():
 
 
 def test_the_error_is_one_line_and_bounded():
-    async def wordy(reporter: WorkflowReporter) -> None:
+    async def wordy(flow, reporter: WorkflowReporter) -> None:
         await asyncio.sleep(0.01)
         raise RuntimeError("x" * 500 + "\nsecond line")
 

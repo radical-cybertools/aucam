@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from aucam import _asyncflow
-from aucam.campaign import _wants_context, _wants_flow, _wants_reporter
+from aucam.campaign import _wants_context, _wants_reporter
+from aucam.spec import accepts_keyword
 
 
 def _pos_only(reporter, flow, context, /): ...
@@ -22,7 +23,7 @@ def _none(x): ...
     [(_pos_only, False), (_keywords, True), (_kw_only, True), (_none, False)],
 )
 def test_keyword_detection_is_the_same_for_all_three(fn, expected) -> None:
-    assert _wants_reporter(fn) is _wants_flow(fn) is _wants_context(fn) is expected
+    assert _wants_reporter(fn) is accepts_keyword(fn, "flow") is _wants_context(fn) is expected
 
 
 def test_star_parameters_do_not_count() -> None:
@@ -31,7 +32,7 @@ def test_star_parameters_do_not_count() -> None:
 
 def test_uninspectable_callables_do_not_raise() -> None:
     for fn in (print, len, object()):
-        _wants_reporter(fn), _wants_flow(fn), _wants_context(fn)  # no exception
+        _wants_reporter(fn), accepts_keyword(fn, "flow"), _wants_context(fn)  # no exception
 
 
 class _Telemetry:

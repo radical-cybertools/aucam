@@ -39,10 +39,12 @@ To charge a workflow, AuCaM uses the best source it has:
   trusts these numbers, so report spending only from code you trust.
 - **Resources × time** applies to CPU- and GPU-hours only. A dimension such as
   `llm_tokens` that no workflow reports is never charged.
-- A **command-line workflow** may first wait for free CPUs or GPUs after AuCaM
-  launches it. That wait is not charged, as long as AuCaM can tell when the
-  program really started: from telemetry, or from its first report. So send a
-  report as soon as the program starts.
+- For **resources × time**, run time counts from the start of the workflow, even if
+  its first task then waits for free CPUs or GPUs. If that can happen, set
+  `max_start_wait_s` on the type: AuCaM then counts from the first task that starts
+  (seen in telemetry) or the first report, whichever comes first, and cancels a
+  workflow that waits longer. Without telemetry, send a report as soon as the work
+  starts.
 
 ## How limits are enforced
 
@@ -52,7 +54,7 @@ CPU-hours, has spent 60, and has set 30 aside for running workflows: a workflow
 with a limit of 10 can start, one with a limit of 20 has to wait.
 
 **While it runs.** The workflow can read its own limit, in
-`context["spending_limit"]` or `CM_SPENDING_LIMIT_<DIM>`. Every policy cycle,
+`context["spending_limit"]`. Every policy cycle,
 AuCaM cancels a workflow that:
 
 - has spent more than its limit. Its result then has `over_budget=True`;

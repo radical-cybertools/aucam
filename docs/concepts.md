@@ -3,7 +3,7 @@
 | Term | Meaning |
 |---|---|
 | **Campaign** | One effort toward a goal, e.g. "run folding simulations until 50 high-confidence structures are found". It has workflow types, decision logic and a budget. |
-| **Workflow** | One unit of work AuCaM launches and cancels: a simulation, an analysis, a bench experiment. A Python function, or a program in any language. |
+| **Workflow** | One unit of work AuCaM launches and cancels: a simulation, an analysis, a bench experiment. A Python function that submits its work as AsyncFlow tasks, which can be programs in any language. |
 | **Controller** | The campaign's decision logic: what to launch, what to stop, when the goal is reached. |
 | **Policy cycle** | The controller's periodic step: observe, decide, act. It runs every `policy_interval_s` and whenever a workflow finishes. |
 | **Scheduling policy** | Chooses which queued request starts next, and how much it gets. |
@@ -34,9 +34,10 @@ another AuCaM campaign.
   set aside for the workflows now running. See [Budgets](budget.md).
 - **Data backend** — how workflows report to AuCaM: in-process for local runs,
   Redis or Dragon for multi-node runs. See [Workflows](workflows.md).
-- **Execution** — every workflow runs as one AsyncFlow block on a RHAPSODY
-  backend. *Why:* Python functions and command-line programs can then be
-  launched, cancelled, followed and charged in the same way.
+- **Execution** — every workflow is one AsyncFlow block, and submits its work as
+  tasks on the engine AuCaM passes it. *Why:* all work can then be launched,
+  cancelled, followed and charged in the same way. A program needs a short
+  [wrapper](workflows.md#running-a-program).
 - **Engine** — created by you, with its RHAPSODY backends, and passed to AuCaM.
   *Why:* you know the machine, and can use
   [several backends](running.md#the-engine-and-its-backends) at once.

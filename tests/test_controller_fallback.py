@@ -21,7 +21,7 @@ from tests.engine import run_campaign
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
 
-async def quick(reporter: WorkflowReporter) -> None:
+async def quick(flow, reporter: WorkflowReporter) -> None:
     await asyncio.sleep(0.05)
     await reporter.emit(score=1.0)
 
@@ -60,7 +60,7 @@ def _run(ctl, decide_timeout_s=None):
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="quick",
-                block=quick,
+                workflow=quick,
             )
         ],
         policy_interval_s=0.05,

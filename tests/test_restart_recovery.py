@@ -1,5 +1,5 @@
 """R1 — restart: workflows that died with AuCaM are charged what they used;
-command-line workflows that outlived it are adopted; goals and the scheduling
+workflows whose program outlived it are adopted; goals and the scheduling
 policy's and controller's own state survive."""
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from aucam import (
     write_checkpoint,
 )
 from aucam.checkpoint import ActiveWorkflowRecord
-from tests.engine import run_campaign
+from tests.engine import program, run_campaign
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -53,7 +53,7 @@ class RemoteLike:
         return getattr(self._b, name)
 
 
-async def sim(reporter: WorkflowReporter) -> None:
+async def sim(flow, reporter: WorkflowReporter) -> None:
     await asyncio.sleep(0.03)
     await reporter.emit(score=1.0, metrics={"cpu_hours": 1.0 / H})
 
@@ -123,7 +123,7 @@ def test_lost_workflow_is_charged_and_run_again(tmp_path: Path):
                     spending_limit={"cpu_hours": 1000.0},
                     resources={"cpus": 1},
                     name="sim",
-                    block=sim,
+                    workflow=sim,
                     launch_on_start=False,
                 )
             ],
@@ -151,7 +151,7 @@ def test_goals_policy_and_controller_state_survive(tmp_path: Path):
                     spending_limit={"cpu_hours": 1000.0},
                     resources={"cpus": 1},
                     name="sim",
-                    block=sim,
+                    workflow=sim,
                 )
             ],
             scheduling_policy=policy,
@@ -184,7 +184,8 @@ def _adopt_case(tmp_path, feed, stale=None, n=1):
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="cmd",
-                launch_cmd=[sys.executable, "-c", "pass"],
+                survives_restart=True,
+                workflow=program(sys.executable, "-c", "pass"),
                 launch_on_start=False,
                 stale_timeout_s=stale,
             )
@@ -201,7 +202,7 @@ def _adopt_case(tmp_path, feed, stale=None, n=1):
     return ctl, asyncio.run(main())
 
 
-def test_running_command_line_workflow_is_adopted(tmp_path: Path):
+def test_running_program_is_adopted(tmp_path: Path):
     async def feed(backend):
         for i in range(3):
             backend.put("r1.cmd.alive", score=0.5, metrics={"cpu_hours": (i + 1) / H})
@@ -237,7 +238,7 @@ def test_silent_adopted_workflow_is_run_again(tmp_path: Path):
 
 
 def test_checkpoint_records_running_workflows_spending(tmp_path: Path):
-    async def slow(reporter: WorkflowReporter) -> None:
+    async def slow(flow, reporter: WorkflowReporter) -> None:
         for i in range(1, 30):
             await asyncio.sleep(0.02)
             await reporter.emit(score=0.5, metrics={"cpu_hours": i / H})
@@ -264,7 +265,7 @@ def test_checkpoint_records_running_workflows_spending(tmp_path: Path):
                     spending_limit={"cpu_hours": 1000.0},
                     resources={"cpus": 1},
                     name="slow",
-                    block=slow,
+                    workflow=slow,
                 )
             ],
         )
@@ -303,7 +304,8 @@ def test_cancelling_an_adopted_workflow_sends_cancel(tmp_path: Path):
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="cmd",
-                launch_cmd=[sys.executable, "-c", "pass"],
+                survives_restart=True,
+                workflow=program(sys.executable, "-c", "pass"),
                 launch_on_start=False,
             )
         ],

@@ -247,7 +247,7 @@ def build_spec(
 
         wf_config = WorkflowConfig(
             name="impress",
-            block=make_impress_worker(
+            workflow=make_impress_worker(
                 spec_path, model=model, guard=guard, report_interval_s=report_interval_s
             ),
             stale_timeout_s=ccfg.workflows.impress.stale_timeout_s,

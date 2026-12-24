@@ -1,29 +1,30 @@
 # Workflows
 
 A `WorkflowConfig` describes one workflow type. It needs a `name`, a
-`spending_limit`, `resources`, and either `block` (Python) or `launch_cmd` (a
-program). All fields are in the [reference](reference.md#workflowconfig).
+`workflow` (the function to run), a `spending_limit` and `resources`. All fields are in the
+[reference](reference.md#workflowconfig).
 
-## Python workflows
+## Writing a workflow
 
-AuCaM runs each Python workflow as an
-[AsyncFlow](https://radical-cybertools.github.io/radical.asyncflow/) block, and
-its tasks on RHAPSODY.
+Every workflow is one
+[AsyncFlow](https://radical-cybertools.github.io/radical.asyncflow/) block: an
+async function that submits its work as tasks on the engine it gets as `flow`.
 
 AuCaM passes these arguments to any function that declares them **by exactly
 these names**:
 
+- `flow` (required) — the AsyncFlow engine. Submit compute steps as `@flow` tasks,
+  so they run on the allocation, are cancelled with the workflow and are charged
+  to it. AuCaM cannot check that you do;
 - `reporter` — the workflow's link to AuCaM. The workflow calls `emit()` to
   [send its score and metrics](#reporting), and `poll()` to
   [find out if it should pause or stop](#responding-to-signals);
-- `flow` — the AsyncFlow engine. Submit compute steps as `@flow` tasks, so they
-  run on the allocation, are cancelled with the workflow and are charged to it;
 - `context` — the `context` of this launch request, plus `workflow_id` (this
-  instance, e.g. to seed it) and what AuCaM gave it: `spending_limit` and
-  `resources`.
+  instance, e.g. to seed it), what AuCaM gave it (`spending_limit` and
+  `resources`), and `cm_env` (for [programs](#running-a-program)).
 
 ```python
-async def my_worker(reporter: WorkflowReporter, flow=None, context=None) -> None:
+async def my_worker(flow, reporter: WorkflowReporter, context: dict) -> None:
     @flow.function_task
     async def step(i): ...
 
@@ -34,40 +35,53 @@ async def my_worker(reporter: WorkflowReporter, flow=None, context=None) -> None
 
 WorkflowConfig(
     name="sim",
-    block=my_worker,
+    workflow=my_worker,
     spending_limit={"cpu_hours": 6.0},
     resources={"cpus": 8},
 )
 ```
 
-## Command-line workflows
+A function you have already decorated with `@flow.block` works too.
+
+## Running a program
+
+Wrap the program in a workflow that runs it as an executable task:
 
 ```python
+import shlex
+
+
+async def sim(flow, context: dict) -> None:
+    env = {**context["cm_env"], "OMP_NUM_THREADS": "8"}
+
+    @flow.executable_task
+    async def run():
+        settings = [f"{k}={v}" for k, v in env.items()]
+        return shlex.join(["env", *settings, "./sim", "--seed", str(context["seed"])])
+
+    await run(task_description={"process_templates": [(4, {})]})  # Dragon: 4 ranks
+
+
 WorkflowConfig(
     name="sim",
-    launch_cmd=["./sim", "--fast"],
+    workflow=sim,
     spending_limit={"cpu_hours": 6.0},
-    task_description={"process_templates": [(4, {})]},  # Dragon: 4 ranks
     resources={"cpus": 32},  # 4 ranks × 8 CPUs
-    env={"OMP_NUM_THREADS": "8"},
 )
 ```
 
-AuCaM runs the program as one AsyncFlow executable task. `task_description`
-goes unchanged to the RHAPSODY backend that runs the task, for example Dragon.
-`resources` tells AuCaM how many CPUs and GPUs the workflow holds while it runs,
-so it can check that the workflow fits in the allocation. A program that exits
-with 0 has succeeded; with anything else, it has failed.
+`task_description` goes to the backend that runs the task. `resources` tells AuCaM
+how many CPUs and GPUs the workflow holds, so it must match. A program that exits
+with anything but 0 fails its task, and with it the workflow.
 
-| Variable the program gets | Value |
+`context["cm_env"]` has the variables a program needs to
+[report](#reporting) as this workflow. Leave it out if it does not report.
+
+| Variable | Value |
 |---|---|
 | `CM_WORKFLOW_ID`, `CM_CAMPAIGN_ID` | This workflow and its campaign |
-| `CM_CTX_<KEY>` | One per entry in the request's `context` |
 | `CM_SPENDING_LIMIT_<DIM>`, `CM_RESOURCES_<KEY>` | What AuCaM gave this workflow |
 | `CM_DATA_ENDPOINT`, `CM_DATA_BACKEND` | How to reach the data backend |
-
-Keys are upper-cased, with every character outside `A-Z`, `0-9` and `_` replaced
-by `_`: `my-key` becomes `CM_CTX_MY_KEY`.
 
 ## Reporting
 
@@ -75,9 +89,9 @@ A report has a **score** and optional **metrics**, a dictionary of other values.
 Each report replaces the previous one, so include everything every time. A
 workflow that never reports still runs, but AuCaM cannot steer it by its results.
 
-A command-line program reports with `aucam-report`, which comes with AuCaM. It
+A program reports with `aucam-report`, which comes with AuCaM. It
 sends each report through the campaign's data backend, Redis or Dragon, using
-the variables AuCaM gives the program.
+the variables in `context["cm_env"]`.
 
 === "Python"
 
@@ -89,7 +103,7 @@ the variables AuCaM gives the program.
     )
     ```
 
-=== "Command line"
+=== "Program"
 
     ```bash
     aucam-report emit --score 0.82 --metric cpu_hours=1.5 --iteration 3
@@ -131,7 +145,7 @@ period (`cancel_grace_s`), PAUSE only with `supports_pause=True`:
             return
     ```
 
-=== "Command line"
+=== "Program"
 
     ```bash
     signal=$(aucam-report signal)    # PAUSE, RESUME, CANCEL or nothing
@@ -149,7 +163,7 @@ Set with `CampaignSpec.data_backend`:
 
 | Backend | Use |
 |---|---|
-| `LocalDictBackend` (default) | Local runs, in-process. Command-line workflows run but cannot report |
+| `LocalDictBackend` (default) | Local runs, in-process. Programs run but cannot report |
 | `RhapsodyRedisBackend` | Redis. Scores and metrics must be JSON values (NumPy is converted) |
 | `RadexDragonBackend` | Dragon distributed dictionary, for multi-node HPC runs |
 
@@ -161,8 +175,8 @@ Run an analysis after every successful simulation:
 CampaignSpec(
     ...,
     workflows=[
-        WorkflowConfig(name="sim", block=sim, ...),
-        WorkflowConfig(name="analysis", block=analysis, launch_on_start=False, ...),
+        WorkflowConfig(name="sim", workflow=sim, ...),
+        WorkflowConfig(name="analysis", workflow=analysis, launch_on_start=False, ...),
     ],
     dependencies=[
         WorkflowDependency(

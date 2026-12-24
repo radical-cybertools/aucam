@@ -56,22 +56,15 @@ def _with_sleep(inp: dict, cfg, time_scale: float) -> dict:
 def make_stage_block(stage: str, funnel: Funnel, *, time_scale: float = 0.0):
     cfg = funnel.cfg
 
-    async def block(reporter: WorkflowReporter, context: dict, flow=None) -> None:
+    async def block(flow, reporter: WorkflowReporter, context: dict) -> None:
         from impeccable.workers import run_tool  # noqa: PLC0415
 
         context = context or {}
         cpus = int(float((context.get("resources") or {}).get("cpus", 1)))
 
-        if flow is not None:
-
-            @flow.function_task
-            async def stage_task(inp):
-                return await asyncio.to_thread(run_tool, inp)
-
-        else:
-
-            async def stage_task(inp):
-                return await asyncio.to_thread(run_tool, inp)
+        @flow.function_task
+        async def stage_task(inp):
+            return await asyncio.to_thread(run_tool, inp)
 
         async def run_task(inp: dict) -> dict:
             return await stage_task(_with_sleep(inp, cfg, time_scale))

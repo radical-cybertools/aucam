@@ -36,7 +36,7 @@ class SlowReadBackend(LocalDictBackend):
         return report
 
 
-async def quick(reporter) -> None:
+async def quick(flow, reporter) -> None:
     await reporter.emit(score=1.0)
     await asyncio.sleep(0.05)
     FINISHED.add(reporter.wf_id)
@@ -64,7 +64,7 @@ def test_workflow_finishing_during_get_report_does_not_end_campaign() -> None:
         workflows=[
             WorkflowConfig(
                 name="quick",
-                block=quick,
+                workflow=quick,
                 launch_on_start=False,
                 spending_limit={"cpu_hours": 1.0},
                 resources={"cpus": 1},

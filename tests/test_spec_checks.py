@@ -24,13 +24,13 @@ from aucam import (
 from tests.engine import run_campaign
 
 
-async def _quick() -> None:
+async def _quick(flow) -> None:
     await asyncio.sleep(0.05)
 
 
 def _wf(name: str, **kw) -> WorkflowConfig:
     return WorkflowConfig(
-        name=name, block=_quick, spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, **kw
+        name=name, workflow=_quick, spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, **kw
     )
 
 

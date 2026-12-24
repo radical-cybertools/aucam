@@ -20,7 +20,7 @@ from tests.engine import run_campaign
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
 
-async def agent(reporter: WorkflowReporter) -> None:
+async def agent(flow, reporter: WorkflowReporter) -> None:
     await asyncio.sleep(0.03)
     await reporter.emit(score=1.0, metrics={"llm_tokens": 1500, "cpu_hours": 0.01})
 
@@ -56,7 +56,7 @@ def _run(ctl, spending):
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="agent",
-                block=agent,
+                workflow=agent,
             )
         ],  # nothing declared
         policy_interval_s=0.02,

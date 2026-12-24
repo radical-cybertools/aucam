@@ -127,7 +127,7 @@ def make_learner(cfg: Any, target: Any, strategy: str):
     which set its batch.
     """
 
-    async def learner_block(reporter: WorkflowReporter, context: dict, flow) -> None:
+    async def learner_block(flow, reporter: WorkflowReporter, context: dict) -> None:
         from rose.al.active_learner import SequentialActiveLearner  # noqa: PLC0415
 
         rose = cfg.rose
@@ -229,13 +229,17 @@ def make_learner(cfg: Any, target: Any, strategy: str):
 def make_validator(cfg: Any, target: Any):
     """Score the surrogate of the slice that released this workflow."""
 
-    async def validator_block(reporter: WorkflowReporter, context: dict) -> None:
+    async def validator_block(flow, reporter: WorkflowReporter, context: dict) -> None:
+        @flow.function_task
+        async def validate_task(strategy: str, workdir) -> float:
+            return validate(cfg.rose, target, strategy, workdir)
+
         source = context.get("source") or ""
         # The slice's id holds its workflow type, learn_<target>_<strategy>.
         prefix = f"learn_{target.name}_"
         wtype = next((p for p in source.split(".") if p.startswith(prefix)), prefix)
         strategy = wtype[len(prefix) :]
-        val = validate(cfg.rose, target, strategy, cfg.rose.workdir(source))
+        val = await validate_task(strategy, cfg.rose.workdir(source))
         await reporter.emit(
             score=_fit_score(val),
             metrics={

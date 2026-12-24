@@ -45,7 +45,7 @@ endpoint_env: list[str | None] = []  # what CM_DATA_ENDPOINT was set to
 # ── Workers ───────────────────────────────────────────────────────────────────
 
 
-async def pausable_worker(reporter: WorkflowReporter) -> None:
+async def pausable_worker(flow, reporter: WorkflowReporter) -> None:
     endpoint_env.append(os.environ.get("CM_DATA_ENDPOINT"))
     for i in range(8):
         sig = await reporter.poll()
@@ -58,7 +58,7 @@ async def pausable_worker(reporter: WorkflowReporter) -> None:
     events.append("COMPLETED")
 
 
-async def short_worker() -> None:
+async def short_worker(flow) -> None:
     await asyncio.sleep(0.15)
 
 
@@ -128,7 +128,7 @@ def test_pause_resume_lifecycle() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="pausable_worker",
-                block=pausable_worker,
+                workflow=pausable_worker,
                 supports_pause=True,
                 launch_on_start=True,
                 on_completion=_on_done,
@@ -137,7 +137,7 @@ def test_pause_resume_lifecycle() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="short_worker",
-                block=short_worker,
+                workflow=short_worker,
                 launch_on_start=True,
             ),
         ],

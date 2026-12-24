@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
 import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, field_validator, model_validator
 
@@ -20,48 +21,31 @@ def _non_negative(value: object) -> bool:
     return math.isfinite(value) and value >= 0
 
 
-# A shell variable name: what the command-line wrapper may export.
-ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-
-
 def env_name_part(key: object) -> str:
-    """``key`` as the tail of a variable name: ``CM_CTX_<tail>``.
+    """``key`` as the tail of a variable name: ``CM_RESOURCES_<tail>``.
 
-    Upper-cased; every character other than A-Z, 0-9 and _ becomes _, so a
-    key from a LaunchRequest (written by a controller, maybe an AI policy)
-    can never inject shell code.  ``"my-key"`` -> ``"MY_KEY"``.
+    Upper-cased; every character other than A-Z, 0-9 and _ becomes _.
+    ``"my-key"`` -> ``"MY_KEY"``.
     """
     return re.sub(r"[^A-Z0-9_]", "_", str(key).upper())
 
 
-if TYPE_CHECKING:
-    pass
+def accepts_keyword(fn: Any, name: str) -> bool:
+    """True if ``fn`` can be called with ``name=...``.
 
-
-def resources_from_task_description(td: dict[str, Any] | None) -> dict[str, float]:
-    """The resources of a command-line workflow that sets none.
-
-    One CPU per process of Dragon's ``process_template`` (one process) or
-    ``process_templates`` [(ranks, template), ...].  The keys ``ranks``,
-    ``cores_per_rank`` and ``gpus_per_rank``, which earlier versions documented,
-    still apply: ``ranks`` × ``cores_per_rank`` CPUs (default 1 per rank) and
-    ``ranks`` × ``gpus_per_rank`` GPUs.  No RHAPSODY backend reads those three,
-    so they change only what AuCaM assumes.  Empty when nothing applies.
+    A positional-only parameter of that name cannot be passed by keyword, and
+    AuCaM passes reporter, flow and context by keyword; ``**kwargs`` alone does
+    not count (the workflow did not ask for it).
     """
-    td = td or {}
-    if "process_templates" in td:
-        ranks = sum(int(n) for n, _ in td["process_templates"])
-    elif "process_template" in td:
-        ranks = 1
-    elif any(k in td for k in ("ranks", "cores_per_rank", "gpus_per_rank")):
-        ranks = int(td.get("ranks", 1))
-    else:
-        return {}
-    out = {"cpus": float(ranks * float(td.get("cores_per_rank", 1)))}
-    gpus = ranks * float(td.get("gpus_per_rank", 0))
-    if gpus:
-        out["gpus"] = float(gpus)
-    return out
+    try:
+        param = inspect.signature(fn).parameters.get(name)
+    except (ValueError, TypeError):
+        return False
+    return param is not None and param.kind not in (
+        inspect.Parameter.POSITIONAL_ONLY,
+        inspect.Parameter.VAR_POSITIONAL,
+        inspect.Parameter.VAR_KEYWORD,
+    )
 
 
 @dataclass
@@ -78,36 +62,39 @@ class WorkflowDependency:
 class WorkflowConfig(BaseModel):
     """Configuration for one workflow type within a campaign.
 
-    Every workflow runs as one AsyncFlow block — CM's unit of launch,
-    cancellation and accounting.  A command-line workflow (``launch_cmd``) is a
-    block containing one executable task.  A Python workflow (``block``) is the
-    block body: it should submit its compute steps as ``@flow`` tasks (declare a
-    ``flow`` parameter to receive the engine) so they run on the allocation, are
-    cancelled with the workflow, and are charged to it.  Example::
+    Every workflow is one AsyncFlow block — CM's unit of launch, cancellation
+    and accounting.  ``workflow`` is its body: an async function with a ``flow``
+    parameter, through which AuCaM passes the campaign's WorkflowEngine.  It
+    submits its work as ``@flow`` tasks, so that the work runs on the
+    allocation, is cancelled with the workflow and is charged to it::
 
-          async def my_wf(reporter: WorkflowReporter, flow=None) -> None:
-              if flow is not None:
-                  @flow.function_task
-                  async def _step_a(): ...
-                  @flow.function_task
-                  async def _step_b(a_result): ...
-                  a = _step_a()
-                  await _step_b(a)
-              else:
-                  ...  # pure-asyncio fallback
+          async def my_wf(flow, reporter: WorkflowReporter) -> None:
+              @flow.function_task
+              async def _step_a(): ...
+              @flow.function_task
+              async def _step_b(a_result): ...
+              await reporter.emit(score=await _step_b(_step_a()))
+
+    To run a program, wrap it in such a function::
+
+          async def my_program(flow) -> None:
+              @flow.executable_task
+              async def _run():
+                  return "./sim --fast"
+              await _run(task_description={"process_templates": [(4, {})]})
+
+    A function already decorated with ``@flow.block`` works too.
     """
 
     name: str
-    block: Callable | None = None
-    launch_cmd: list[str] | None = None
+    workflow: Callable
     # Starting spending limit for workflows of this type, per dimension (e.g.
     # {"cpu_hours": 2.0}; required): used as given until AuCaM has learned the
     # type's cost (then learned cost + size_margin).  It is also the estimate
     # AuCaM holds against the campaign while a workflow runs.
     # A LaunchRequest can set an amount for one workflow.  While a workflow runs,
     # its limit is held against the campaign's spending limit; the workflow
-    # receives it (context["spending_limit"] for a Python workflow,
-    # CM_SPENDING_LIMIT_<DIM> for a command-line one); and AuCaM cancels it once
+    # receives it (context["spending_limit"]); and AuCaM cancels it once
     # its spending so far exceeds the limit.
     spending_limit: dict[str, float] = {}
     # Minimum spending_limit per dimension that makes a launch viable.  When
@@ -119,13 +106,10 @@ class WorkflowConfig(BaseModel):
     budget_floor: dict[str, float] = {}
     # Starting resources each workflow of this type may use at once, e.g.
     # {"cpus": 8, "gpus": 1} (required): used until AuCaM has learned the
-    # type's peak use.  A command-line workflow can leave it out: AuCaM then
-    # assumes one CPU per process of its task_description (see
-    # resources_from_task_description).  When a workflow's spending is not measured otherwise, AuCaM
+    # type's peak use.  When a workflow's spending is not measured otherwise, AuCaM
     # charges what it was given × its run time (CPU / GPU hours).
     # A LaunchRequest can set them for one workflow.  The workflow receives them
-    # (context["resources"], or CM_RESOURCES_<KEY> for a command-line program)
-    # and must size its tasks to them; AuCaM cancels a workflow that uses more
+    # (context["resources"]) and must size its tasks to them; AuCaM cancels a workflow that uses more
     # (measured from its running tasks, or reported as cpus_in_use / gpus_in_use).
     resources: dict[str, float] = {}
     # False: every workflow of this type gets the same amount — spending_limit /
@@ -134,7 +118,7 @@ class WorkflowConfig(BaseModel):
     learn: bool = True
     # Graceful cancel: seconds this workflow gets to save its state and
     # exit after AuCaM sends it CANCEL (reporter.poll() returns
-    # CampaignDecision.CANCEL; a command-line program reads it with
+    # CampaignDecision.CANCEL; a program reads it with
     # aucam-report signal); after that, or with 0, AuCaM cancels it at once.
     # None: CampaignSpec.cancel_grace_s.  Only give a grace period to
     # workflows that check for CANCEL — others keep running (and holding
@@ -143,8 +127,8 @@ class WorkflowConfig(BaseModel):
     # PAUSE timeout: cancel the workflow if it has not picked up a PAUSE
     # signal (reporter.poll()) within this many seconds.  None: no check.
     pause_timeout_s: float | None = None
-    # Set True only for workflows that handle PAUSE/RESUME: Python workflows via
-    # reporter.poll() + wait_for_resume(); launch_cmd programs via
+    # Set True only for workflows that handle PAUSE/RESUME: in Python via
+    # reporter.poll() + wait_for_resume(); in a program via
     # aucam_client.Reporter.poll_signal() (needs a remote DataBackend).
     supports_pause: bool = False
     launch_on_start: bool = True
@@ -157,41 +141,27 @@ class WorkflowConfig(BaseModel):
     # Only checked for workflows that have emitted at least one report.
     # Set to at least 3× the workflow's expected report interval.
     stale_timeout_s: float | None = None
-    # launch_cmd only: extra environment variables exported by the inline
-    # wrapper script.  Python workflows run inside CM's process and get their inputs as
-    # arguments (reporter, flow=, context=), not through the environment.
-    env: dict[str, str] = {}
-    # launch_cmd only: the executable task's options, passed unchanged to AsyncFlow
-    # as its task_description, which hands them to the RHAPSODY backend, e.g.
-    # Dragon's {"process_templates": [(4, {})]}.  AuCaM takes resources from it
-    # only when resources is not set.
-    task_description: dict[str, Any] = {}
     on_completion: Callable[[WorkflowResult], None] | None = None
     # Auto-cancel a workflow that was launched but never started within this
     # many seconds (None: never).  A workflow whose task sits in the
     # backend's queue is charged from its launch, so it does hit
     # max_wall_time_s and its spending limit in the end -- but only after
     # burning them; this ends it as soon as the wait is plainly too long,
-    # and says so.  Only command-line workflows can be in that state; a
-    # Python block runs inside AuCaM and starts at once.
+    # and says so.  With it set, the block's own start does not count as the
+    # workflow's start (its first task may still be queued): the run clock is
+    # corrected by its first task event or report instead.
     max_start_wait_s: float | None = None
+    # Its program keeps running, and reporting through Redis or Dragon, when
+    # AuCaM stops: after a restart AuCaM follows it by its reports instead of
+    # running it again.  Only for a block that does nothing after its program
+    # ends, and a program that finishes with `aucam-report done`.
+    survives_restart: bool = False
 
     model_config = {"arbitrary_types_allowed": True}
 
-    @field_validator("env")
-    @classmethod
-    def _env_names(cls, env: dict[str, str]) -> dict[str, str]:
-        bad = [k for k in env if not ENV_NAME.fullmatch(k)]
-        if bad:
-            raise ValueError(
-                f"env names must be shell variable names (letters, digits, _; "
-                f"not starting with a digit): {bad}"
-            )
-        return env
-
     @model_validator(mode="before")
     @classmethod
-    def _no_declared_spending(cls, data: Any) -> Any:
+    def _no_removed_fields(cls, data: Any) -> Any:
         if isinstance(data, dict) and "declared_spending" in data:
             raise ValueError(
                 "declared_spending was removed: set spending_limit (the starting "
@@ -199,14 +169,30 @@ class WorkflowConfig(BaseModel):
                 "workflows resources × run time.  See "
                 "https://radical-cybertools.github.io/aucam/budget/."
             )
+        if isinstance(data, dict) and "block" in data:
+            raise ValueError("block was renamed: use workflow=")
+        # Unknown fields are ignored, so these would otherwise vanish silently.
+        gone = [
+            k
+            for k in ("launch_cmd", "env", "task_description")
+            if isinstance(data, dict) and k in data
+        ]
+        if gone:
+            raise ValueError(
+                f"{', '.join(gone)} removed: every workflow is an AsyncFlow block.  Wrap the "
+                "program in a function that takes flow and runs it as a "
+                "@flow.executable_task, and pass that as workflow.  See "
+                "https://radical-cybertools.github.io/aucam/workflows/#running-a-program."
+            )
         return data
 
     def model_post_init(self, __context: Any) -> None:
         name = f"WorkflowConfig '{self.name}'"
-        if self.block is None and self.launch_cmd is None:
-            raise ValueError(f"{name}: one of block or launch_cmd is required")
-        if self.block is not None and self.launch_cmd is not None:
-            raise ValueError(f"{name}: block and launch_cmd are mutually exclusive")
+        if not accepts_keyword(self.workflow, "flow"):
+            raise ValueError(
+                f"{name}: workflow must accept a parameter named flow, the AsyncFlow "
+                "engine its tasks run on: async def my_workflow(flow, ...)"
+            )
         if not self.spending_limit:
             raise ValueError(
                 f"{name}: spending_limit is required, e.g. spending_limit="
@@ -214,8 +200,6 @@ class WorkflowConfig(BaseModel):
             )
         if "wall_hours" in self.spending_limit:
             raise ValueError(f"{name}: spending_limit has no wall_hours; use max_wall_time_s")
-        if not self.resources:
-            self.resources = resources_from_task_description(self.task_description)
         if not any(float(self.resources.get(k, 0) or 0) > 0 for k in ("cpus", "gpus")):
             raise ValueError(f'{name}: resources is required, e.g. resources={{"cpus": 4}}')
 

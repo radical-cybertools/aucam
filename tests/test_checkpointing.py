@@ -43,12 +43,12 @@ CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 # ── Workers ───────────────────────────────────────────────────────────────────
 
 
-async def fast_worker(reporter: WorkflowReporter) -> None:
+async def fast_worker(flow, reporter: WorkflowReporter) -> None:
     await asyncio.sleep(0.05)
     await reporter.emit(score=0.8, metrics={"iter": 1})
 
 
-async def slow_worker(reporter: WorkflowReporter) -> None:
+async def slow_worker(flow, reporter: WorkflowReporter) -> None:
     for i in range(5):
         await asyncio.sleep(0.05)
         await reporter.emit(score=float(i), metrics={"iter": i})
@@ -182,7 +182,7 @@ def test_checkpoint_file_created(tmp_path: Path) -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="fast_worker",
-                block=fast_worker,
+                workflow=fast_worker,
                 launch_on_start=True,
                 on_completion=_on,
             ),
@@ -221,7 +221,7 @@ def test_checkpoint_content_counters(tmp_path: Path) -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="fast_worker",
-                block=fast_worker,
+                workflow=fast_worker,
                 launch_on_start=True,
                 on_completion=_on,
             ),
@@ -291,7 +291,7 @@ def test_recovery_restores_queue_and_completes(tmp_path: Path) -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="fast_worker",
-                block=fast_worker,
+                workflow=fast_worker,
                 launch_on_start=False,  # don't auto-enqueue — queue comes from checkpoint
                 on_completion=_on,
             ),
@@ -351,7 +351,7 @@ def test_recovery_active_workflows_reenqueued(tmp_path: Path) -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="fast_worker",
-                block=fast_worker,
+                workflow=fast_worker,
                 launch_on_start=False,
                 on_completion=_on,
             ),

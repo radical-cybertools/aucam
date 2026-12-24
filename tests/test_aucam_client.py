@@ -31,7 +31,7 @@ from aucam import (  # noqa: E402
 )
 from aucam_client import Reporter, ReporterConfigError, encode_report  # noqa: E402
 from aucam_client.cli import main as cli_main  # noqa: E402
-from tests.engine import run_campaign  # noqa: E402
+from tests.engine import program, run_campaign  # noqa: E402
 
 CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 
@@ -292,7 +292,7 @@ def test_shell_workflow_reports_through_cli(redis_endpoint) -> None:
                 resources={"cpus": 1},
                 name="sh",
                 launch_on_start=False,
-                launch_cmd=["bash", "-c", script],
+                workflow=program("bash", "-c", script),
             )
         ],
         data_backend=RhapsodyRedisBackend(redis_endpoint),
@@ -307,7 +307,7 @@ def test_shell_workflow_reports_through_cli(redis_endpoint) -> None:
 
 
 def test_python_workflow_reports_through_redis(redis_endpoint) -> None:
-    async def py_wf(reporter) -> None:
+    async def py_wf(flow, reporter) -> None:
         await reporter.emit(score=0.4, metrics={"cpu_hours": 0.01}, iteration=1)
         await reporter.emit(score=0.8, metrics={"cpu_hours": 0.02}, iteration=2)
 
@@ -332,7 +332,7 @@ def test_python_workflow_reports_through_redis(redis_endpoint) -> None:
                 resources={"cpus": 1},
                 name="py",
                 launch_on_start=False,
-                block=py_wf,
+                workflow=py_wf,
             )
         ],
         data_backend=RhapsodyRedisBackend(redis_endpoint),

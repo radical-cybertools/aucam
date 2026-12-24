@@ -13,7 +13,6 @@ from typing import Any
 from . import _asyncflow
 from ._accounting import AccountingMixin
 from ._campaign_support import (  # noqa: F401 — also re-exported
-    _accepts_keyword,
     _as_finite_float,
     _call_in_thread,
     _charge_rate,
@@ -29,7 +28,6 @@ from ._campaign_support import (  # noqa: F401 — also re-exported
     _retrieve,
     _short_repr,
     _wants_context,
-    _wants_flow,
     _wants_reporter,
     _WorkflowInstance,
     logger,
@@ -70,9 +68,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     """
     Runs one campaign: policy cycle + scheduler loop + workflow lifecycle.
 
-    Every workflow runs as one AsyncFlow block: a Python workflow is the block
-    body; a command-line workflow (launch_cmd) is a block containing one
-    executable task.
+    Every workflow runs as one AsyncFlow block on the engine AuCaM was given.
     """
 
     # Defaults at class level, so an instance built without __init__ (tests
@@ -234,8 +230,6 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # Cost estimate set at launch (its limit), per running
         # workflow.  The in-flight estimate is always derived from it.
         self._estimates: dict[str, dict[str, float]] = {}
-        # Exit code of each finished command-line workflow's program.
-        self._exit_codes: dict[str, int] = {}
 
         # Determine which types start without waiting for a DAG dependency.
         target_types = {d.target for d in spec.dependencies}

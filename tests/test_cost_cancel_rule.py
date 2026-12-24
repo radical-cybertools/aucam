@@ -51,7 +51,7 @@ def test_check_no_score_and_minimize_and_min_delta():
 
 
 def make(improving: bool):
-    async def sim(reporter: WorkflowReporter) -> None:
+    async def sim(flow, reporter: WorkflowReporter) -> None:
         for step in range(1, 11):
             await asyncio.sleep(0.04)
             score = 0.1 * step if improving else 0.3
@@ -99,13 +99,13 @@ def test_stuck_workflow_is_cancelled_improving_one_completes():
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="stuck",
-                block=make(False),
+                workflow=make(False),
             ),
             WorkflowConfig(
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="improving",
-                block=make(True),
+                workflow=make(True),
             ),
         ],
         policy_interval_s=0.02,

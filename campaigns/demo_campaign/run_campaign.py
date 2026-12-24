@@ -162,7 +162,12 @@ def make_sim(
     """
     up, down = (0.06, -0.10) if arm == "fast" else (0.04, -0.08)
 
-    async def sim(reporter: WorkflowReporter, context: dict) -> None:
+    async def sim(flow, reporter: WorkflowReporter, context: dict) -> None:
+        # The work itself: an AsyncFlow task on the campaign's engine.
+        @flow.function_task
+        async def sim_step(seconds: float) -> None:
+            await asyncio.sleep(seconds)
+
         limit = _cpu_limit(context)
         cpus = float(context.get("resources", {}).get("cpus", 1.0))
         if overuse_cpus:
@@ -181,7 +186,7 @@ def make_sim(
                     "[%s] stopping at step %d to stay within %.4f cpu_hours", arm, step, limit
                 )
                 break
-            await asyncio.sleep(BAD_REPORT_STEP_S if bad_reports else STEP_S)
+            await sim_step(BAD_REPORT_STEP_S if bad_reports else STEP_S)
             spent += step_cpu_h
             score += random.gauss(up if converging else down, 0.04 if arm == "fast" else 0.03)
             score = max(0.0, min(1.0, score))
@@ -237,9 +242,14 @@ greedy_sim = make_sim(
 )
 
 
-async def analysis(reporter: WorkflowReporter, context: dict) -> None:
+async def analysis(flow, reporter: WorkflowReporter) -> None:
     """Post-processing step — triggered by WorkflowDependency after each successful sim."""
-    await asyncio.sleep(ANALYSIS_S)
+
+    @flow.function_task
+    async def analyse() -> None:
+        await asyncio.sleep(ANALYSIS_S)
+
+    await analyse()
     await reporter.emit(score=1.0, metrics={"status": "ok", "cpu_hours": ANALYSIS_CPU_H})
 
 
@@ -408,7 +418,7 @@ def build_spec(
             #   nothing is charged its CPUs × run time.
             WorkflowConfig(
                 name="fast_sim",
-                block=mute_sim if badscore else sloppy_sim if badreports else fast_sim,
+                workflow=mute_sim if badscore else sloppy_sim if badreports else fast_sim,
                 launch_on_start=True,
                 stale_timeout_s=30.0,
                 cancel_grace_s=2.0,  # it stops on CANCEL; AuCaM waits up to 2 s
@@ -417,7 +427,7 @@ def build_spec(
             ),
             WorkflowConfig(
                 name="precise_sim",
-                block=(
+                workflow=(
                     mute_precise_sim
                     if badscore
                     else runaway_sim
@@ -434,7 +444,7 @@ def build_spec(
             ),
             WorkflowConfig(
                 name="analysis",
-                block=analysis,
+                workflow=analysis,
                 launch_on_start=False,  # only triggered by dependency below
                 spending_limit={"cpu_hours": 2 * ANALYSIS_CPU_H},
                 resources={"cpus": 1},

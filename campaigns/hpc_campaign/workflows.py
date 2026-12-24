@@ -10,11 +10,10 @@ Three workflow types:
   analysis_worker — triggered by a successful sim (either type); performs a
                     short post-processing step.
 
-When `flow` is provided (i.e. running inside an asyncflow.block), each
-workflow registers internal @flow.task nodes so the block genuinely contains
-a DAG — exercising member-task tracking, cascade cancellation, and per-task
-telemetry.  When `flow=None` (plain asyncio path), both functions fall back
-to sequential asyncio.sleep with no asyncflow dependency.
+Each workflow submits its work as `@flow` tasks on the engine AuCaM passes it,
+so the block contains a real DAG: member-task tracking, cascade cancellation
+and per-task telemetry are all exercised.  `cmd_sim_worker` runs the same
+simulation as a separate program.
 """
 
 from __future__ import annotations
@@ -22,8 +21,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import os
 import random
+import shlex
 import socket
+import sys
 import threading
 import time
 
@@ -139,13 +141,13 @@ def configure(
         RESPECT_RESOURCES.update(respect_resources)
 
 
-async def sim_worker(reporter: WorkflowReporter, flow=None, context: dict | None = None) -> None:
+async def sim_worker(flow, reporter: WorkflowReporter, context: dict | None = None) -> None:
     """Synthetic simulation — emits a score each step.
 
     Score drifts up or down depending on a random initial direction.
     Runs that drift low are cancelled by the ScoreController.
 
-    With `flow`: three asyncflow tasks (init → simulate → report) form a
+    Its asyncflow tasks (init → simulate, batch after batch) form a
     linear DAG inside the block, so member-task tracking and cascade
     cancellation are exercised properly.
 
@@ -156,95 +158,58 @@ async def sim_worker(reporter: WorkflowReporter, flow=None, context: dict | None
     budget = RunBudget(context, "sim_worker")
 
     async with BlockProfiler() as block_prof:
-        if flow is not None:
-            # ── asyncflow path: _init + batched _simulate_batch loop ──────────
-            # Scores return through asyncflow's normal value channel (not DDict).
-            # The head node emits between batches so the CM can cancel diverging
-            # runs after each batch completes — no DDict.attach() from workers.
+        # Scores return through asyncflow's normal value channel (not DDict).
+        # The head node emits between batches so the CM can cancel diverging
+        # runs after each batch completes — no DDict.attach() from workers.
 
-            @flow.function_task
-            async def _init():
-                await asyncio.sleep(0.02)
-                return {"converging": converging, "score": 0.5}
+        @flow.function_task
+        async def _init():
+            await asyncio.sleep(0.02)
+            return {"converging": converging, "score": 0.5}
 
-            @flow.function_task
-            async def _simulate_batch(state, batch_iters, iter_sleep_s):
-                # Runs batch_iters steps of the random walk.
-                # n_iters and iter_sleep_s are passed explicitly — Dragon workers
-                # are separate processes and don't see driver-process globals.
-                score = state["score"]
-                c = state["converging"]
-                for _ in range(batch_iters):
-                    await asyncio.sleep(iter_sleep_s)
-                    score += random.gauss(0.05 if c else -0.08, 0.05)
-                    score = max(0.0, min(1.0, score))
-                return {"score": score, "converging": c}
+        @flow.function_task
+        async def _simulate_batch(state, batch_iters, iter_sleep_s):
+            # Runs batch_iters steps of the random walk.
+            # n_iters and iter_sleep_s are passed explicitly — Dragon workers
+            # are separate processes and don't see driver-process globals.
+            score = state["score"]
+            c = state["converging"]
+            for _ in range(batch_iters):
+                await asyncio.sleep(iter_sleep_s)
+                score += random.gauss(0.05 if c else -0.08, 0.05)
+                score = max(0.0, min(1.0, score))
+            return {"score": score, "converging": c}
 
-            batch_size = max(1, N_ITERS // 10)
-            n_batches = (N_ITERS + batch_size - 1) // batch_size
+        batch_size = max(1, N_ITERS // 10)
+        n_batches = (N_ITERS + batch_size - 1) // batch_size
 
-            state = await _init()
-            for batch_num in range(n_batches):
-                if budget.stop_before(batch_size * ITER_SLEEP_S):
-                    break
-                state = await _simulate_batch(state, batch_size, ITER_SLEEP_S)
-                # Head-node emit: goes to RadexDragonBackend → DDict (HPC) or
-                # LocalDictBackend (local).  CM reads on its next policy cycle.
-                await reporter.emit(
-                    score=state["score"],
-                    metrics={
-                        **budget.metrics(),
-                        "batch": batch_num,
-                        "converging": state["converging"],
-                        "hostname": socket.gethostname(),
-                    },
-                    iteration=(batch_num + 1) * batch_size,
-                )
-
-            # Final emit with block-level profiling metrics.
+        state = await _init()
+        for batch_num in range(n_batches):
+            if budget.stop_before(batch_size * ITER_SLEEP_S):
+                break
+            state = await _simulate_batch(state, batch_size, ITER_SLEEP_S)
+            # Head-node emit: goes to RadexDragonBackend → DDict (HPC) or
+            # LocalDictBackend (local).  CM reads on its next policy cycle.
             await reporter.emit(
                 score=state["score"],
-                metrics={**budget.metrics(), "resource_usage": block_prof.metrics},
-                iteration=N_ITERS + 1,
-            )
-
-        else:
-            # ── pure asyncio fallback (no asyncflow dependency) ───────────────
-            score = 0.5
-            _t0_cpu = psutil.Process().cpu_times()
-            for i in range(N_ITERS):
-                if budget.stop_before(ITER_SLEEP_S):
-                    break
-                await asyncio.sleep(ITER_SLEEP_S)
-                score += random.gauss(0.05 if converging else -0.08, 0.05)
-                score = max(0.0, min(1.0, score))
-                t_cpu = psutil.Process().cpu_times()
-                cpu_s = (t_cpu.user + t_cpu.system) - (_t0_cpu.user + _t0_cpu.system)
-                await reporter.emit(
-                    score=score,
-                    metrics={
-                        **budget.metrics(),
-                        "iteration": i,
-                        "converging": converging,
-                        "score": score,
-                        "cpu_seconds": cpu_s,
-                    },
-                    iteration=i,
-                )
-            t_cpu = psutil.Process().cpu_times()
-            cpu_s = (t_cpu.user + t_cpu.system) - (_t0_cpu.user + _t0_cpu.system)
-            await reporter.emit(
-                score=score,
                 metrics={
                     **budget.metrics(),
-                    "resource_usage": block_prof.metrics,
-                    "cpu_seconds": cpu_s,
+                    "batch": batch_num,
+                    "converging": state["converging"],
+                    "hostname": socket.gethostname(),
                 },
-                iteration=N_ITERS,
+                iteration=(batch_num + 1) * batch_size,
             )
 
+        # Final emit with block-level profiling metrics.
+        await reporter.emit(
+            score=state["score"],
+            metrics={**budget.metrics(), "resource_usage": block_prof.metrics},
+            iteration=N_ITERS + 1,
+        )
 
-async def sim_worker_b(reporter: WorkflowReporter, flow=None, context: dict | None = None) -> None:
+
+async def sim_worker_b(flow, reporter: WorkflowReporter, context: dict | None = None) -> None:
     """Faster, more reliable simulation — 90% convergence rate, N_ITERS_B steps.
 
     Identical structure to sim_worker; differs only in diverge probability
@@ -255,204 +220,159 @@ async def sim_worker_b(reporter: WorkflowReporter, flow=None, context: dict | No
     budget = RunBudget(context, "sim_worker_b")
 
     async with BlockProfiler() as block_prof:
-        if flow is not None:
 
-            @flow.function_task
-            async def _init_b():
-                await asyncio.sleep(0.02)
-                return {"converging": converging, "score": 0.5}
+        @flow.function_task
+        async def _init_b():
+            await asyncio.sleep(0.02)
+            return {"converging": converging, "score": 0.5}
 
-            @flow.function_task
-            async def _simulate_batch_b(state, batch_iters, iter_sleep_s):
-                score = state["score"]
-                c = state["converging"]
-                for _ in range(batch_iters):
-                    await asyncio.sleep(iter_sleep_s)
-                    score += random.gauss(0.05 if c else -0.08, 0.05)
-                    score = max(0.0, min(1.0, score))
-                return {"score": score, "converging": c}
+        @flow.function_task
+        async def _simulate_batch_b(state, batch_iters, iter_sleep_s):
+            score = state["score"]
+            c = state["converging"]
+            for _ in range(batch_iters):
+                await asyncio.sleep(iter_sleep_s)
+                score += random.gauss(0.05 if c else -0.08, 0.05)
+                score = max(0.0, min(1.0, score))
+            return {"score": score, "converging": c}
 
-            batch_size = max(1, N_ITERS_B // 5)
-            n_batches = (N_ITERS_B + batch_size - 1) // batch_size
+        batch_size = max(1, N_ITERS_B // 5)
+        n_batches = (N_ITERS_B + batch_size - 1) // batch_size
 
-            state = await _init_b()
-            for batch_num in range(n_batches):
-                if budget.stop_before(batch_size * ITER_SLEEP_S):
-                    break
-                state = await _simulate_batch_b(state, batch_size, ITER_SLEEP_S)
-                await reporter.emit(
-                    score=state["score"],
-                    metrics={
-                        **budget.metrics(),
-                        "batch": batch_num,
-                        "converging": state["converging"],
-                        "hostname": socket.gethostname(),
-                    },
-                    iteration=(batch_num + 1) * batch_size,
-                )
-
+        state = await _init_b()
+        for batch_num in range(n_batches):
+            if budget.stop_before(batch_size * ITER_SLEEP_S):
+                break
+            state = await _simulate_batch_b(state, batch_size, ITER_SLEEP_S)
             await reporter.emit(
                 score=state["score"],
-                metrics={**budget.metrics(), "resource_usage": block_prof.metrics},
-                iteration=N_ITERS_B + 1,
-            )
-
-        else:
-            score = 0.5
-            _t0_cpu = psutil.Process().cpu_times()
-            for i in range(N_ITERS_B):
-                if budget.stop_before(ITER_SLEEP_S):
-                    break
-                await asyncio.sleep(ITER_SLEEP_S)
-                score += random.gauss(0.05 if converging else -0.08, 0.05)
-                score = max(0.0, min(1.0, score))
-                t_cpu = psutil.Process().cpu_times()
-                cpu_s = (t_cpu.user + t_cpu.system) - (_t0_cpu.user + _t0_cpu.system)
-                await reporter.emit(
-                    score=score,
-                    metrics={
-                        **budget.metrics(),
-                        "iteration": i,
-                        "converging": converging,
-                        "score": score,
-                        "cpu_seconds": cpu_s,
-                    },
-                    iteration=i,
-                )
-            t_cpu = psutil.Process().cpu_times()
-            cpu_s = (t_cpu.user + t_cpu.system) - (_t0_cpu.user + _t0_cpu.system)
-            await reporter.emit(
-                score=score,
                 metrics={
                     **budget.metrics(),
-                    "resource_usage": block_prof.metrics,
-                    "cpu_seconds": cpu_s,
+                    "batch": batch_num,
+                    "converging": state["converging"],
+                    "hostname": socket.gethostname(),
                 },
-                iteration=N_ITERS_B,
+                iteration=(batch_num + 1) * batch_size,
             )
 
+        await reporter.emit(
+            score=state["score"],
+            metrics={**budget.metrics(), "resource_usage": block_prof.metrics},
+            iteration=N_ITERS_B + 1,
+        )
 
-async def analysis_worker(
-    reporter: WorkflowReporter, flow=None, context: dict | None = None
-) -> None:
+
+async def analysis_worker(flow, reporter: WorkflowReporter, context: dict | None = None) -> None:
     """Post-processing step triggered after each successful simulation.
 
-    With `flow`: two asyncflow tasks (_process → _summarise) form a
+    Its two asyncflow tasks (_process → _summarise) form a
     two-node linear DAG inside the block.
 
     BlockProfiler wraps the entire block; for analysis work that runs locally
     on the head node this captures the actual compute cost.
     """
     budget = RunBudget(context, "analysis_worker")
-    async with BlockProfiler() as block_prof:
-        if flow is not None:
-            # ── asyncflow path ────────────────────────────────────────────────
-            @flow.function_task
-            async def _process(analysis_steps, iter_sleep_s):
-                # analysis_steps / iter_sleep_s passed explicitly so Dragon
-                # workers see the configured values (not module defaults).
-                _cpu_samples: list[float] = []
-                _gpu_samples: list[float] = []
-                _stop = threading.Event()
-                _t0_cpu = psutil.Process().cpu_times()
+    async with BlockProfiler():
 
-                # No reporter.emit() from Dragon workers — see _simulate comment.
-
-                def _monitor() -> None:
-                    psutil.cpu_percent()  # discard first sample (always 0.0)
-                    while not _stop.is_set():
-                        _cpu_samples.append(psutil.cpu_percent(interval=1.0))
-                        gpu = _sample_gpu_util()
-                        if gpu is not None:
-                            _gpu_samples.append(gpu)
-
-                _mon = threading.Thread(target=_monitor, daemon=True)
-                _mon.start()
-
-                try:
-                    with TaskProfiler() as task_prof:
-                        results = []
-                        steps = analysis_steps
-                        sleep = iter_sleep_s
-                        for step in range(steps):
-                            await asyncio.sleep(sleep)
-                            results.append(step)
-                finally:
-                    _stop.set()
-                    _mon.join(timeout=3.0)
-                n_cpu = len(_cpu_samples)
-                n_gpu = len(_gpu_samples)
-                t_cpu = psutil.Process().cpu_times()
-                cpu_s = (t_cpu.user + t_cpu.system) - (_t0_cpu.user + _t0_cpu.system)
-
-                return {
-                    "steps": results,
-                    "resource_usage": task_prof.metrics,
-                    "profiler_cpu_avg": sum(_cpu_samples) / n_cpu if n_cpu else None,
-                    "profiler_n": n_cpu,
-                    "profiler_gpu_avg": sum(_gpu_samples) / n_gpu if n_gpu else None,
-                    "profiler_gpu_n": n_gpu,
-                    "cpu_seconds": cpu_s,
-                    "gpu_seconds": sum(u / 100.0 for u in _gpu_samples) if n_gpu else None,
-                }
-
-            @flow.function_task
-            async def _summarise(proc_result, iter_sleep_s):
-                await asyncio.sleep(iter_sleep_s)
-                # No reporter.emit() from Dragon workers — see _simulate comment.
-                return {
-                    "profiler_cpu_avg": proc_result.get("profiler_cpu_avg"),
-                    "profiler_n": proc_result.get("profiler_n", 0),
-                    "profiler_gpu_avg": proc_result.get("profiler_gpu_avg"),
-                    "profiler_gpu_n": proc_result.get("profiler_gpu_n", 0),
-                    "cpu_seconds": proc_result.get("cpu_seconds"),
-                    "gpu_seconds": proc_result.get("gpu_seconds"),
-                }
-
-            proc = _process(ANALYSIS_STEPS, ITER_SLEEP_S)  # pass configured values explicitly
-            summarise_result = await _summarise(proc, ITER_SLEEP_S)  # depends on proc Future
-
-            await reporter.emit(
-                score=1.0,
-                metrics={
-                    **budget.metrics(),
-                    "score": 1.0,
-                    "profiler_cpu_avg": summarise_result.get("profiler_cpu_avg"),
-                    "profiler_n": summarise_result.get("profiler_n", 0),
-                    "profiler_gpu_avg": summarise_result.get("profiler_gpu_avg"),
-                    "profiler_gpu_n": summarise_result.get("profiler_gpu_n", 0),
-                    "cpu_seconds": summarise_result.get("cpu_seconds"),
-                    "gpu_seconds": summarise_result.get("gpu_seconds"),
-                },
-                iteration=ANALYSIS_STEPS + 1,
-            )
-
-        else:
-            # ── pure asyncio fallback ─────────────────────────────────────────
+        @flow.function_task
+        async def _process(analysis_steps, iter_sleep_s):
+            # analysis_steps / iter_sleep_s passed explicitly so Dragon
+            # workers see the configured values (not module defaults).
+            _cpu_samples: list[float] = []
+            _gpu_samples: list[float] = []
+            _stop = threading.Event()
             _t0_cpu = psutil.Process().cpu_times()
-            for step in range(ANALYSIS_STEPS):
-                await asyncio.sleep(ITER_SLEEP_S)
-                t_cpu = psutil.Process().cpu_times()
-                cpu_s = (t_cpu.user + t_cpu.system) - (_t0_cpu.user + _t0_cpu.system)
-                await reporter.emit(
-                    score=1.0,
-                    metrics={
-                        **budget.metrics(),
-                        "step": step,
-                        "status": "ok",
-                        "cpu_seconds": cpu_s,
-                    },
-                    iteration=step,
-                )
+
+            # No reporter.emit() from Dragon workers — see _simulate comment.
+
+            def _monitor() -> None:
+                psutil.cpu_percent()  # discard first sample (always 0.0)
+                while not _stop.is_set():
+                    _cpu_samples.append(psutil.cpu_percent(interval=1.0))
+                    gpu = _sample_gpu_util()
+                    if gpu is not None:
+                        _gpu_samples.append(gpu)
+
+            _mon = threading.Thread(target=_monitor, daemon=True)
+            _mon.start()
+
+            try:
+                with TaskProfiler() as task_prof:
+                    results = []
+                    steps = analysis_steps
+                    sleep = iter_sleep_s
+                    for step in range(steps):
+                        await asyncio.sleep(sleep)
+                        results.append(step)
+            finally:
+                _stop.set()
+                _mon.join(timeout=3.0)
+            n_cpu = len(_cpu_samples)
+            n_gpu = len(_gpu_samples)
             t_cpu = psutil.Process().cpu_times()
             cpu_s = (t_cpu.user + t_cpu.system) - (_t0_cpu.user + _t0_cpu.system)
-            await reporter.emit(
-                score=1.0,
-                metrics={
-                    **budget.metrics(),
-                    "score": 1.0,
-                    "resource_usage": block_prof.metrics,
-                    "cpu_seconds": cpu_s,
-                },
-                iteration=ANALYSIS_STEPS,
-            )
+
+            return {
+                "steps": results,
+                "resource_usage": task_prof.metrics,
+                "profiler_cpu_avg": sum(_cpu_samples) / n_cpu if n_cpu else None,
+                "profiler_n": n_cpu,
+                "profiler_gpu_avg": sum(_gpu_samples) / n_gpu if n_gpu else None,
+                "profiler_gpu_n": n_gpu,
+                "cpu_seconds": cpu_s,
+                "gpu_seconds": sum(u / 100.0 for u in _gpu_samples) if n_gpu else None,
+            }
+
+        @flow.function_task
+        async def _summarise(proc_result, iter_sleep_s):
+            await asyncio.sleep(iter_sleep_s)
+            # No reporter.emit() from Dragon workers — see _simulate comment.
+            return {
+                "profiler_cpu_avg": proc_result.get("profiler_cpu_avg"),
+                "profiler_n": proc_result.get("profiler_n", 0),
+                "profiler_gpu_avg": proc_result.get("profiler_gpu_avg"),
+                "profiler_gpu_n": proc_result.get("profiler_gpu_n", 0),
+                "cpu_seconds": proc_result.get("cpu_seconds"),
+                "gpu_seconds": proc_result.get("gpu_seconds"),
+            }
+
+        proc = _process(ANALYSIS_STEPS, ITER_SLEEP_S)  # pass configured values explicitly
+        summarise_result = await _summarise(proc, ITER_SLEEP_S)  # depends on proc Future
+
+        await reporter.emit(
+            score=1.0,
+            metrics={
+                **budget.metrics(),
+                "score": 1.0,
+                "profiler_cpu_avg": summarise_result.get("profiler_cpu_avg"),
+                "profiler_n": summarise_result.get("profiler_n", 0),
+                "profiler_gpu_avg": summarise_result.get("profiler_gpu_avg"),
+                "profiler_gpu_n": summarise_result.get("profiler_gpu_n", 0),
+                "cpu_seconds": summarise_result.get("cpu_seconds"),
+                "gpu_seconds": summarise_result.get("gpu_seconds"),
+            },
+            iteration=ANALYSIS_STEPS + 1,
+        )
+
+
+async def cmd_sim_worker(flow, context: dict) -> None:
+    """The simulation as a separate program, cmd_sim_worker.py.
+
+    How a code that is not Python runs under AuCaM: the block submits it as one
+    executable task.  `env` puts context["cm_env"] into its environment, which
+    is what the program needs to report through aucam_client / aucam-report.
+    """
+    env = {
+        **context["cm_env"],
+        "DEMO_N_ITERS": N_ITERS,
+        "DEMO_SLEEP_S": ITER_SLEEP_S,
+        "DEMO_RESPECT_LIMIT": int(RESPECT_LIMIT["sim_worker"]),
+        "DEMO_RESPECT_RESOURCES": int(RESPECT_RESOURCES["sim_worker"]),
+    }
+    program = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cmd_sim_worker.py")
+
+    @flow.executable_task
+    async def _run():
+        return shlex.join(["env", *(f"{k}={v}" for k, v in env.items()), sys.executable, program])
+
+    await _run()

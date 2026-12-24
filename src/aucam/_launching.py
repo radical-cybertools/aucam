@@ -1,4 +1,4 @@
-"""Launching workflows: futures, the command-line wrapper, sizing.
+"""Launching workflows: AsyncFlow blocks and sizing.
 
 A mixin of _CampaignInstance (campaign.py), split out of it; its
 methods use the instance state that _CampaignInstance.__init__ sets up.
@@ -7,7 +7,6 @@ methods use the instance state that _CampaignInstance.__init__ sets up.
 from __future__ import annotations
 
 import asyncio
-import shlex
 import time
 import uuid
 from typing import Any
@@ -15,7 +14,6 @@ from typing import Any
 from . import _asyncflow
 from ._campaign_support import (
     _wants_context,
-    _wants_flow,
     _wants_reporter,
     _WorkflowInstance,
     logger,
@@ -24,7 +22,7 @@ from .reporter import clean_report
 from .scheduler import (
     SizingContext,
 )
-from .spec import ENV_NAME, WorkflowConfig, env_name_part
+from .spec import WorkflowConfig, env_name_part
 from .types import (
     Allocation,
     LaunchRequest,
@@ -32,7 +30,7 @@ from .types import (
 
 
 class LaunchMixin:
-    """Launching workflows: futures, the command-line wrapper, sizing."""
+    """Launching workflows: AsyncFlow blocks and sizing."""
 
     def _make_future(
         self,
@@ -46,87 +44,48 @@ class LaunchMixin:
         # launch, cancellation (cancelling it cancels every task inside) and
         # accounting (tasks registered inside it are tagged with the block uid,
         # which _run_as_block maps to this workflow in _wf_tags).
-        if wfc.block is not None:
-            # Python workflow: the workflow function is the block body; its
-            # compute steps are AsyncFlow tasks submitted from inside it.
-            block_fn = wfc.block
-            reporter = (
-                self.spec.data_backend.make_reporter(wf_id) if _wants_reporter(block_fn) else None
-            )
-            # A Python workflow runs inside CM's process, so it gets what it needs
-            # as arguments (never through the shared process environment):
-            # the WorkflowReporter (bound to wf_id and the DataBackend),
-            # flow= (the shared engine) and context= (LaunchRequest.context).
-            call_args: tuple = ()
-            call_kwargs: dict[str, Any] = {}
-            if reporter is not None:
-                call_kwargs["reporter"] = reporter
-            if _wants_flow(block_fn):
-                call_kwargs["flow"] = self._flow
-            if _wants_context(block_fn):
-                ctx = dict(context or {})
-                # Which instance this is. A block that launches a nested
-                # campaign needs it to tell two instances of one workflow type
-                # apart: they are two independent samples, not the same draw
-                # twice, and anything the block seeds from its spec alone is
-                # identical across every instance we launch.
-                ctx["workflow_id"] = wf_id
-                if spending_limit:
-                    ctx["spending_limit"] = dict(spending_limit)
-                if resources:
-                    ctx["resources"] = dict(resources)
-                call_kwargs["context"] = ctx
+        workflow_fn = wfc.workflow
+        # The workflow runs inside CM's process, so it gets what it needs as
+        # arguments: flow= (the engine), reporter= (a WorkflowReporter bound to
+        # wf_id and the DataBackend) and context= (LaunchRequest.context plus
+        # what AuCaM adds), the last two if its function declares them.
+        call_kwargs: dict[str, Any] = {"flow": self._flow}
+        if _wants_reporter(workflow_fn):
+            call_kwargs["reporter"] = self.spec.data_backend.make_reporter(wf_id)
+        if _wants_context(workflow_fn):
+            ctx = dict(context or {})
+            # Which instance this is. A block that launches a nested
+            # campaign needs it to tell two instances of one workflow type
+            # apart: they are two independent samples, not the same draw
+            # twice, and anything the block seeds from its spec alone is
+            # identical across every instance we launch.
+            ctx["workflow_id"] = wf_id
+            if spending_limit:
+                ctx["spending_limit"] = dict(spending_limit)
+            if resources:
+                ctx["resources"] = dict(resources)
+            ctx["cm_env"] = self._cm_env(wf_id, spending_limit, resources)
+            call_kwargs["context"] = ctx
 
-            async def _body(*a, **kw):
-                return await block_fn(*a, **kw)
+        async def _body(**kw):
+            return await workflow_fn(**kw)
 
-            _body.__name__ = block_fn.__name__
-            _body.__qualname__ = block_fn.__qualname__
-            return self._run_as_block(_body, wf_id, call_args, call_kwargs)
+        _body.__name__ = getattr(workflow_fn, "__name__", wfc.name)
+        _body.__qualname__ = getattr(workflow_fn, "__qualname__", wfc.name)
+        return self._run_as_block(_body, wf_id, call_kwargs)
 
-        # Command-line workflow: a block containing one executable task that
-        # runs launch_cmd through an inline wrapper script (bash -c).  The script
-        # exports the CM variables into the program's own process; it is part of
-        # the command line, so no file has to be visible on the node where the
-        # task runs.  The task carries WorkflowConfig.task_description as its
-        # resource request.
-        command = self._wrap_cmd(
-            wfc.launch_cmd, self._cmd_env(wfc, wf_id, context, spending_limit, resources)
-        )
-        task_description = dict(wfc.task_description)
-
-        @self._flow.executable_task(capture_stdio=True)
-        async def _run_cmd():
-            return command
-
-        async def _cmd_block():
-            task = _run_cmd(task_description=task_description)
-            try:
-                return await task
-            finally:
-                # The program's own exit code (None if the backend reports none).
-                code = getattr(task, "exit_code", None)
-                if code is not None:
-                    self._exit_codes[wf_id] = code
-
-        _cmd_block.__name__ = f"cmd_{wfc.name}"
-        _cmd_block.__qualname__ = _cmd_block.__name__
-        return self._run_as_block(_cmd_block, wf_id, (), {})
-
-    def _cmd_env(
+    def _cm_env(
         self,
-        wfc: WorkflowConfig,
         wf_id: str,
-        context: dict | None,
         spending_limit: dict[str, float] | None = None,
         resources: dict[str, float] | None = None,
     ) -> dict[str, str]:
-        """Environment for a command-line workflow's process (wrapper script)."""
-        env = {"CM_WORKFLOW_ID": wf_id, "CM_CAMPAIGN_ID": self.name, **wfc.env}
-        # Per-instance context from LaunchRequest is surfaced as CM_CTX_{KEY};
-        # keys come from controllers, so they are made into safe names.
-        for k, v in (context or {}).items():
-            env[f"CM_CTX_{env_name_part(k)}"] = str(v)
+        """The variables a program needs to report as this workflow (aucam-report).
+
+        Passed as ``context["cm_env"]``; a block that runs a program puts them
+        into the program's environment.
+        """
+        env = {"CM_WORKFLOW_ID": wf_id, "CM_CAMPAIGN_ID": self.name}
         # The run's spending limit, one variable per dimension.
         for k, v in (spending_limit or {}).items():
             env[f"CM_SPENDING_LIMIT_{env_name_part(k)}"] = repr(float(v))
@@ -169,7 +128,6 @@ class LaunchMixin:
         self,
         body: Any,
         wf_id: str,
-        call_args: tuple,
         call_kwargs: dict,
     ) -> asyncio.Future:
         """Register ``body`` as an AsyncFlow block for workflow ``wf_id`` and start it."""
@@ -198,23 +156,8 @@ class LaunchMixin:
         _block.__name__ = body.__name__
         _block.__qualname__ = body.__qualname__
         registered = self._flow.block(_block)
-        _fut_box[0] = registered(*call_args, workflow_id=wf_id, **call_kwargs)
+        _fut_box[0] = registered(workflow_id=wf_id, **call_kwargs)
         return _fut_box[0]
-
-    @staticmethod
-    def _wrap_cmd(launch_cmd: list[str], env: dict[str, str]) -> str:
-        """Inline wrapper: ``bash -c 'export K=V; ...; exec launch_cmd'``.
-
-        ``exec`` replaces the shell, so the program's exit code is the task's.
-        Names are written unquoted, so each must be a shell variable name;
-        values are quoted.
-        """
-        bad = [k for k in env if not ENV_NAME.fullmatch(str(k))]
-        if bad:
-            raise ValueError(f"not shell variable names: {bad}")
-        lines = [f"export {k}={shlex.quote(str(v))}" for k, v in env.items()]
-        lines.append("exec " + " ".join(shlex.quote(str(c)) for c in launch_cmd))
-        return "bash -c " + shlex.quote("\n".join(lines))
 
     @staticmethod
     def _run_limit(wfc: WorkflowConfig, request: LaunchRequest) -> dict[str, float]:
@@ -339,10 +282,10 @@ class LaunchMixin:
             spending_limit=limit,
             resources=resources,
         )
-        # Its program may sit in the backend's queue after the block has
-        # submitted it, so the run clock starts at the launch and its first
-        # task event or report corrects it.
-        inst.awaits_real_start = wfc.launch_cmd is not None
+        # Its tasks may sit in the backend's queue after the block has started,
+        # so for a type that limits that wait the run clock starts at the
+        # launch and its first task event or report corrects it.
+        inst.awaits_real_start = wfc.max_start_wait_s is not None
         self._active[wf_id] = inst
         # A workflow holds its spending limit against the campaign's (like a
         # reservation): it can never spend more.

@@ -52,7 +52,7 @@ def _spec(block, ctl, *, stop=None, spending=None, limit=1000.0) -> CampaignSpec
         workflows=[
             WorkflowConfig(
                 name="wf",
-                block=block,
+                workflow=block,
                 spending_limit={"cpu_hours": limit},
                 resources={"cpus": 1},
             )
@@ -67,7 +67,7 @@ def _run(spec):
     return asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
 
 
-async def broken(reporter: WorkflowReporter) -> None:
+async def broken(flow, reporter: WorkflowReporter) -> None:
     await asyncio.sleep(0.01)
     raise RuntimeError("broken workflow")
 
@@ -93,7 +93,7 @@ def test_default_never_stops_for_failures():
 def test_a_success_resets_the_count():
     n = {"i": 0}
 
-    async def every_other(reporter: WorkflowReporter) -> None:
+    async def every_other(flow, reporter: WorkflowReporter) -> None:
         n["i"] += 1
         await asyncio.sleep(0.01)
         if n["i"] % 2:
@@ -113,7 +113,7 @@ def test_max_consecutive_failures_must_be_positive(bad):
 
 
 def test_warns_when_one_run_limit_exceeds_the_campaign_budget(caplog):
-    async def ok(reporter: WorkflowReporter) -> None:
+    async def ok(flow, reporter: WorkflowReporter) -> None:
         await reporter.emit(score=1.0, metrics={"cpu_hours": 0.0})
 
     with caplog.at_level(logging.WARNING, logger="aucam"):
@@ -124,7 +124,7 @@ def test_warns_when_one_run_limit_exceeds_the_campaign_budget(caplog):
 
 
 def test_no_warning_when_the_limit_fits(caplog):
-    async def ok(reporter: WorkflowReporter) -> None:
+    async def ok(flow, reporter: WorkflowReporter) -> None:
         await reporter.emit(score=1.0, metrics={"cpu_hours": 0.0})
 
     with caplog.at_level(logging.WARNING, logger="aucam"):

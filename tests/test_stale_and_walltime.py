@@ -41,24 +41,24 @@ CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 # ── Workers ───────────────────────────────────────────────────────────────────
 
 
-async def good_worker(reporter: WorkflowReporter) -> None:
+async def good_worker(flow, reporter: WorkflowReporter) -> None:
     for i in range(4):
         await asyncio.sleep(0.05)
         await reporter.emit(score=0.9, metrics={"iter": i})
 
 
-async def stale_worker(reporter: WorkflowReporter) -> None:
+async def stale_worker(flow, reporter: WorkflowReporter) -> None:
     """Emits once then stops reporting — should be auto-cancelled."""
     await reporter.emit(score=0.7, metrics={"iter": 0})
     await asyncio.sleep(999)  # hangs; reporter goes silent
 
 
-async def walltime_worker() -> None:
+async def walltime_worker(flow) -> None:
     """No reporter, just runs forever — should be auto-cancelled by wall time."""
     await asyncio.sleep(999)
 
 
-async def fast_worker() -> None:
+async def fast_worker(flow) -> None:
     """No reporter, completes quickly."""
     await asyncio.sleep(0.1)
 
@@ -143,7 +143,7 @@ async def _run_stale() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="good_worker",
-                block=good_worker,
+                workflow=good_worker,
                 launch_on_start=True,
                 on_completion=_on_good2,
             ),
@@ -151,7 +151,7 @@ async def _run_stale() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="stale_worker",
-                block=stale_worker,
+                workflow=stale_worker,
                 launch_on_start=True,
                 stale_timeout_s=0.3,  # auto-cancel if silent > 0.3 s
             ),
@@ -186,7 +186,7 @@ async def _run_walltime() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="fast_worker",
-                block=fast_worker,
+                workflow=fast_worker,
                 launch_on_start=True,
                 on_completion=_on_fast,
             ),
@@ -194,7 +194,7 @@ async def _run_walltime() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="walltime_worker",
-                block=walltime_worker,
+                workflow=walltime_worker,
                 launch_on_start=True,
                 max_wall_time_s=0.25,  # auto-cancel after 0.25 s
             ),
@@ -228,7 +228,7 @@ async def _run_both() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="fast_worker",
-                block=fast_worker,
+                workflow=fast_worker,
                 launch_on_start=True,
                 on_completion=_on_fast,
             ),
@@ -236,7 +236,7 @@ async def _run_both() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="stale_worker",
-                block=stale_worker,
+                workflow=stale_worker,
                 launch_on_start=True,
                 stale_timeout_s=0.3,
             ),
@@ -244,7 +244,7 @@ async def _run_both() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="walltime_worker",
-                block=walltime_worker,
+                workflow=walltime_worker,
                 launch_on_start=True,
                 max_wall_time_s=0.25,
             ),

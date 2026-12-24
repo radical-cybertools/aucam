@@ -22,7 +22,7 @@ CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 seen: list[dict] = []
 
 
-async def ctx_worker(reporter, context=None) -> None:
+async def ctx_worker(flow, reporter, context=None) -> None:
     # Overlap the two instances so a shared-environment bug would show up.
     await asyncio.sleep(0.2)
     seen.append(
@@ -63,7 +63,7 @@ def test_python_workflow_gets_context_argument_not_env() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="w",
-                block=ctx_worker,
+                workflow=ctx_worker,
                 launch_on_start=False,
             )
         ],
@@ -94,7 +94,7 @@ def test_reporter_injected_by_name_in_any_position() -> None:
         controller=CampaignController(goal_type="w", goal_n=1),
         workflows=[
             WorkflowConfig(
-                spending_limit={"cpu_hours": 1000.0}, resources={"cpus": 1}, name="w", block=wf
+                spending_limit={"cpu_hours": 1000.0}, resources={"cpus": 1}, name="w", workflow=wf
             )
         ],
         policy_interval_s=0.05,

@@ -34,17 +34,17 @@ CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
 # ── Workers ───────────────────────────────────────────────────────────────────
 
 
-async def reporting_worker(reporter: WorkflowReporter) -> None:
+async def reporting_worker(flow, reporter: WorkflowReporter) -> None:
     for i in range(3):
         await asyncio.sleep(0.02)
         await reporter.emit(score=float(i), metrics={"iteration": i, "loss": 1.0 / (i + 1)})
 
 
-async def silent_worker() -> None:
+async def silent_worker(flow) -> None:
     await asyncio.sleep(0.05)
 
 
-async def quick_worker() -> None:
+async def quick_worker(flow) -> None:
     await asyncio.sleep(0.05)
 
 
@@ -127,7 +127,7 @@ def test_final_metrics_populated() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="reporting_worker",
-                block=reporting_worker,
+                workflow=reporting_worker,
                 launch_on_start=True,
                 on_completion=_on,
             ),
@@ -169,7 +169,7 @@ def test_final_metrics_empty_for_no_reporter() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="silent_worker",
-                block=silent_worker,
+                workflow=silent_worker,
                 launch_on_start=True,
                 on_completion=_on,
             ),
@@ -205,7 +205,7 @@ def test_summary_log_emitted(caplog: pytest.LogCaptureFixture) -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="quick_worker",
-                block=quick_worker,
+                workflow=quick_worker,
                 launch_on_start=True,
                 on_completion=_on,
             ),
@@ -275,7 +275,7 @@ def test_max_queue_depth_warning_not_drop(caplog: pytest.LogCaptureFixture) -> N
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="quick_worker",
-                block=quick_worker,
+                workflow=quick_worker,
                 launch_on_start=False,
                 on_completion=_on2,
             ),
@@ -329,7 +329,7 @@ def test_event_driven_policy_wakeup() -> None:
                 spending_limit={"cpu_hours": 1000.0},
                 resources={"cpus": 1},
                 name="quick_worker",
-                block=quick_worker,
+                workflow=quick_worker,
                 launch_on_start=True,
                 on_completion=_on,
             ),
