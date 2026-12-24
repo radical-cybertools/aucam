@@ -642,9 +642,15 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                         f"budget_floor {floor_val:.4g}"
                     )
                     return "dropped"
-            # Capacity: the resources it is given must fit what is free.
+            # Capacity: a ceiling AuCaM keeps itself to, when one is set.  With
+            # none, the engine's backend decides what the nodes can hold, and
+            # the concurrency caps bound what AuCaM has in flight.
             cap = self.spec.budget.capacity
-            over_total = {k: v for k, v in alloc.resources.items() if v > float(cap.get(k, 0.0))}
+            over_total = (
+                {k: v for k, v in alloc.resources.items() if v > float(cap.get(k, 0.0))}
+                if cap
+                else {}
+            )
             if over_total:
                 self._queue.remove_request(req)
                 self._unfit_logged.discard(id(req))
@@ -655,8 +661,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                     f"exceed the campaign's capacity {cap}"
                 )
                 return "dropped"
-            free = self._free_capacity(overcommit=True)
-            if any(v > free.get(k, 0.0) + 1e-9 for k, v in alloc.resources.items()):
+            free = self._free_capacity(overcommit=True) if cap else {}
+            if cap and any(v > free.get(k, 0.0) + 1e-9 for k, v in alloc.resources.items()):
                 unfit.add(id(req))
                 self._no_room_since.setdefault(id(req), time.monotonic())
                 if id(req) not in self._unfit_logged:

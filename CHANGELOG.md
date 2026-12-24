@@ -67,6 +67,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   figure is what the outcome and the learned cost use, while the campaign total
   keeps what the task events charged. The two disagreeing means the workflow is
   misreporting, and it is logged rather than reconciled.
+- **Breaking:** `CampaignBudget.capacity` is optional. AuCaM tracks the budget;
+  the engine's backend tracks capacity. Dragon places tasks with a real view of
+  its nodes and will not oversubscribe them, and the concurrent backend runs on a
+  pool sized from the machine, so AuCaM comparing declared CPUs against a
+  declared total was a second, coarser gate in front of a scheduler that knows
+  more. It is now a ceiling a campaign may keep itself to -- for sharing an
+  allocation, or deliberately holding back -- rather than a description of the
+  machine every campaign had to supply. Set, the admission check behaves exactly
+  as before. Unset, there is none: the backend decides what its nodes can hold,
+  and `max_concurrent_workflows` and `max_waiting_tasks` bound what AuCaM has in
+  flight. Per-type `resources` are untouched and still charge a workflow that
+  reports nothing.
 
 ### Removed
 

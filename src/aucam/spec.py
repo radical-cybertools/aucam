@@ -255,11 +255,15 @@ class CampaignBudget:
 
     max_concurrent_workflows     — workflows running at once in this campaign.
     max_concurrency_per_workflow — running instances per workflow type.
-    capacity — the total resources of the allocation the campaign runs on,
-               e.g. {"cpus": 512, "gpus": 16} (required).  A workflow starts only
-               if the resources it is given fit what is free: capacity minus
-               what the running workflows were given.  A resource the
-               capacity does not name counts as 0.
+    capacity — a ceiling AuCaM keeps itself to, below what the allocation
+               offers, e.g. {"cpus": 512, "gpus": 16}.  While it is set, a
+               workflow starts only if the resources it is given fit what is
+               free: capacity minus what the running workflows were given, and
+               a resource the capacity does not name counts as 0.  Empty (the
+               default) means no such ceiling: the engine's backend places
+               tasks and decides what the nodes can hold, and how much work
+               AuCaM has in flight is bounded by max_concurrent_workflows and
+               max_waiting_tasks instead.
     spending — lifetime spending limit per dimension
                (e.g. {"gpu_hours": 100.0} = stop launching after 100 GPU·h).
                Tracked in the BudgetAllocator ledger; checked by the scheduler.
@@ -267,7 +271,7 @@ class CampaignBudget:
 
     max_concurrent_workflows: int
     max_concurrency_per_workflow: int
-    capacity: dict[str, float]
+    capacity: dict[str, float] = field(default_factory=dict)
     spending: dict[str, float] = field(default_factory=dict)
     # What happens when actual spending (charged + what running workflows have
     # used so far) goes past the spending limit: "cancel" — cancel the
@@ -313,8 +317,8 @@ class CampaignBudget:
                 raise ValueError(f"spending[{key!r}] must be a number >= 0, got {value!r}")
         from .types import RESOURCE_KEYS  # noqa: PLC0415
 
-        if not isinstance(self.capacity, dict) or not self.capacity:
-            raise ValueError('capacity is required, e.g. capacity={"cpus": 64}')
+        if not isinstance(self.capacity, dict):
+            raise ValueError('capacity must be a dict, e.g. capacity={"cpus": 64}')
         for key, value in self.capacity.items():
             if key not in RESOURCE_KEYS:
                 raise ValueError(f"capacity: unknown resource {key!r}; use {RESOURCE_KEYS}")

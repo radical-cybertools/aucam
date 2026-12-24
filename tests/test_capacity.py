@@ -25,10 +25,10 @@ async def work(flow, reporter: WorkflowReporter, context: dict) -> None:
     await reporter.emit(score=1.0)
 
 
-def test_capacity_is_required_and_checked():
-    with pytest.raises(TypeError):
-        CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1)  # type: ignore[call-arg]
-    for bad in ({}, {"nodes": 2}, {"cpus": -1}):
+def test_a_capacity_that_is_set_is_checked():
+    """It is optional now (see test_capacity_optional.py), but a value that
+    cannot mean anything is still refused."""
+    for bad in ({"nodes": 2}, {"cpus": -1}):
         with pytest.raises(ValueError):
             CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1, capacity=bad)
 
