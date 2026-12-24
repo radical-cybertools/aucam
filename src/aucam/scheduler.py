@@ -87,8 +87,10 @@ class SizingContext:
     """
     What SchedulingPolicy.size() sees when one request is about to launch.
 
-    proposal     — the request's own amounts, else the workflow type's defaults
-                   (WorkflowConfig.spending_limit / resources).
+    proposal     — exactly ``requested`` falling back to ``start``, kept for
+                   policies that want one field rather than two.  A policy
+                   overriding size() should read ``requested`` and ``start``,
+                   which say which of the two an amount came from.
     learned_cost — mean actual spending of successful runs of this type, per
                    dimension, once at least 3 have finished (empty before).
     remaining    — campaign spending limit − spent − in flight, per limited
@@ -222,17 +224,33 @@ class SchedulingPolicy:
     def size(self, request: LaunchRequest, ctx: SizingContext) -> Allocation | None:
         """Decide what one workflow gets: its spending limit and its resources.
 
-        Called when the request is about to launch.  Default rule, per spending
-        dimension, the first that applies:
-          1. the request's own amount (the controller's intent) — as given;
-          2. the type's learned cost × (1 + size_margin) × value(), once it has
-             enough finished workflows (min_cost_samples);
+        Called when the request is about to launch, so the amount reflects what
+        has been learned and what is free then, not when the request was queued.
+
+        A spending limit is a cap, so the controller's own amount is a floor:
+        learning may raise it, never lower it, because lowering a cap cancels
+        work that was meant to be allowed.  Per dimension, the first that
+        applies:
+          1. the request's own amount (the controller's intent), raised to the
+             type's learned cost × (1 + size_margin) × value() if that is
+             larger, once it has enough finished workflows (min_cost_samples);
+          2. that learned amount, with no request of its own;
           3. the raised amount, after a workflow of the type was cancelled at
              its own limit (that limit × (1 + size_margin));
           4. the type's starting value (WorkflowConfig.spending_limit) — as given.
-        Resources follow the same order with learned peak use (rounded up).  Returns None if the spending does not fit what is
-        left in the campaign budget: the request waits while other workflows
-        run, and is dropped once nothing else runs.
+
+        Resources follow the order they always have: the request's own amount,
+        the type's learned peak use × (1 + size_margin) rounded up, the raised
+        amount, then the type's starting value.
+
+        ``LaunchRequest.exact`` turns the floor off for a spending limit the
+        request names: use it for a run that is deliberately larger or smaller
+        than its type usually is, which no amount of learning about the type
+        can know.
+
+        Returns None if the spending does not fit what is left in the campaign
+        budget: the request waits while other workflows run, and is dropped
+        once nothing else runs.
         """
         margin = 1.0 + self.size_margin
         requested = ctx.requested if ctx.requested is not None else ctx.proposal
@@ -245,11 +263,21 @@ class SchedulingPolicy:
             | set(ctx.raised)
             | set(start.spending_limit)
         ) - {"wall_hours"}
+        exact = bool(getattr(request, "exact", False))
+
+        def learned_spend(key: str) -> float:
+            return ctx.learned_cost[key] * margin * self.value(request.workflow_type, ctx)
+
         for key in s_keys:
             if key in requested.spending_limit:
                 value = requested.spending_limit[key]
+                if key in ctx.learned_cost and not exact:
+                    # A floor, not a figure: a run the controller meant to
+                    # allow this much must not be cancelled earlier because
+                    # the type usually costs less.
+                    value = max(float(value), learned_spend(key))
             elif key in ctx.learned_cost:
-                value = ctx.learned_cost[key] * margin * self.value(request.workflow_type, ctx)
+                value = learned_spend(key)
             elif key in ctx.raised:
                 value = ctx.raised[key]
             else:

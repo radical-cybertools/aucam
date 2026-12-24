@@ -87,10 +87,16 @@ class LaunchRequest:
     context: dict = field(default_factory=dict)
     requester: str = "unknown"
     # The controller's amount for this workflow: its spending limit (e.g.
-    # {"cpu_hours": 2.0}) and resources (e.g. {"cpus": 8}), used as given.
+    # {"cpu_hours": 2.0}) and resources (e.g. {"cpus": 8}).
     # None: the scheduler decides (SchedulingPolicy.size()).
+    #
+    # A spending limit here is the controller's intent, not the final figure:
+    # it is a floor, and learning may raise it but never lower it.  Set
+    # ``exact`` for a run that is deliberately larger or smaller than its type
+    # usually is -- the spending limit named here is then used as given.
     spending_limit: dict | None = None
     resources: dict | None = None
+    exact: bool = False
 
     @classmethod
     def make(
@@ -102,6 +108,7 @@ class LaunchRequest:
         requester: str = "policy_agent",
         spending_limit: dict | None = None,
         resources: dict | None = None,
+        exact: bool = False,
     ) -> LaunchRequest:
         return cls(
             workflow_type=workflow_type,
@@ -111,6 +118,7 @@ class LaunchRequest:
             requester=requester,
             spending_limit=spending_limit,
             resources=resources,
+            exact=exact,
         )
 
 

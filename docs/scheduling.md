@@ -81,10 +81,20 @@ When a workflow starts, it gets:
   [reports](budget.md#how-spending-is-measured);
 - **resources** — how many CPUs and GPUs it may use at once.
 
-AuCaM sets each amount separately, using the first of these that applies:
+AuCaM sets each amount separately, when the workflow is about to start, so it
+reflects what has been learned by then and not what was known when the request
+was queued.
 
-1. the controller's amount for this launch (`LaunchRequest.spending_limit`,
-   `resources`);
+The controller's `LaunchRequest.spending_limit` is its intent, not the final
+figure. **A spending limit is a cap**, so that amount is a floor: learning may
+raise it, never lower it, because lowering a cap cancels work that was meant to
+be allowed.
+
+So, per dimension, the first of these that applies:
+
+1. the controller's amount for this launch, raised to the learned amount below
+   if that is larger (for `resources`, the controller's amount is used as
+   given);
 2. what AuCaM learned, once 3 workflows of the type have succeeded
    (`min_cost_samples`):
     - spending limit: what they spent on average, **+ 25 %**. Workflows ended
@@ -94,6 +104,11 @@ AuCaM sets each amount separately, using the first of these that applies:
 3. after a workflow of the type was cancelled at its limit, that limit
    **+ 25 %**;
 4. the type's starting value (`WorkflowConfig.spending_limit`, `resources`).
+
+Set `exact=True` on a launch request to use the spending limit it names as
+given, for a run that is deliberately larger or smaller than its type usually is
+— a retry at double, or a target that needs more sampling. No amount of learning
+about the type can know that.
 
 A scheduling policy can scale the learned amount in step 2 for each type, as the
 ADR policy does with its `value` factors, or replace these steps with its own
