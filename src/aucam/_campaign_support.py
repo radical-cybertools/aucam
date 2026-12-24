@@ -30,8 +30,22 @@ class _DecideTimeoutError(Exception):
     """decide() did not return within spec.decide_timeout_s."""
 
 
-def _charge_rate(resources: dict[str, float]) -> dict[str, float]:
-    """What holding these resources costs per hour: cpus → cpu_hours, gpus → gpu_hours."""
+def _charge_rate(
+    resources: dict[str, float], cost_rate: dict[str, float] | None = None
+) -> dict[str, float]:
+    """What a workflow costs per hour of run time, per budget dimension.
+
+    AuCaM's last resort for charging, used only when the workflow reported
+    nothing and task telemetry gave nothing.  A declared ``cost_rate`` is taken
+    as given; without one the rate is derived from ``resources`` (cpus →
+    cpu_hours, gpus → gpu_hours), the older spelling, which can only express
+    those two dimensions.  Empty means the workflow cannot be charged this way
+    at all.  Nothing here is learned or corrected: an inaccurate declaration
+    stays inaccurate, which is why a campaign that needs accurate spending has
+    its workflows report their own.
+    """
+    if cost_rate:
+        return {k: float(v) for k, v in cost_rate.items() if float(v) > 0}
     rate = {}
     for res, dim in (("cpus", "cpu_hours"), ("gpus", "gpu_hours")):
         if float(resources.get(res, 0) or 0) > 0:
@@ -295,6 +309,7 @@ class _WorkflowInstance:
         request: LaunchRequest,
         spending_limit: dict[str, float] | None = None,
         resources: dict[str, float] | None = None,
+        cost_rate: dict[str, float] | None = None,
     ) -> None:
         self.wf_id = wf_id
         self.workflow_type = workflow_type
@@ -315,9 +330,10 @@ class _WorkflowInstance:
         # Resources the run may use at once; over_resources is set when AuCaM
         # cancels it for using more.
         self.resources: dict[str, float] = dict(resources or {})
-        # What holding them costs per hour (cpus → cpu_hours, gpus → gpu_hours):
-        # charged × run time when nothing better is measured (method C).
-        self.charge_rate = _charge_rate(self.resources)
+        # What this workflow costs per hour of run time, per budget dimension:
+        # charged × run time when nothing better is measured (method C).  The
+        # type's declared cost_rate if it has one, else derived from resources.
+        self.charge_rate = _charge_rate(self.resources, cost_rate)
         self.over_resources = False
         # Most CPUs / GPUs seen in use at once (task telemetry or reports).
         self.peak_use: dict[str, float] = {}

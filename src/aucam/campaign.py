@@ -161,6 +161,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._quarantined: dict[str, str] = {}
         # Structural failures in a row, per type (reset by a completion).
         self._structural_failures: dict[str, int] = {}
+        # Completions AuCaM had no way to charge, per type.
+        self._unchargeable: dict[str, int] = {}
         self._quarantine_dropped = 0  # requests dropped for a quarantined type
         # Types that can never unlock because a dependency source is quarantined.
         self._stranded: dict[str, str] = {}

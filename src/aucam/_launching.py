@@ -283,6 +283,7 @@ class LaunchMixin:
             request=request,
             spending_limit=limit,
             resources=resources,
+            cost_rate=wfc.cost_rate,
         )
         # Its tasks may sit in the backend's queue after the block has started,
         # so for a type that limits that wait the run clock starts at the

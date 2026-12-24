@@ -449,6 +449,7 @@ class FinishMixin:
         progress["dag_checked"] = True
         self._check_dag(result)
         self._check_quarantine(result, status)
+        self._check_unchargeable(result, status, spend_source)
         self._count_failure(status)
 
     # Structural failure: the workflow failed having produced nothing — a bad
@@ -456,8 +457,9 @@ class FinishMixin:
     # or whose tasks ran, did real work, and a poor result is the science
     # failing, not the type being broken.
     QUARANTINE_AFTER = 2
-    # Spending is no help here: with nothing measured, a run is charged its
-    # resources times its run time, so even an instant failure costs something.
+    # Spending is no help here: a run with a charge rate is charged that rate
+    # times its run time, so even an instant failure costs something, and a run
+    # without one is charged nothing however long it ran.
     # Instead, a run that produced nothing has to have failed quickly to count
     # as broken -- generous enough for an engine's launch latency, far below
     # any real workflow.  It only matters for a type that never reports and
@@ -516,6 +518,57 @@ class FinishMixin:
                 )
             return
         self._quarantine(wf_type, f"{n} runs failed without producing anything")
+
+    # One completion is proof enough: the run finished on its own and AuCaM
+    # still had nothing to charge it -- no report, no task telemetry, and no
+    # declared rate to fall back on.  A cancelled or failed run proves nothing,
+    # since it may simply have ended before it could report, so only
+    # completions count.
+    UNCHARGEABLE_AFTER = 1
+
+    def _check_unchargeable(
+        self, result: WorkflowResult, status: WorkflowStatus, spend_source: str
+    ) -> None:
+        """Set a type aside when AuCaM has no way to charge what it spends.
+
+        The budget is the one thing a campaign enforces, and it cannot enforce
+        it against a type whose spending it never learns: those runs would go on
+        against a limit that never moves, and the campaign would finish
+        reporting a spend that leaves them out.  So AuCaM says plainly what is
+        wrong and stops launching that type, rather than ending a campaign whose
+        other types are being charged correctly.
+        """
+        wf_type = result.workflow_type
+        if (
+            status != WorkflowStatus.COMPLETED
+            or spend_source != "not_measured"
+            or result.finished  # cut short by FINISH: it may not have reached its report
+            or wf_type in self._quarantined
+            or not self.spec.budget.spending
+        ):
+            return
+        n = self._unchargeable.get(wf_type, 0) + 1
+        self._unchargeable[wf_type] = n
+        if n < self.UNCHARGEABLE_AFTER:
+            return
+        why = (
+            "it completed without reporting its spending, has no task telemetry, and "
+            "declares neither cost_rate nor resources, so AuCaM cannot charge it"
+        )
+        others = [t for t in self._workflows if t != wf_type and t not in self._quarantined]
+        if not others:
+            # Setting it aside would leave nothing to run.  Say so loudly: the
+            # campaign carries on with a spend figure that does not include it.
+            logger.error(
+                "[CM] %s: %r -- %s. It is the only workflow type left, so it is not "
+                "set aside -- there would be nothing to run -- and this campaign's "
+                "spending will not account for it.",
+                self.name,
+                wf_type,
+                why,
+            )
+            return
+        self._quarantine(wf_type, why)
 
     def _quarantine(self, wf_type: str, why: str) -> None:
         """Stop launching ``wf_type``; the rest of the campaign carries on."""

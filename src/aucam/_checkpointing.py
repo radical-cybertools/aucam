@@ -324,6 +324,9 @@ class CheckpointMixin:
             started_at=rec.started_at,
             request=req,
             spending_limit=rec.spending_limit,
+            # A declaration from the spec, not run state, so it is read from the
+            # spec rather than carried in the checkpoint.
+            cost_rate=getattr(self._workflows.get(rec.workflow_type), "cost_rate", None),
             resources=rec.resources,
         )
         inst.adopted_at = time.time()

@@ -196,11 +196,13 @@ async def _noop(flow, reporter) -> None:
     pass
 
 
-def test_spending_limit_and_resources_are_required():
+def test_spending_limit_is_required():
+    """resources used to be required too; it is optional now, and a type that
+    declares neither it nor cost_rate is warned about instead (test_cost_rate.py)."""
     with pytest.raises(ValueError, match="spending_limit is required"):
         WorkflowConfig(name="w", workflow=_noop, resources={"cpus": 1})
-    with pytest.raises(ValueError, match="resources is required"):
-        WorkflowConfig(name="w", workflow=_noop, spending_limit={"cpu_hours": 1.0})
+    # Neither resources nor cost_rate: accepted, and only warned about.
+    WorkflowConfig(name="w", workflow=_noop, spending_limit={"cpu_hours": 1.0})
     with pytest.raises(ValueError, match="no wall_hours"):
         WorkflowConfig(
             name="w",

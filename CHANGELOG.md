@@ -79,6 +79,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and `max_concurrent_workflows` and `max_waiting_tasks` bound what AuCaM has in
   flight. Per-type `resources` are untouched and still charge a workflow that
   reports nothing.
+- `WorkflowConfig.resources` is no longer required. A type that declares neither
+  it nor `cost_rate` is warned about when the spec is built, naming the budget
+  dimensions the campaign limits.
+- A workflow type that completes a run AuCaM cannot charge -- nothing reported,
+  no task telemetry, and no declared rate -- is now set aside, as a structurally
+  failing type already was. The budget is the one thing a campaign enforces, and
+  such runs would otherwise go on against a limit that never moves while the
+  final spend quietly left them out. One completion is enough; a cancelled or
+  failed run does not count, since it may have ended before it could report. A
+  type that is the only one left is not set aside -- there would be nothing to
+  run -- and AuCaM logs that the campaign's spending will not account for it.
 
 ### Removed
 
@@ -132,6 +143,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   more than 20 % is logged. Both sources exist only on an engine that emits
   per-task resources; the outcome shows the reported figure and the campaign is
   charged the measured one, so the two will not add up.
+- `WorkflowConfig.cost_rate`: what a workflow of this type costs per hour of run
+  time, in the campaign's own budget dimensions, e.g. `{"cpu_hours": 32.0}`. This
+  is AuCaM's last resort for charging -- used only when the workflow reported
+  nothing and task telemetry gave nothing -- and it is a declaration, not a
+  measurement: AuCaM takes it as given and never learns, averages or corrects it.
+  It replaces `resources` as the proration input, and unlike `resources` it can
+  express any dimension the campaign budgets, not just CPU- and GPU-hours.
+  `resources` keeps working unchanged wherever `cost_rate` is absent.
 
 ### Fixed
 
@@ -163,6 +182,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The controller's `take_usage()` is collected even when `decide()` fails or
   times out, as the scheduling policy's already was: an agentic controller's
   tokens are spent whether or not its decision came back.
+- `docs/reference.md` still described `CampaignBudget.capacity` as required.
 
 ## [0.2.0] 2026-12-16
 

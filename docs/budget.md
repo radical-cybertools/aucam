@@ -24,10 +24,12 @@ Each workflow also gets its own spending limit and resources when it starts; see
 !!! warning "Report what your workflows spend"
 
     A workflow that reports its own `cpu_hours` / `gpu_hours` is charged exactly
-    that. A workflow that reports nothing is charged its resources × its run
-    time, which counts every second it held them whether it was computing or
-    waiting. **If you want accurate numbers, have your workflows report their
-    spending.** Charging from task telemetry instead needs the engine to put
+    that. A workflow that reports nothing is charged its type's declared
+    `cost_rate` × its run time, which counts every second from its start whether
+    it was computing or waiting. **If you want accurate numbers, have your
+    workflows report their spending.** A type that declares no `cost_rate` and
+    whose workflows report nothing cannot be charged at all, and AuCaM sets it
+    aside rather than run it against a budget it cannot track. Charging from task telemetry instead needs the engine to put
     each task's requested resources on its task events, and **no AsyncFlow backend
     does today**. Telemetry under `DragonNativeExecutionBackend` reports more than
     the others, so that is where the capability would appear first, but do not
@@ -40,7 +42,8 @@ To charge a workflow, AuCaM uses the first source it has, in this order:
 |---|---|---|
 | **Reports** | The totals in the workflow's last report | The workflow reports `cpu_hours` / `gpu_hours` |
 | **Task telemetry** | Each task's requested resources × its duration | Telemetry on, **and** an engine that emits per-task resources |
-| **Resources × time** | The CPUs / GPUs it was given × its run time | Nothing |
+| **Declared rate × time** | `cost_rate` × its run time | `cost_rate`, or the older `resources` |
+| **Nothing** | — the type is set aside | — |
 
 The workflow's own figure comes first because it knows what it spent, and
 because on most engines it is the only exact source there is. Telemetry is still
@@ -57,9 +60,17 @@ misreporting, and that is for its author to fix.
   AuCaM charges the last one and does not add them up. A workflow that uses 100
   tokens per step reports 100, then 200, then 300, and is charged 300. AuCaM
   trusts these numbers, so report spending only from code you trust.
-- **Resources × time** applies to CPU- and GPU-hours only. A dimension such as
-  `llm_tokens` that no workflow reports is never charged.
-- For **resources × time**, run time counts from the start of the workflow, even if
+- **`cost_rate`** is a rate per hour of run time, in the campaign's own budget
+  dimensions: `cost_rate={"cpu_hours": 32.0}` charges 32 CPU-hours for every hour
+  a workflow of that type runs. It is a fallback and nothing more. AuCaM takes it
+  as given and never learns, averages or corrects it, so a wrong figure stays
+  wrong for the whole campaign — which is the reason to report instead.
+- **`resources`** is the older spelling of the same idea, and is used only when
+  there is no `cost_rate`: `resources={"cpus": 32}` means 32 CPU-hours an hour. It
+  can only ever express CPU- and GPU-hours, so a campaign budgeted in anything
+  else (node hours, `llm_tokens`) needs `cost_rate`.
+- A dimension that nothing reports and no rate covers is never charged.
+- For **declared rate × time**, run time counts from the start of the workflow, even if
   its first task then waits for free CPUs or GPUs. If that can happen, set
   `max_start_wait_s` on the type: AuCaM then counts from the first task that starts
   (seen in telemetry) or the first report, whichever comes first, and cancels a
