@@ -31,6 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from .queue import PRIORITY_RANK
 from .types import (
     Allocation,
     LaunchRequest,
@@ -308,6 +309,12 @@ class BanditSchedulingPolicy(SchedulingPolicy):
     fields (triggered_by, etc.) encode urgency, which the priority system
     already handles — they are not scheduling-relevant parameters.
 
+    Priority comes first: the bandit chooses among the queued requests with
+    the highest LaunchRequest.priority, and gives a slot to a lower one only
+    if none of those can use it.  It goes by the priority the request was made
+    with, not by the one it ages to while it waits: aging would bring forward
+    the very types the bandit has learned to avoid.
+
     Reward is throughput-based (1.0 = slot produced a result, 0.0 = wasted).
     Science-domain scores belong to the CampaignController, not here.
 
@@ -435,15 +442,16 @@ class BanditSchedulingPolicy(SchedulingPolicy):
         c_eff = self._exploration * math.sqrt(max(0.0, ctx.budget_remaining_fraction))
 
         running = dict(ctx.running_by_type)
-        eligible: list[tuple[float, int, LaunchRequest]] = []
+        eligible: list[tuple[int, float, int, LaunchRequest]] = []
         for idx, req in enumerate(candidates):
             if running.get(req.workflow_type, 0) < ctx.cap(req.workflow_type):
                 ucb = self._ucb(self._arm_key(req), c=c_eff)
                 # idx as tiebreaker preserves original queue order for equal UCB
-                eligible.append((ucb, idx, req))
+                eligible.append((PRIORITY_RANK[req.priority], ucb, idx, req))
 
-        # Descending UCB; ties broken by original position (ascending idx)
-        eligible.sort(key=lambda x: (-x[0], x[1]))
+        # Highest priority, then descending UCB; ties broken by original
+        # position (ascending idx)
+        eligible.sort(key=lambda x: (x[0], -x[1], x[2]))
 
         logger.info(
             "[BANDIT] %s  budget_rem=%.1f%%  c_eff=%.3f  arms=%s",
@@ -454,12 +462,12 @@ class BanditSchedulingPolicy(SchedulingPolicy):
                 self._arm_key(
                     r
                 ): f"μ={self._arms.get(self._arm_key(r), {}).get('mean', float('nan')):.3f}"
-                for _, _, r in eligible
+                for _, _, _, r in eligible
             },
         )
 
         selected: list[LaunchRequest] = []
-        for ucb, _, req in eligible:
+        for _, ucb, _, req in eligible:
             if len(selected) >= slots:
                 break
             t = running.get(req.workflow_type, 0)
@@ -529,9 +537,9 @@ class RankingSchedulingPolicy(SchedulingPolicy):
 
     A subclass computes the ranking in ``refresh()`` (an LLM, ADR, …) and
     calls ``set_ranking()``.  While the ranking is at most ``max_age_cycles``
-    policy cycles old, select() starts queued requests in ranked order (types
-    it does not name last, in queue order), within the free slots and per-type
-    caps, and value() returns the factors given with it (size() multiplies a
+    policy cycles old, select() starts queued requests by priority and, among
+    equal priorities, in ranked order (types it does not name last, in queue
+    order), within the free slots and per-type caps, and value() returns the factors given with it (size() multiplies a
     type's learned-cost amount by them).  Without a fresh ranking — before
     the first, or after errors — the ``fallback`` policy decides (default: a
     new BanditSchedulingPolicy), and it always learns from outcomes.
@@ -568,7 +576,11 @@ class RankingSchedulingPolicy(SchedulingPolicy):
         if not self.fresh():
             return self.fallback.select(candidates, ctx)
         order = {t: i for i, t in enumerate(self.ranking or [])}
-        ranked = sorted(candidates, key=lambda r: order.get(r.workflow_type, len(order)))
+        # As in the bandit: the priority the request was made with comes first.
+        ranked = sorted(
+            candidates,
+            key=lambda r: (PRIORITY_RANK[r.priority], order.get(r.workflow_type, len(order))),
+        )
         return SchedulingPolicy.select(self, ranked, ctx)
 
     def value(self, workflow_type: str, ctx: SizingContext) -> float:
@@ -589,8 +601,9 @@ class RankingSchedulingPolicy(SchedulingPolicy):
 
 _LLM_SYSTEM_PROMPT = """\
 You help schedule an HPC science campaign. Workflows of several types wait in a
-queue; each time a slot frees up, the queued requests start in the order of
-your ranking of their types. Rank the types so the campaign reaches its goal
+queue; each time a slot frees up, the queued requests with the highest priority
+start first and, among equal priorities, in the order of your ranking of their
+types. Rank the types so the campaign reaches its goal
 sooner within its budget: favour types that complete often, score well and
 cost little, but keep trying a type that has little history. You may also
 give a factor per type (0.1-10, default 1) to scale the budget a workflow of

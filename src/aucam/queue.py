@@ -5,7 +5,7 @@ import time
 
 from .types import LaunchPriority, LaunchRequest, QueueSnapshot
 
-_PRI = {
+PRIORITY_RANK = {
     LaunchPriority.CRITICAL: 0,
     LaunchPriority.HIGH: 1,
     LaunchPriority.NORMAL: 2,
@@ -28,7 +28,7 @@ class WorkflowQueue:
         self._seq = 0
 
     def push(self, request: LaunchRequest) -> None:
-        pri = _PRI[request.priority]
+        pri = PRIORITY_RANK[request.priority]
         heapq.heappush(self._heap, (pri, request.enqueued_at, self._seq, request))
         self._seq += 1
 
@@ -105,7 +105,7 @@ class WorkflowQueue:
 
     def entries(self) -> list[tuple[LaunchRequest, LaunchPriority]]:
         """Every queued request with the priority it has now (aging included)."""
-        by_rank = {rank: pri for pri, rank in _PRI.items()}
+        by_rank = {rank: pri for pri, rank in PRIORITY_RANK.items()}
         return [(req, by_rank[rank]) for rank, _, _, req in self._heap]
 
     def clear(self) -> int:
@@ -119,8 +119,8 @@ class WorkflowQueue:
 
     def _apply_aging(self) -> None:
         now = time.time()
-        normal_pri = _PRI[LaunchPriority.NORMAL]
-        high_pri = _PRI[LaunchPriority.HIGH]
+        normal_pri = PRIORITY_RANK[LaunchPriority.NORMAL]
+        high_pri = PRIORITY_RANK[LaunchPriority.HIGH]
         changed = False
         new_heap = []
         for pri, enqueued_at, seq, req in self._heap:

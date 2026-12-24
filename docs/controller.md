@@ -121,10 +121,9 @@ def decide(self, obs: dict) -> PolicyResult:
     return result
 ```
 
-Use `FIFOSchedulingPolicy` if these priorities should decide what runs next: the
-default policy [chooses between types itself](scheduling.md#priorities). To run two
-steps with one priority and one budget, launch
-[one chained workflow](workflows.md#chaining-steps-in-one-workflow).
+A `LOW` analysis waits until no other work can use the slot; see
+[Priorities](scheduling.md#priorities). To run two steps with one priority and one
+budget, launch [one chained workflow](workflows.md#chaining-steps-in-one-workflow).
 
 ### Adding workflow types
 
