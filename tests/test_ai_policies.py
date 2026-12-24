@@ -309,3 +309,41 @@ def test_adr_controller_with_a_real_radical_adr_policy():
     ctl = ADRController(Spawner(), goal_type="b", goal_n=4)
     out = _run(_spec(ADRSchedulingPolicy(controller=ctl), controller=ctl))
     assert out.goal_reached and out.completed.get("b", 0) >= 4
+
+
+# ── A ranking that never arrives ──────────────────────────────────────────────
+
+
+def _ranking_req(wf_type="a"):
+    return LaunchRequest.make(wf_type)
+
+
+def test_a_ranking_that_never_arrives_is_said_once(caplog):
+    """The base class, or a subclass whose refresh() never calls set_ranking(),
+    runs entirely as its fallback.  That has to be visible."""
+    policy = RankingSchedulingPolicy()
+    with caplog.at_level(logging.WARNING, logger="aucam.scheduler"):
+        for cycle in range(policy.max_age_cycles + 4):
+            policy.select([_ranking_req()], _ctx(cycle=cycle))
+    warnings = [r for r in caplog.records if "never set a ranking" in r.getMessage()]
+    assert len(warnings) == 1
+    message = warnings[0].getMessage()
+    assert "RankingSchedulingPolicy" in message
+    assert type(policy.fallback).__name__ in message
+
+
+def test_no_warning_before_the_first_refresh_has_had_a_chance(caplog):
+    policy = RankingSchedulingPolicy()
+    with caplog.at_level(logging.WARNING, logger="aucam.scheduler"):
+        for cycle in range(policy.max_age_cycles + 1):
+            policy.select([_ranking_req()], _ctx(cycle=cycle))
+    assert not [r for r in caplog.records if "never set a ranking" in r.getMessage()]
+
+
+def test_a_ranking_that_arrives_is_never_warned_about(caplog):
+    policy = RankingSchedulingPolicy()
+    policy.set_ranking(["a"], {"a": 1.0}, cycle=0)
+    with caplog.at_level(logging.WARNING, logger="aucam.scheduler"):
+        for cycle in range(policy.max_age_cycles + 6):
+            policy.select([_ranking_req()], _ctx(cycle=cycle))
+    assert not [r for r in caplog.records if "never set a ranking" in r.getMessage()]
