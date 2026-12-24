@@ -54,11 +54,9 @@ class BudgetCfg:
     wall_hours: float | None = None
     #: What happens at the limit: "cancel" the running workflows, or "finish".
     on_limit: str = "cancel"
-    #: Load-aware launching (needs telemetry): how many workflows may run
-    #: follows how busy the nodes are, up to max_concurrent.
-    target_utilization: float | None = 0.85
+    #: Needs telemetry: above this many tasks waiting to run, fewer workflows
+    #: may run; below half of it, one more, up to max_concurrent.
     max_waiting_tasks: int | None = None
-    overcommit: float = 1.0
 
 
 @dataclass

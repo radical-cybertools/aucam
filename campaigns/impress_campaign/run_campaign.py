@@ -468,9 +468,7 @@ def build_multi_arm_spec(
             # _spending_for: the config's figures, or capacity x wall_hours.
             spending=spending,
             on_limit=budget.on_limit,
-            target_utilization=budget.target_utilization,
             max_waiting_tasks=budget.max_waiting_tasks,
-            overcommit=budget.overcommit,
         ),
         controller=ctrl,
         workflows=wf_configs,

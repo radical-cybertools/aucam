@@ -146,8 +146,9 @@ def make_miniapps_worker(
     that respects it runs only as many simulations as fit (fit_to_limit); every
     report carries the run's cpu_hours so far (wall time × the CPUs AuCaM gave
     it, context["resources"]) and the CPUs it uses (cpus_in_use), so AuCaM can
-    cancel a run that spends past its limit or uses more CPUs than it was
-    given (WorkflowConfig.resources).  The MiniApps pipeline sets its own
+    cancel a run that spends past its limit.  Using more CPUs than it was given
+    is not cancelled: the engine's backend places tasks and decides what its
+    nodes can hold.  The MiniApps pipeline sets its own
     parallelism, so the run does not resize its tasks to the resources.
 
     Using a factory (instead of a module-level configure()) ensures that

@@ -574,11 +574,9 @@ async def run(args: argparse.Namespace) -> None:
         (s.get("cancel_rate") or 0.0) * 100,
     )
     logging.info(
-        "spent %.4f cpu_hours; workflows cancelled for exceeding their own limit: %d, "
-        "for using more CPUs than given: %d",
+        "spent %.4f cpu_hours; workflows cancelled for exceeding their own limit: %d",
         outcome.spent.get("cpu_hours", 0.0),
         outcome.budget_cancels,
-        outcome.resource_cancels,
     )
     if isinstance(policy, BanditSchedulingPolicy):
         logging.info("arm stats: %s", policy.arm_stats())
@@ -615,7 +613,7 @@ def main() -> None:
     p.add_argument(
         "--overcpu",
         action="store_true",
-        help="precise_sim uses twice its CPUs; AuCaM cancels it once it reports that",
+        help="precise_sim uses twice its CPUs; AuCaM tolerates that and charges it as usual",
     )
     p.add_argument(
         "--missing-backend",
