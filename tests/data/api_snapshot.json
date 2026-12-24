@@ -1689,12 +1689,14 @@
    "context",
    "requester",
    "spending_limit",
-   "resources"
+   "resources",
+   "exact"
   ],
   "fields": {
    "campaign_name": "''",
    "context": "<factory>",
    "enqueued_at": "<required>",
+   "exact": "False",
    "priority": "<required>",
    "requester": "'unknown'",
    "resources": "None",
@@ -1747,6 +1749,12 @@
       "default": "None",
       "kind": "KEYWORD_ONLY",
       "name": "resources"
+     },
+     {
+      "annotation": "bool",
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "exact"
      }
     ]
    }
