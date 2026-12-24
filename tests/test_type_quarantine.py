@@ -12,8 +12,6 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
-
 from aucam import (
     CampaignBudget,
     CampaignController,
@@ -131,9 +129,7 @@ def test_later_requests_are_dropped_rather_than_queued():
 def test_a_failure_that_produced_something_is_not_structural():
     """A type whose science fails keeps its place: that is a result, not a bug."""
     ctl = Asker(["sad"])
-    outcome = _run(
-        ctl, [_wfc("sad", fails_after_reporting), _wfc("ok", good)], idle=0.3
-    )
+    outcome = _run(ctl, [_wfc("sad", fails_after_reporting), _wfc("ok", good)], idle=0.3)
     assert "sad" not in outcome.quarantined
     assert outcome.failed.get("sad", 0) >= 2
 
@@ -141,9 +137,7 @@ def test_a_failure_that_produced_something_is_not_structural():
 def test_consecutive_failures_does_not_end_the_campaign():
     """The point of setting a type aside is that the campaign survives it."""
     ctl = Asker(["bad", "ok"], per_cycle=2)
-    outcome = _run(
-        ctl, [_wfc("bad", broken), _wfc("ok", good)], max_consecutive_failures=2
-    )
+    outcome = _run(ctl, [_wfc("bad", broken), _wfc("ok", good)], max_consecutive_failures=2)
     assert "bad" in outcome.quarantined
     assert outcome.exit_reason != "consecutive_failures"
 

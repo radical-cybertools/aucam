@@ -483,17 +483,14 @@ class FinishMixin:
         self._structural_failures[wf_type] = n
         if n < self.QUARANTINE_AFTER:
             logger.warning(
-                "[CM] %s: %s failed without producing anything (%d of %d before "
-                "it is set aside)",
+                "[CM] %s: %s failed without producing anything (%d of %d before it is set aside)",
                 self.name,
                 wf_type,
                 n,
                 self.QUARANTINE_AFTER,
             )
             return
-        others = [
-            t for t in self._workflows if t != wf_type and t not in self._quarantined
-        ]
+        others = [t for t in self._workflows if t != wf_type and t not in self._quarantined]
         if not others:
             # Setting it aside would leave nothing to run, so there is no
             # campaign to keep going.  max_consecutive_failures is the setting
