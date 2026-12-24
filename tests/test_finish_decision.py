@@ -97,7 +97,7 @@ def test_finish_counts_as_a_completion() -> None:
     assert result.reason == "its design reached the bar"
     assert outcome.completed.get("sim") == 1
     assert not outcome.cancelled
-    assert outcome.budget_cancels == 0 and outcome.resource_cancels == 0
+    assert outcome.budget_cancels == 0
     assert outcome.finished == {"sim": 1}
 
 

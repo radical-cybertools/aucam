@@ -45,9 +45,7 @@ class FinishMixin:
         if rc == 0:
             outcome = "completed"
         elif rc == -1:
-            outcome = (
-                "cancelled_at_limit" if inst.over_budget or inst.over_resources else "cancelled"
-            )
+            outcome = "cancelled_at_limit" if inst.over_budget else "cancelled"
         else:
             outcome = "failed"
         rec = AllocationRecord(
@@ -201,7 +199,6 @@ class FinishMixin:
                 "stale": "_stale_cancels",
                 "walltime": "_walltime_cancels",
                 "budget": "_budget_cancels",
-                "resources": "_resource_cancels",
             }.get(_inst.cancel_counted or "")
             if counter is not None:
                 setattr(self, counter, getattr(self, counter) + 1)
@@ -242,7 +239,7 @@ class FinishMixin:
             rc, status = 0, WorkflowStatus.COMPLETED
             self._completed += 1
 
-        if rc != -1 and (_inst.over_budget or _inst.over_resources):
+        if rc != -1 and _inst.over_budget:
             # It finished, so it was not cancelled at its limit, and there is
             # no reason to raise the next run's limit: its real cost is a
             # better figure than a guess, and a finished run teaches it.  T2.
@@ -250,7 +247,7 @@ class FinishMixin:
             # in a policy cycle whose workflow finishes before the decision
             # is applied -- so no test drives it; it is insurance.
             logger.info(f"[WORKFLOW-{_inst.wf_id}] ended before its cancel took effect")
-            _inst.over_budget = _inst.over_resources = False
+            _inst.over_budget = False
 
         logger.info(
             f"[WORKFLOW-{_inst.wf_id}] {status.value} wall={wall:.1f}s rc={rc}"
@@ -414,7 +411,6 @@ class FinishMixin:
             spending_limit=dict(_inst.spending_limit),
             over_budget=_inst.over_budget,
             resources=dict(_inst.resources),
-            over_resources=_inst.over_resources,
             cancel=_inst.cancel_mode if rc == -1 else None,
             finished=_inst.finish,
             reason=_inst.reason,

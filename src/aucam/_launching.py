@@ -210,11 +210,8 @@ class LaunchMixin:
                 resources={k: float(v) for k, v in wfc.resources.items() if v is not None},
             ),
             raised=dict(self._type_raised.get(request.workflow_type, {})) if wfc.learn else {},
-            raised_resources=(
-                dict(self._type_raised_res.get(request.workflow_type, {})) if wfc.learn else {}
-            ),
             allocations=self._allocation_history(),
-            free=self._free_capacity(overcommit=True),
+            free=self._free_capacity(),
             capacity=dict(self.spec.budget.capacity),
             learn=wfc.learn,
         )
@@ -238,14 +235,14 @@ class LaunchMixin:
             w.name: w.max_running for w in self._workflows.values() if w.max_running is not None
         }
 
-    def _free_capacity(self, overcommit: bool = False) -> dict[str, float]:
+    def _free_capacity(self) -> dict[str, float]:
         """Capacity minus the resources running workflows were given (step 3).
 
-        With ``overcommit``, while the nodes have room, the capacity counts
-        CampaignBudget.overcommit times.
+        Only meaningful while ``CampaignBudget.capacity`` is set, which is a
+        ceiling the campaign chose for itself; empty, there is nothing to be
+        free of and this returns an empty mapping.
         """
-        f = self.spec.budget.overcommit if overcommit and self._room else 1.0
-        free = {k: float(v) * f for k, v in self.spec.budget.capacity.items()}
+        free = {k: float(v) for k, v in self.spec.budget.capacity.items()}
         for inst in self._active.values():
             for k, v in inst.resources.items():
                 free[k] = free.get(k, 0.0) - float(v)

@@ -54,14 +54,17 @@ def test_demo_without_a_backend_it_names_is_refused():
 @pytest.mark.parametrize(
     "flags, check",
     [
-        ({}, lambda o: o.budget_cancels == 0 and o.resource_cancels == 0),
+        ({}, lambda o: o.budget_cancels == 0),
         # The overspending precise_sim needs ~1 s to pass its limit: run longer,
         # and do not let the score rule cancel it first.
         (
             {"overspend": True, "goal_analyses": 12, "cancel_threshold": 0.0},
             lambda o: o.budget_cancels >= 1,
         ),
-        ({"overcpu": True}, lambda o: o.resource_cancels >= 1),
+        # --overcpu makes a workflow use twice the CPUs it was given.  AuCaM
+        # no longer polices that -- the engine's backend places tasks -- so the
+        # run completes and is charged as usual.
+        ({"overcpu": True}, lambda o: sum(o.completed.values()) >= 1),
     ],
 )
 def test_demo_campaign(monkeypatch, flags, check):
@@ -117,14 +120,14 @@ def _hpc(config: str, *extra: str, summary: str = "") -> dict[str, int]:
     )
     out = proc.stdout + proc.stderr
     assert proc.returncode == 0, out[-2000:]
-    m = re.search(r"SUMMARY — exit=(\w+) .*?budget=(\d+) resources=(\d+)", out)
+    m = re.search(r"SUMMARY — exit=(\w+) .*?budget=(\d+)", out)
     assert m, out[-2000:]
-    return {"exit": m.group(1), "budget": int(m.group(2)), "resources": int(m.group(3))}
+    return {"exit": m.group(1), "budget": int(m.group(2))}
 
 
 def test_hpc_campaign_runs(tmp_path):
     r = _hpc("campaign.yaml", summary=str(tmp_path))
-    assert r["exit"] == "goals_satisfied" and r["resources"] == 0
+    assert r["exit"] == "goals_satisfied"
     # The summary file is what a user reads when the log is lost: the config
     # asks for it, so the whole chain (YAML -> CampaignConfig -> CampaignSpec)
     # has to work, not just the flag.
@@ -139,8 +142,11 @@ def test_hpc_campaign_overspending_workflows_are_cancelled():
     assert _hpc("campaign_overuse.yaml")["budget"] >= 1
 
 
-def test_hpc_campaign_cpu_overuse_is_cancelled():
-    assert _hpc("campaign_overuse_cpus.yaml")["resources"] >= 1
+def test_hpc_campaign_cpu_overuse_is_no_longer_cancelled():
+    """The config still asks a workflow to use twice its CPUs.  AuCaM tracks the
+    budget, not capacity, so that is the backend's business now and the campaign
+    runs to its goal."""
+    assert _hpc("campaign_overuse_cpus.yaml")["exit"] == "goals_satisfied"
 
 
 def test_chained_workflows_run_in_the_controllers_order():
@@ -221,9 +227,9 @@ def _redis_global_config(tmp_path: Path) -> str:
 @pytest.mark.parametrize(
     "config, check",
     [
-        ("campaign.yaml", lambda r: r["exit"] == "goals_satisfied" and r["resources"] == 0),
+        ("campaign.yaml", lambda r: r["exit"] == "goals_satisfied"),
         ("campaign_overuse.yaml", lambda r: r["budget"] >= 1),
-        ("campaign_overuse_cpus.yaml", lambda r: r["resources"] >= 1),
+        ("campaign_overuse_cpus.yaml", lambda r: r["exit"] == "goals_satisfied"),
     ],
 )
 def test_hpc_campaign_over_redis(tmp_path, config, check):

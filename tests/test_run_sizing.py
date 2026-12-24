@@ -18,7 +18,6 @@ from aucam import (
     SchedulingPolicy,
     SizingContext,
     WorkflowConfig,
-    WorkflowReporter,
 )
 from tests.engine import program, run_campaign
 
@@ -130,25 +129,6 @@ def test_program_receives_its_resources(tmp_path) -> None:
     _run([wf], [LaunchRequest.make("prog", LaunchPriority.NORMAL)])
     env = json.loads(out.read_text())
     assert float(env["CM_RESOURCES_CPUS"]) == 16 and float(env["CM_RESOURCES_GPUS"]) == 2
-
-
-def test_run_using_more_resources_is_cancelled() -> None:
-    async def greedy(flow, reporter: WorkflowReporter) -> None:
-        for step in range(40):
-            await asyncio.sleep(0.05)
-            await reporter.emit(score=1.0, iteration=step, metrics={"cpus_in_use": 12})
-
-    wf = WorkflowConfig(
-        spending_limit={"cpu_hours": 1000.0},
-        name="greedy",
-        workflow=greedy,
-        launch_on_start=False,
-        resources={"cpus": 8},
-    )
-    ctl, out = _run([wf], [LaunchRequest.make("greedy")])
-    (r,) = ctl.results
-    assert r.returncode == -1 and r.over_resources and not r.over_budget
-    assert out.resource_cancels == 1
 
 
 def test_request_that_does_not_fit_is_dropped() -> None:

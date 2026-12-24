@@ -96,8 +96,7 @@ def format_campaign_summary(outcome: CampaignOutcome) -> str:
         f"    cancelled      : {n_cancel}"
         + (f"  (cancel rate {100 * n_cancel / n_run:.0f}%)" if n_run else ""),
         f"    failed         : {n_fail}",
-        f"    at its limit   : {outcome.budget_cancels} budget,"
-        f" {outcome.resource_cancels} resources",
+        f"    at its limit   : {outcome.budget_cancels} budget",
         f"    unfit dropped  : {outcome.unfit_dropped}",
         f"  controller errors: {outcome.controller_errors}",
     ]

@@ -702,9 +702,7 @@
    "capacity",
    "spending",
    "on_limit",
-   "target_utilization",
-   "max_waiting_tasks",
-   "overcommit"
+   "max_waiting_tasks"
   ],
   "fields": {
    "capacity": "<factory>",
@@ -712,9 +710,7 @@
    "max_concurrent_workflows": "<required>",
    "max_waiting_tasks": "None",
    "on_limit": "'cancel'",
-   "overcommit": "1.25",
-   "spending": "<factory>",
-   "target_utilization": "0.85"
+   "spending": "<factory>"
   },
   "kind": "class",
   "methods": {}
@@ -741,7 +737,6 @@
    "stale_cancels",
    "walltime_cancels",
    "budget_cancels",
-   "resource_cancels",
    "unfit_dropped",
    "controller_errors",
    "policy_cancels",
@@ -789,7 +784,6 @@
    "policy_cycles": "0",
    "policy_state": "None",
    "queue": "<factory>",
-   "resource_cancels": "0",
    "spent": "<factory>",
    "stale_cancels": "0",
    "type_cost_stats": "<factory>",
@@ -1115,7 +1109,6 @@
    "spent",
    "summary",
    "budget_cancels",
-   "resource_cancels",
    "unfit_dropped",
    "controller_errors",
    "model_usage",
@@ -1146,7 +1139,6 @@
    "quarantine_dropped": "0",
    "quarantined": "<factory>",
    "report_issues": "<factory>",
-   "resource_cancels": "0",
    "spent": "<factory>",
    "stranded": "<factory>",
    "summary": "<factory>",
@@ -2778,7 +2770,6 @@
    "requested",
    "start",
    "raised",
-   "raised_resources",
    "allocations",
    "free",
    "capacity",
@@ -2795,7 +2786,6 @@
    "proposal": "<required>",
    "queued": "<required>",
    "raised": "<factory>",
-   "raised_resources": "<factory>",
    "remaining": "<required>",
    "requested": "None",
    "start": "None"
@@ -3183,7 +3173,6 @@
    "spending_limit",
    "over_budget",
    "resources",
-   "over_resources",
    "cancel",
    "finished",
    "reason"
@@ -3194,7 +3183,6 @@
    "final_score": "None",
    "finished": "False",
    "over_budget": "False",
-   "over_resources": "False",
    "reason": "None",
    "resource_profile": "<factory>",
    "resources": "<factory>",

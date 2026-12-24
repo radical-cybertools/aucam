@@ -285,7 +285,6 @@ class _WorkflowInstance:
         "over_budget",
         "cancel_counted",
         "resources",
-        "over_resources",
         "peak_use",
         "reported_spend",
         "cancel_mode",
@@ -327,14 +326,14 @@ class _WorkflowInstance:
         # that a cancellation decided but never carried out can be given back
         # (T2).
         self.cancel_counted: str | None = None
-        # Resources the run may use at once; over_resources is set when AuCaM
-        # cancels it for using more.
+        # Resources the run may use at once.  AuCaM passes them to the workflow
+        # and uses them as a fallback charge rate; it does not police them --
+        # the engine's backend decides what its nodes can hold.
         self.resources: dict[str, float] = dict(resources or {})
         # What this workflow costs per hour of run time, per budget dimension:
         # charged × run time when nothing better is measured (method C).  The
         # type's declared cost_rate if it has one, else derived from resources.
         self.charge_rate = _charge_rate(self.resources, cost_rate)
-        self.over_resources = False
         # Most CPUs / GPUs seen in use at once (task telemetry or reports).
         self.peak_use: dict[str, float] = {}
         # The last usable amount the workflow reported, per dimension.  Used

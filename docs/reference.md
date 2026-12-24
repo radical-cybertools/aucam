@@ -33,9 +33,7 @@ Every setting and result field. Classes and methods are in the
 | `capacity` | `{}` | A ceiling AuCaM keeps itself to, below what the allocation offers. Empty: the backend decides what its nodes hold |
 | `spending` | `{}` | Limit per dimension for the whole campaign |
 | `on_limit` | `"cancel"` | At the limit, cancel running workflows, or let them `"finish"` |
-| `target_utilization` | 0.85 | [Load-aware launching](scheduling.md#load-aware-launching); `None` turns it off |
-| `max_waiting_tasks` | `None` | Run fewer workflows above this many tasks waiting for resources. `None`: 2 × `max_concurrent_workflows` |
-| `overcommit` | 1.0 | Give out up to this × `capacity` while the nodes are not busy. 1.2 means 20 % more |
+| `max_waiting_tasks` | `None` | Run fewer workflows above this many tasks waiting to run, one more below half of it. `None`: 2 × `max_concurrent_workflows` |
 
 ## WorkflowConfig
 
@@ -69,7 +67,7 @@ Every setting and result field. Classes and methods are in the
 | `wall_time_s` | Time since launch |
 | `final_score`, `final_metrics` | From the last report |
 | `spent`, `spending_limit`, `resources` | What it was charged, and what it was given |
-| `over_budget`, `over_resources` | Cancelled for going past one of those |
+| `over_budget` | Cancelled for spending past its own limit |
 | `cancel` | `"graceful"`, `"forced"`, or `None` if not cancelled |
 | `finished`, `reason` | Ended by the controller with `FINISH`, and the reason given for `FINISH` or `CANCEL` |
 | `resource_profile` | Measured CPU and memory use, when available |

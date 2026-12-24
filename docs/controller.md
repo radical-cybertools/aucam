@@ -66,7 +66,7 @@ class BestScore(CampaignController):
 | `budget` | Limits, spending, burn rate, capacity and per-type results ([Budgets](budget.md#what-the-controller-sees)) |
 | `wf_spend` | Each running workflow's spending so far |
 | `learned_cost`, `allocations` | What AuCaM has learned per type, and what each finished workflow got and achieved |
-| `telemetry`, `tasks`, `load` | Node readings, task counts and [load](scheduling.md#load-aware-launching) |
+| `telemetry`, `tasks`, `load` | Node readings, task counts and [load](scheduling.md#keeping-the-backlog-in-hand) |
 
 ### What the controller returns
 

@@ -281,7 +281,6 @@ def test_the_campaign_counts_no_cancellation_for_it() -> None:
     # decided and then not carried out leaves the counters alone.
     _, outcome = _run()
     assert outcome.budget_cancels == 0
-    assert outcome.resource_cancels == 0
     assert outcome.cancelled == {}  # per type: nothing cancelled at all
 
 

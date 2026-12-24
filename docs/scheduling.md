@@ -139,20 +139,28 @@ so the campaign keeps running.
 Use [`LLMSchedulingPolicy`](api/aucam/scheduler.md) for language models, and
 [`ADRController` and `ADRSchedulingPolicy`](api/aucam/adr.md) for radical.adr.
 
-## Load-aware launching
+## Keeping the backlog in hand
 
-With telemetry on, AuCaM adjusts how many workflows may run at once. It starts
-at `max_concurrent_workflows` and, every policy cycle:
+With telemetry on, AuCaM adjusts how many workflows may run at once from the
+backend's task backlog. This is not about how busy the nodes are — the engine's
+backend places tasks and decides what its nodes can hold. It is about AuCaM not
+handing the backend more work than the allocation can work through: tasks piling
+up unstarted means more workflows have been launched than can make progress, and
+launching more would only lengthen the queue.
 
-- allows a quarter fewer when more than `max_waiting_tasks` tasks of the
-  running workflows are waiting for resources (by default 2 ×
-  `max_concurrent_workflows`). Tasks that wait for another task to finish do not
-  count: more resources would not start them;
-- allows one more when the nodes' CPU or GPU use is below `target_utilization`
-  (default 0.85) and few tasks are waiting, up to `max_concurrent_workflows`.
+It starts at `max_concurrent_workflows` and, every policy cycle:
 
-Running workflows are never stopped; fewer just start. To keep the number fixed,
-set `target_utilization=None`.
+- allows a quarter fewer when more than `max_waiting_tasks` tasks of the running
+  workflows are waiting to run (by default 2 × `max_concurrent_workflows`). Tasks
+  that wait for another task to finish do not count: more resources would not
+  start them;
+- allows one more, up to `max_concurrent_workflows`, when at most half that many
+  are waiting.
+
+Running workflows are never stopped; fewer just start. Without telemetry there
+are no task counts, nothing adjusts, and `max_concurrent_workflows` alone
+applies. Node utilization is still reported to your controller in
+`obs["load"]["utilization"]`; AuCaM no longer launches by it.
 
 ## Writing your own policy
 
