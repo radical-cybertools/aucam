@@ -1,7 +1,7 @@
 # Workflows
 
 A `WorkflowConfig` describes one workflow type. It needs a `name`, a
-`workflow` (the function to run), a `spending_limit` and `resources`. All fields are in the
+`workflow` (the function to run) and a `spending_limit`. All fields are in the
 [reference](reference.md#workflowconfig).
 
 ## Writing a workflow

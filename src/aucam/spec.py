@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import logging
 import math
 import re
 from collections.abc import Callable
@@ -12,6 +13,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, field_validator, model_validator
 
 from .types import WorkflowResult
+
+# The campaign modules all log as "<package>.campaign".
+logger = logging.getLogger(f"{__package__}.campaign")
 
 
 def _non_negative(value: object) -> bool:
@@ -105,13 +109,27 @@ class WorkflowConfig(BaseModel):
     # cost floor; for other workflows set it to the smallest meaningful budget.
     budget_floor: dict[str, float] = {}
     # Starting resources each workflow of this type may use at once, e.g.
-    # {"cpus": 8, "gpus": 1} (required): used until AuCaM has learned the
-    # type's peak use.  When a workflow's spending is not measured otherwise, AuCaM
-    # charges what it was given × its run time (CPU / GPU hours).
+    # {"cpus": 8, "gpus": 1}: used until AuCaM has learned the type's peak use.
     # A LaunchRequest can set them for one workflow.  The workflow receives them
     # (context["resources"]) and must size its tasks to them; AuCaM cancels a workflow that uses more
     # (measured from its running tasks, or reported as cpus_in_use / gpus_in_use).
+    # For charging, cost_rate below says it directly and in the campaign's own
+    # dimensions; resources is the older spelling and is used only when there is
+    # no cost_rate.
     resources: dict[str, float] = {}
+    # What a workflow of this type costs per hour of run time, in the
+    # campaign's own budget dimensions, e.g. {"cpu_hours": 8.0, "gpu_hours": 1.0}.
+    # AuCaM's last resort for charging: used only when the workflow reported
+    # nothing and the engine's task telemetry gave nothing, and then the charge
+    # is this rate × the run time.  It is a declaration, not a measurement --
+    # AuCaM takes it as given and never learns or corrects it, so a campaign
+    # that needs accurate spending has its workflows report their own
+    # (reporter.emit(metrics={"cpu_hours": ...})).  Without it AuCaM falls back
+    # to resources (cpus → cpu_hours, gpus → gpu_hours), which covers only those
+    # two dimensions.  With neither, a workflow that reports nothing cannot be
+    # charged at all, and AuCaM sets the type aside rather than run it against a
+    # budget it cannot track.
+    cost_rate: dict[str, float] = {}
     # False: every workflow of this type gets the same amount — spending_limit /
     # resources as given — and AuCaM does not learn or raise it.  A LaunchRequest can still set an
     # amount for one workflow.
@@ -206,8 +224,14 @@ class WorkflowConfig(BaseModel):
             )
         if "wall_hours" in self.spending_limit:
             raise ValueError(f"{name}: spending_limit has no wall_hours; use max_wall_time_s")
-        if not any(float(self.resources.get(k, 0) or 0) > 0 for k in ("cpus", "gpus")):
-            raise ValueError(f'{name}: resources is required, e.g. resources={{"cpus": 4}}')
+        if "wall_hours" in self.cost_rate:
+            raise ValueError(f"{name}: cost_rate has no wall_hours; use max_wall_time_s")
+        for key, value in self.cost_rate.items():
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+                raise ValueError(
+                    f"{name}: cost_rate[{key!r}] is the cost per hour of run time and "
+                    f"must be a number >= 0; got {value!r}"
+                )
 
     @field_validator("max_running")
     @classmethod
@@ -457,8 +481,35 @@ class CampaignSpec(BaseModel):
             return max(5.0, self.policy_interval_s)
         return float(self.idle_exit_s)
 
+    def _warn_if_unchargeable(self) -> None:
+        """Say up front which types AuCaM will only be able to charge if they report.
+
+        A type with neither cost_rate nor resources has no fallback: a run of it
+        that completes without reporting cannot be charged at all, and AuCaM
+        sets the type aside when that happens.  That is much better said before
+        the campaign starts than discovered an hour in.
+        """
+        if not self.budget.spending:
+            return
+        example = sorted(self.budget.spending)[0]
+        for wfc in self.workflows:
+            if wfc.cost_rate or wfc.resources:
+                continue
+            logger.warning(
+                "[CM] %s: workflow type %r declares neither cost_rate nor resources, so "
+                "AuCaM can charge it only what its workflows report themselves.  A run "
+                "that completes without reporting %s cannot be charged, and the type is "
+                "then set aside.  Either have its workflows report their spending, or "
+                "give it a fallback, e.g. cost_rate={%r: <cost per hour>}.",
+                self.name,
+                wfc.name,
+                " / ".join(sorted(self.budget.spending)),
+                example,
+            )
+
     def model_post_init(self, __context: Any) -> None:
         self._check_values()
+        self._warn_if_unchargeable()
         if self.data_backend is None:
             from .data_backend import LocalDictBackend  # noqa: PLC0415
 

@@ -105,6 +105,10 @@ So, per dimension, the first of these that applies:
    **+ 25 %**;
 4. the type's starting value (`WorkflowConfig.spending_limit`, `resources`).
 
+`cost_rate` is not part of this: it is not an amount a workflow is given, but the
+rate AuCaM charges a workflow that reports nothing (see
+[how spending is measured](budget.md#how-spending-is-measured)).
+
 Set `exact=True` on a launch request to use the spending limit it names as
 given, for a run that is deliberately larger or smaller than its type usually is
 — a retry at double, or a target that needs more sampling. No amount of learning

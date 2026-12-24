@@ -30,7 +30,7 @@ Every setting and result field. Classes and methods are in the
 | Field | Default | Meaning |
 |---|---|---|
 | `max_concurrent_workflows`, `max_concurrency_per_workflow` | — | Required: workflows at once, in total and per type |
-| `capacity` | — | Required: the allocation's `cpus` and `gpus` |
+| `capacity` | `{}` | A ceiling AuCaM keeps itself to, below what the allocation offers. Empty: the backend decides what its nodes hold |
 | `spending` | `{}` | Limit per dimension for the whole campaign |
 | `on_limit` | `"cancel"` | At the limit, cancel running workflows, or let them `"finish"` |
 | `target_utilization` | 0.85 | [Load-aware launching](scheduling.md#load-aware-launching); `None` turns it off |
@@ -44,7 +44,8 @@ Every setting and result field. Classes and methods are in the
 | `name` | — | Required |
 | `workflow` | — | Required: the [workflow itself](workflows.md#writing-a-workflow), an async function that takes `flow` |
 | `spending_limit` | — | Required: what one workflow may spend, at first |
-| `resources` | — | Required: CPUs / GPUs one workflow holds, at first |
+| `resources` | `{}` | CPUs / GPUs one workflow holds, at first |
+| `cost_rate` | `{}` | Charged per hour of run time when the workflow reports nothing, e.g. `{"cpu_hours": 32.0}` |
 | `learn` | `True` | `False` keeps `spending_limit` and `resources` fixed |
 | `budget_floor` | `{}` | Drop launches whose limit is below this |
 | `launch_on_start` | `True` | Queue one request when the campaign starts |
