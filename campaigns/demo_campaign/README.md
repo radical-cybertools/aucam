@@ -69,6 +69,26 @@ The campaign did not start: workflow 'analysis': Unknown backend 'local': the en
 finished. Each better sim adds another type, and AuCaM gives each one its own limits,
 and learns its cost and success separately. The campaign ends when a run reaches 0.99.
 
+## A simulation and its analysis: one workflow or two?
+
+```bash
+python chained_workflows.py
+```
+
+A second, smaller campaign. Its controller launches one urgent case as a chain,
+`sim_then_analysis`, with one `HIGH` request and one spending limit. The other
+analyses are separate workflows with `LOW` priority, so they wait for the sims:
+
+```
+sim_then_analysis  finished: score 0.596, spent 0.0025 of 0.0040 cpu_hours
+sim                finished: score 0.844, spent 0.0020 of 0.0030 cpu_hours
+...
+analysis           finished: score 0.156, spent 0.0005 of 0.0010 cpu_hours
+...
+```
+
+[When to use which](https://radical-cybertools.github.io/aucam/workflows/#chaining-steps-in-one-workflow)
+
 ## Reading the code
 
 - `make_sim()` — a workflow that reads its limit, reports its spending and stops

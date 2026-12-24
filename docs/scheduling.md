@@ -3,15 +3,10 @@
 When there is room for another workflow, the scheduling policy chooses which
 queued request starts, and how much it gets.
 
-A request can have a priority, for example
-`LaunchRequest.make("sim", LaunchPriority.HIGH)`. `CRITICAL` requests always go
-first. `NORMAL` is the default, and becomes `HIGH` when a request has waited
-longer than `age_threshold_s`.
-
 | Policy | Behaviour |
 |---|---|
 | `BanditSchedulingPolicy` (default) | Learns which workflow types succeed and favours them |
-| `FIFOSchedulingPolicy` | Queue order |
+| `FIFOSchedulingPolicy` | Highest [priority](#priorities) first, then queue order |
 | `LLMSchedulingPolicy`, `ADRSchedulingPolicy` | A language model or an ADR policy ranks the types |
 
 Pass one as `CampaignSpec.scheduling_policy`. To keep what it learned:
@@ -27,6 +22,22 @@ Pass one as `CampaignSpec.scheduling_policy`. To keep what it learned:
 - **for a later run of the script**, set `checkpoint_dir` and
   `learn_from_last_run=True`. This also keeps the learned cost of each type. See
   [Checkpoint and restart](running.md#checkpoint-and-restart).
+
+## Priorities
+
+The controller can give a request a priority, for example
+`LaunchRequest.make("sim", LaunchPriority.HIGH)`. How much it counts depends on the
+policy:
+
+| Priority | `FIFOSchedulingPolicy` | `BanditSchedulingPolicy` (default) |
+|---|---|---|
+| `CRITICAL` | Goes first | Goes first |
+| `HIGH`, `NORMAL`, `LOW` | In this order, whatever the type | Only between requests of the same type, and in a tie: the bandit chooses the type |
+
+So **use `FIFOSchedulingPolicy` if your controller decides what runs next**. `NORMAL` is
+the default, and becomes `HIGH` when a request has waited longer than
+`age_threshold_s`. `LOW` stays `LOW`: such a request can wait for as long as there is
+other work.
 
 ## The bandit
 

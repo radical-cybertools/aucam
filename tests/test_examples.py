@@ -143,6 +143,18 @@ def test_hpc_campaign_cpu_overuse_is_cancelled():
     assert _hpc("campaign_overuse_cpus.yaml")["resources"] >= 1
 
 
+def test_chained_workflows_run_in_the_controllers_order():
+    path = DEMO / "chained_workflows.py"
+    module_spec = importlib.util.spec_from_file_location("demo_chained_workflows", path)
+    mod = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(mod)
+    spec = mod.build_spec()
+    outcome = asyncio.run(asyncio.wait_for(mod.run(spec), timeout=60))
+    # The chain is one workflow with the highest priority; analyses are the lowest.
+    assert spec.controller.finished == ["sim_then_analysis"] + ["sim"] * 3 + ["analysis"] * 3
+    assert outcome.exit_reason == "goals_satisfied"
+
+
 def test_demo_refine_adds_a_workflow_type_that_reaches_the_goal(monkeypatch):
     mod = _demo_module()
 

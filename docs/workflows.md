@@ -249,7 +249,50 @@ CampaignSpec(
 )
 ```
 
-Each `sim` that passes the condition adds one `analysis` to the queue. Set
-`launch_on_start=False` on the target, or one `analysis` also starts right away.
-For anything more complex, such as waiting for several workflows, launch from the
-[controller](controller.md).
+Each `sim` that passes the condition adds one `analysis` to the queue, with `NORMAL`
+priority. Set `launch_on_start=False` on the target, or one `analysis` also starts
+right away.
+
+To choose the priority, pass on a result or wait for several workflows, launch the
+follow-up from the [controller](controller.md#launching-follow-up-work) instead.
+
+### Chaining steps in one workflow
+
+If two steps always belong together, make them one workflow. AsyncFlow then handles
+the dependency: a block that is given another block's future
+[waits for it](https://radical-cybertools.github.io/radical.asyncflow/composite_workflow/#example-blocks-with-dependency)
+and gets its result.
+
+```python
+async def sim_then_analysis(flow, reporter: WorkflowReporter, context: dict) -> None:
+    @flow.block
+    async def sim_block():
+        return await simulate(flow, context["seed"])
+
+    @flow.block
+    async def analysis_block(energy):
+        return await analyse(flow, energy)
+
+    score = await analysis_block(sim_block())
+    await reporter.emit(score=score)
+```
+
+`simulate()` and `analyse()` are functions of yours that run the tasks of each step.
+A block can wait for several others: `analysis_block(sim_block(1), sim_block(2))`. If
+a step is a single task, you do not need blocks: pass the task's future.
+
+AuCaM sees one workflow, and so one request, one priority and one budget:
+
+| | Separate workflows | One chained workflow |
+|---|---|---|
+| Priority, spending limit | One for each step | One for the whole chain |
+| The next step starts | When the scheduler picks it | As soon as the step before succeeds |
+| `resources` | What each step needs | The most the chain uses at once, held until it ends |
+| Reported spending | Each step's own | The total of all steps so far |
+| A step fails | Only that workflow fails | The whole chain fails |
+| After a restart | Finished steps are kept | The chain starts again |
+
+Chain steps that are short, or that need the same resources. Keep them separate if one
+needs GPUs and the other does not, or if the next step can wait or may not be needed.
+[`chained_workflows.py`](https://github.com/radical-cybertools/aucam/blob/devel/campaigns/demo_campaign/chained_workflows.py)
+runs both.
