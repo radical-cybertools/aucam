@@ -281,6 +281,7 @@ def refine_config(name: str, start: float) -> WorkflowConfig:
         cancel_grace_s=2.0,
         spending_limit={"cpu_hours": round(1.25 * REFINE_STEPS * REFINE_STEP_CPU_H, 6)},
         resources={"cpus": 1},
+        cost_rate={"cpu_hours": 1},
     )
 
 
@@ -481,6 +482,7 @@ def build_spec(
                 cancel_grace_s=2.0,  # it stops on CANCEL; AuCaM waits up to 2 s
                 spending_limit={"cpu_hours": round(9 * FAST_STEP_CPU_H, 6)},
                 resources={"cpus": 1},
+                cost_rate={"cpu_hours": 1},
             ),
             WorkflowConfig(
                 name="precise_sim",
@@ -498,6 +500,7 @@ def build_spec(
                 cancel_grace_s=2.0,
                 spending_limit={"cpu_hours": round(12.5 * PRECISE_STEP_CPU_H, 6)},
                 resources={"cpus": 2},
+                cost_rate={"cpu_hours": 2},
             ),
             WorkflowConfig(
                 name="analysis",
@@ -506,6 +509,7 @@ def build_spec(
                 launch_on_start=False,  # only triggered by dependency below
                 spending_limit={"cpu_hours": 2 * ANALYSIS_CPU_H},
                 resources={"cpus": 1},
+                cost_rate={"cpu_hours": 1},
             ),
         ],
         dependencies=[
