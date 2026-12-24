@@ -39,5 +39,5 @@ another AuCaM campaign.
   cancelled, followed and charged in the same way. A program needs a short
   [wrapper](workflows.md#running-a-program).
 - **Engine** — created by you, with its RHAPSODY backends, and passed to AuCaM.
-  *Why:* you know the machine, and can use
-  [several backends](running.md#the-engine-and-its-backends) at once.
+  *Why:* you know the machine; AuCaM checks that the engine has the
+  [backends](running.md#the-engine-and-its-backends) the workflows name.

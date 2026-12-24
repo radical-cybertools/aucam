@@ -19,6 +19,8 @@ Capabilities shown:
                        (context["spending_limit"], context["resources"]) and stays within
                        them; --overspend makes precise_sim ignore its spending limit and
                        --overcpu makes it use twice its CPUs, and AuCaM cancels it
+  Named backends       The engine has two: sims run on "compute", analyses on "local".
+                       --missing-backend leaves "local" out, and AuCaM refuses to start
 
 Scheduling policies (see scheduler.py):
   bandit        — UCB1, reward = 1 for any completion.  Learns which arm succeeds more often.
@@ -35,6 +37,7 @@ Usage:
   python run_campaign.py -v                 # verbose: every launch and cycle
   python run_campaign.py --overspend        # precise_sim ignores its budget → cancelled
   python run_campaign.py --overcpu          # precise_sim uses 2× its CPUs → cancelled
+  python run_campaign.py --missing-backend  # the engine lacks a backend → refused
 """
 
 from __future__ import annotations
@@ -163,7 +166,8 @@ def make_sim(
     up, down = (0.06, -0.10) if arm == "fast" else (0.04, -0.08)
 
     async def sim(flow, reporter: WorkflowReporter, context: dict) -> None:
-        # The work itself: an AsyncFlow task on the campaign's engine.
+        # The work itself: an AsyncFlow task on the campaign's engine.  It names
+        # no backend, so it runs on the engine's first one, "compute".
         @flow.function_task
         async def sim_step(seconds: float) -> None:
             await asyncio.sleep(seconds)
@@ -245,7 +249,7 @@ greedy_sim = make_sim(
 async def analysis(flow, reporter: WorkflowReporter) -> None:
     """Post-processing step — triggered by WorkflowDependency after each successful sim."""
 
-    @flow.function_task
+    @flow.function_task(backend="local")
     async def analyse() -> None:
         await asyncio.sleep(ANALYSIS_S)
 
@@ -445,6 +449,7 @@ def build_spec(
             WorkflowConfig(
                 name="analysis",
                 workflow=analysis,
+                backends=["local"],  # checked before the campaign starts
                 launch_on_start=False,  # only triggered by dependency below
                 spending_limit={"cpu_hours": 2 * ANALYSIS_CPU_H},
                 resources={"cpus": 1},
@@ -467,6 +472,17 @@ def build_spec(
 # ── Running the campaign ───────────────────────────────────────────────────────
 
 
+async def create_engine(missing_backend: bool = False) -> WorkflowEngine:
+    """The engine, with the backends the workflows use; the first is the default.
+
+    On a cluster, "compute" would be a DragonExecutionBackend(name="compute").
+    """
+    backends = [await ConcurrentExecutionBackend(name="compute")]
+    if not missing_backend:
+        backends.append(await ConcurrentExecutionBackend(name="local"))
+    return await WorkflowEngine.create(backend=backends)
+
+
 async def run(args: argparse.Namespace) -> None:
     """Run a single campaign, then print the summary."""
     policy = make_policy(args.policy)
@@ -487,9 +503,11 @@ async def run(args: argparse.Namespace) -> None:
     )
 
     t0 = time.monotonic()
-    flow = await WorkflowEngine.create(backend=await ConcurrentExecutionBackend())
+    flow = await create_engine(args.missing_backend)
     try:
         outcome = await CampaignManager(flow).run(spec)  # returns when the campaign ends
+    except ValueError as exc:  # the engine lacks a backend that a workflow names
+        sys.exit(f"The campaign did not start: {exc}")
     finally:
         await flow.shutdown()
 
@@ -544,6 +562,12 @@ def main() -> None:
         "--overcpu",
         action="store_true",
         help="precise_sim uses twice its CPUs; AuCaM cancels it once it reports that",
+    )
+    p.add_argument(
+        "--missing-backend",
+        action="store_true",
+        help="create the engine without the backend that analysis names; AuCaM refuses "
+        "the campaign before anything starts",
     )
     p.add_argument(
         "--bad-reports",

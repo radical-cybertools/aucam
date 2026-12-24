@@ -43,6 +43,67 @@ WorkflowConfig(
 
 A function you have already decorated with `@flow.block` works too.
 
+## Choosing a backend
+
+If the engine has [several backends](running.md#the-engine-and-its-backends), a
+task can name the one it runs on, with `backend=` in its decorator. The name is the
+one you gave the backend, as in `DragonExecutionBackend(name="compute")`.
+
+**A task without `backend=` runs on the default backend: the first one in the list
+you gave `WorkflowEngine.create()`.** So put the backend that most tasks need first.
+
+List the names your tasks use in `backends`:
+
+```python
+async def train(flow, reporter) -> None:
+    @flow.function_task(backend="local")
+    async def prepare(): ...
+
+    @flow.function_task(backend="compute")
+    async def fit(data): ...
+
+    await reporter.emit(score=await fit(prepare()))
+
+
+WorkflowConfig(name="train", workflow=train, backends=["compute", "local"], ...)
+```
+
+AuCaM checks the names before the campaign starts. Without `backends`, a missing
+one shows only when a workflow asks for it and fails.
+
+## What to know about AsyncFlow
+
+- **Do slow work in tasks.** The workflow function itself runs in the same event
+  loop as AuCaM. A long calculation or `time.sleep()` directly in it stops the whole
+  campaign until it ends; in a task it does not.
+- **Independent tasks run at the same time**, unless you await each one before
+  you start the next. Start them all, then use `asyncio.gather()`:
+
+    ```python
+    results = await asyncio.gather(*(step(i) for i in range(10)))
+    ```
+
+- **A task can take another task's future as an argument**, as in
+  `await fit(prepare())`. AsyncFlow waits for it and passes on the result. This does
+  not work inside a list or dictionary: use `asyncio.gather()` first, and pass the
+  results.
+- **An executable task needs results, not futures.** Its function runs right away to
+  build the command, so await what the command contains first.
+- **By default, a program is not run by a shell.** For pipes, `&&` or `$VAR`, return
+  `shlex.join(["bash", "-c", "..."])`.
+- **`task_description` depends on the backend.** For example, `process_templates` is
+  for Dragon only.
+- **On Dragon, a function task with a `process_template` or `process_templates`
+  returns exit codes**, not what the function returns. Write its results to a file or
+  a data store.
+- **Do not call `flow.shutdown()` in a workflow.** It ends the campaign, and every
+  other workflow in it.
+
+AsyncFlow's documentation has more on
+[dependencies](https://radical-cybertools.github.io/radical.asyncflow/dependencies/),
+[backends](https://radical-cybertools.github.io/radical.asyncflow/exec_backends/) and
+[good practice](https://radical-cybertools.github.io/radical.asyncflow/best_practice/).
+
 ## Running a program
 
 Wrap the program in a workflow that runs it as an executable task:

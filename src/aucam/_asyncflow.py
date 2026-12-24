@@ -50,6 +50,21 @@ def is_shut_down(flow: Any) -> bool:
     return down is True
 
 
+def backend_problems(flow: Any, names: list[str]) -> list[str]:
+    """One message for each of ``names`` that is not a backend of the engine.
+
+    The engine has no accessor for its backends, but refuses to make a
+    decorator for one it does not have; making one registers nothing.
+    """
+    problems = []
+    for name in names:
+        try:
+            flow.function_task(backend=name)
+        except ValueError as exc:
+            problems.append(str(exc))
+    return problems
+
+
 def session_id(tel: Any) -> str | None:
     """The telemetry session's id, or None."""
     if tel is None:
