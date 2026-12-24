@@ -40,12 +40,13 @@ from .budget import BudgetAllocator
 from .checkpoint import (
     CHECKPOINT_VERSION,
     FINISHED_EXIT_REASONS,
+    ActiveWorkflowRecord,
     archive_checkpoint,
     read_checkpoint,
     serialize_checkpoint,
 )
 from .controller import CampaignController, Goal, PolicyResult
-from .queue import WorkflowQueue
+from .queue import PRIORITY_RANK, WorkflowQueue
 from .reporter import clean_report
 from .scheduler import (
     BanditSchedulingPolicy,
@@ -240,6 +241,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # again yet, and the restored requests waiting for them.
         self._types_to_add_again: set[str] = set()
         self._awaiting_config: dict[str, list[LaunchRequest]] = {}
+        # Workflows of those types that were running, maybe still are.
+        self._awaiting_resume: list[ActiveWorkflowRecord] = []
+        # Since when a queued request, by id(), has lacked free resources
+        # (CampaignSpec.reserve_after_s).
+        self._no_room_since: dict[int, float] = {}
 
         # Determine which types start without waiting for a DAG dependency.
         target_types = {d.target for d in spec.dependencies}
@@ -329,6 +335,10 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         if name in self._types_to_add_again:
             # Added before the restart: its requests were restored.
             self._types_to_add_again.discard(name)
+            mine = [rec for rec in self._awaiting_resume if rec.workflow_type == name]
+            self._awaiting_resume = [r for r in self._awaiting_resume if r.workflow_type != name]
+            for rec in mine:
+                self._resume(rec)
             for request in self._awaiting_config.pop(name, []):
                 self.enqueue(request)
         elif wfc.launch_on_start:
@@ -344,12 +354,14 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
     _TASK_END_EVENTS = ("TaskCompleted", "TaskFailed", "TaskCanceled", "TaskCancelled")
     # Task state after each AsyncFlow event:
-    #   waiting   — created, not yet handed to the backend (dependencies or engine)
+    #   blocked   — created, its dependencies have not finished yet
+    #   waiting   — ready, not yet handed to the backend
     #   submitted — handed to the backend, not yet running (backend backlog)
     #   running   — the backend reports it running
-    _TASK_STATES = ("waiting", "submitted", "running")
+    # AsyncFlow emits TaskResolved at once for a task without dependencies.
+    _TASK_STATES = ("blocked", "waiting", "submitted", "running")
     _TASK_STATE_OF = {
-        "TaskCreated": "waiting",
+        "TaskCreated": "blocked",
         "TaskQueued": "waiting",
         "asyncflow.TaskResolved": "waiting",
         "TaskSubmitted": "submitted",
@@ -491,6 +503,30 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             self._spending_limit_logged = True
         return True
 
+    def _reservation(
+        self, queued: list[LaunchRequest], counts: dict[str, int], caps: dict[str, int]
+    ) -> LaunchRequest | None:
+        """The request that what is free is kept for (CampaignSpec.reserve_after_s).
+
+        The highest in priority, then the longest waiting, of those that have
+        lacked free resources for that long.  While its type is at its limit it
+        could not start anyway, so nothing is kept for it.
+        """
+        ids = {id(r) for r in queued}
+        self._no_room_since = {i: t for i, t in self._no_room_since.items() if i in ids}
+        after = self.spec.reserve_after_s
+        if after is None:
+            return None
+        per_type_cap = self.spec.budget.max_concurrency_per_workflow
+        due = [
+            (PRIORITY_RANK[r.priority], self._no_room_since[id(r)], i, r)
+            for i, r in enumerate(queued)
+            if id(r) in self._no_room_since
+            and time.monotonic() - self._no_room_since[id(r)] >= after
+            and counts.get(r.workflow_type, 0) < caps.get(r.workflow_type, per_type_cap)
+        ]
+        return min(due)[-1] if due else None
+
     async def _drain_queue(self) -> None:
         """Select and launch workflow requests.
 
@@ -530,9 +566,12 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         counts = self._running_by_type()
         launched = dropped = 0
         unfit: set[int] = set()  # id() of requests that did not fit the budget this round
+        reserved = self._reservation(all_candidates, counts, caps)
 
         def _try(req: LaunchRequest) -> str:
-            """Launch one request if it fits: "full", "skip", "launched", "unfit" or "dropped".
+            """Launch one request if it fits.
+
+            Returns "full", "skip", "held", "launched", "unfit" or "dropped".
 
             A request starts only if spent + in-flight + its cost fits the
             campaign's limit in every dimension; one that does not fit stays
@@ -543,6 +582,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 return "full"
             if counts.get(req.workflow_type, 0) >= caps.get(req.workflow_type, per_type_cap):
                 return "skip"  # this type is full; others may still fit
+            if (
+                reserved is not None
+                and PRIORITY_RANK[req.priority] > PRIORITY_RANK[reserved.priority]
+            ):
+                return "held"  # what is free is kept for the reserved request
             alloc = self._size(req)
             if alloc is None and self._active:
                 # It does not fit now, but running workflows hold their full
@@ -599,6 +643,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             free = self._free_capacity(overcommit=True)
             if any(v > free.get(k, 0.0) + 1e-9 for k, v in alloc.resources.items()):
                 unfit.add(id(req))
+                self._no_room_since.setdefault(id(req), time.monotonic())
                 if id(req) not in self._unfit_logged:
                     self._unfit_logged.add(id(req))
                     logger.info(
@@ -628,8 +673,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         queued_ids = {id(r) for r in self._queue.candidates()}  # not launched or dropped
         # CRITICAL requests always go first, no policy consultation.
         for req in (r for r in critical if id(r) in queued_ids):
-            if _try(req) == "full":
+            r = _try(req)
+            if r == "full":
                 break
+            if req is reserved and r in ("launched", "dropped"):
+                reserved = None
 
         # The policy selects from normal candidates for the remaining slots.
         # If some of its picks did not fit, it is asked again without them,
@@ -656,10 +704,12 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 r = _try(req)
                 if r == "full":
                     break
+                if req is reserved and r in ("launched", "dropped"):
+                    reserved = None
                 outcomes.append(r)
             picked = {id(r) for r in selected}
             pending = [r for r in pending if id(r) not in picked]
-            if not any(r in ("unfit", "dropped") for r in outcomes):
+            if not any(r in ("unfit", "dropped", "held") for r in outcomes):
                 break
 
         # Nothing running, and what was asked for no longer fits (dropped this
@@ -991,7 +1041,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 else ""
             )
             + (
-                f" tasks: waiting={obs['tasks']['waiting']} "
+                f" tasks: blocked={obs['tasks'].get('blocked', 0)} waiting={obs['tasks']['waiting']} "
                 f"submitted={obs['tasks']['submitted']} running={obs['tasks']['running']}"
                 if obs.get("tasks")
                 else ""
@@ -1126,8 +1176,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     def _update_load(self, telemetry: Any, tasks: dict | None) -> None:
         """Set how many workflows may run now from node utilization and waiting tasks.
 
-        Tasks waiting (to be handed to the backend, or queued in it) above
-        max_waiting_tasks: allow a quarter fewer (at least one fewer, never
+        Tasks ready but not running yet (waiting to be handed to the backend,
+        or queued in it) above max_waiting_tasks; tasks still blocked by their
+        dependencies do not count, since more resources would not start them: allow a quarter fewer (at least one fewer, never
         below 1).  Utilization below target_utilization and at most half that
         many tasks waiting: allow one more, up to max_concurrent_workflows, and
         let the capacity count overcommit times.  Otherwise keep the count.

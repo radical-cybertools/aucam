@@ -106,5 +106,5 @@ def test_task_counts_reach_the_controller() -> None:
 
     asyncio.run(asyncio.wait_for(run_campaign(spec, enable_telemetry=True), timeout=60.0))
     assert seen, "no observation carried task counts"
-    assert set(seen[0]) == {"waiting", "submitted", "running"}
+    assert set(seen[0]) == {"blocked", "waiting", "submitted", "running"}
     assert max(s["running"] for s in seen) >= 1

@@ -9,6 +9,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 from aucam import (
     BanditSchedulingPolicy,
     CampaignBudget,
@@ -321,3 +323,51 @@ def test_cancelling_an_adopted_workflow_sends_cancel(tmp_path: Path):
     r = ctl.results[0]
     assert r.workflow_id == "r1.cmd.alive" and r.returncode == -1 and r.cancel == "forced"
     assert backend._b._signals.get("r1.cmd.alive") == CampaignDecision.CANCEL  # asked to stop
+
+
+@pytest.mark.parametrize("survives", [True, False])
+def test_a_running_program_of_an_added_type_waits_for_its_type(tmp_path: Path, survives) -> None:
+    """Whether to follow it or run it again is known once the controller adds the type."""
+    runs: list = []
+
+    async def cmd(flow, context) -> None:
+        runs.append(context.get("recovered_from"))
+
+    class AddsLater(Until):
+        cycle = 0
+
+        def decide(self, obs: dict) -> PolicyResult:
+            res = super().decide(obs)
+            self.cycle += 1
+            if self.cycle == 3:
+                # Until then nothing is lost: the next restart would find it too.
+                ckpt = read_checkpoint(checkpoint_path(str(tmp_path), "r1"))
+                assert [r.wf_id for r in ckpt.active] == ["r1.cmd.alive"]
+                res.add_workflows = [
+                    WorkflowConfig(
+                        name="cmd",
+                        workflow=cmd,
+                        survives_restart=survives,
+                        spending_limit={"cpu_hours": 1000.0},
+                        resources={"cpus": 1},
+                    )
+                ]
+            return res
+
+    backend = RemoteLike()
+    backend.put("r1.cmd.alive", score=0.9, metrics={}, done=True, returncode=0)
+    ctl = AddsLater(1)
+    _ckpt(
+        tmp_path,
+        added_workflows=["cmd"],
+        active=[
+            ActiveWorkflowRecord(
+                wf_id="r1.cmd.alive", workflow_type="cmd", started_at=time.time() - 5
+            )
+        ],
+    )
+    asyncio.run(
+        asyncio.wait_for(run_campaign(_spec(ctl, tmp_path, [], data_backend=backend)), timeout=30.0)
+    )
+    assert runs == ([] if survives else ["r1.cmd.alive"])
+    assert (ctl.results[0].workflow_id == "r1.cmd.alive") is survives

@@ -282,8 +282,9 @@ class CampaignBudget:
     # target_utilization — while the nodes' CPU / GPU use (0–1, smoothed) is
     #   below this and few tasks wait, one more workflow may run each cycle;
     #   None turns load-aware launching off.
-    # max_waiting_tasks — above this many tasks waiting (not yet handed to the
-    #   backend, or queued in it), fewer workflows may run; None:
+    # max_waiting_tasks — above this many tasks ready but not running yet (not
+    #   yet handed to the backend, or queued in it), fewer workflows may run;
+    #   tasks still waiting for their dependencies do not count; None:
     #   2 × max_concurrent_workflows.
     # overcommit — while there is room (as above), give out up to this many
     #   times the capacity in CPUs / GPUs; 1.0: never more than the capacity.
@@ -329,6 +330,11 @@ class CampaignSpec(BaseModel):
     policy_interval_s: float = 60.0
     max_queue_depth: int = 50
     age_threshold_s: float = 300.0
+    # Once a request has waited this many seconds only because the resources it
+    # needs are not free at once, AuCaM starts no request of a lower priority
+    # until it fits.  Without it, small workflows that fit can keep a large one
+    # waiting for as long as they are queued.  None: never keep resources free.
+    reserve_after_s: float | None = None
     shutdown_timeout_s: float = 120.0
     # Finished successful workflows of a type needed before AuCaM uses their
     # mean spending (learned cost) and peak resource use instead of the type's
@@ -426,6 +432,10 @@ class CampaignSpec(BaseModel):
         for name in ("shutdown_timeout_s", "age_threshold_s", "cancel_grace_s"):
             if not _non_negative(getattr(self, name)):
                 raise ValueError(f"{name} must be a number >= 0, got {getattr(self, name)!r}")
+        if self.reserve_after_s is not None and not _non_negative(self.reserve_after_s):
+            raise ValueError(
+                f"reserve_after_s must be a number >= 0 or None, got {self.reserve_after_s!r}"
+            )
         if isinstance(self.max_queue_depth, bool) or self.max_queue_depth < 1:
             raise ValueError(f"max_queue_depth must be >= 1, got {self.max_queue_depth!r}")
         timeout = self.decide_timeout_s

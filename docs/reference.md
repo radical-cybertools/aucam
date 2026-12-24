@@ -22,6 +22,7 @@ Every setting and result field. Classes and methods are in the
 | `min_cost_samples` | 3 | Successful workflows of a type before AuCaM uses what it learned |
 | `shutdown_timeout_s` | 120 | Longest to wait for running workflows at shutdown |
 | `age_threshold_s` | 300 | `NORMAL` requests that wait longer become `HIGH` |
+| `reserve_after_s` | `None` | Seconds a request may wait for resources before AuCaM [keeps what is free for it](scheduling.md#large-workflows-among-small-ones) |
 | `max_queue_depth` | 50 | Warns above this; requests are still queued |
 
 ## CampaignBudget
@@ -33,7 +34,7 @@ Every setting and result field. Classes and methods are in the
 | `spending` | `{}` | Limit per dimension for the whole campaign |
 | `on_limit` | `"cancel"` | At the limit, cancel running workflows, or let them `"finish"` |
 | `target_utilization` | 0.85 | [Load-aware launching](scheduling.md#load-aware-launching); `None` turns it off |
-| `max_waiting_tasks` | `None` | Run fewer workflows above this many waiting tasks. `None`: 2 × `max_concurrent_workflows` |
+| `max_waiting_tasks` | `None` | Run fewer workflows above this many tasks waiting for resources. `None`: 2 × `max_concurrent_workflows` |
 | `overcommit` | 1.0 | Give out up to this × `capacity` while the nodes are not busy. 1.2 means 20 % more |
 
 ## WorkflowConfig

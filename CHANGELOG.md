@@ -21,13 +21,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   requests start before `NORMAL`, and `NORMAL` before `LOW`, whatever their type. The
   policy chooses the type among equals. Before, they compared the types only, so a
   `LOW` request could start before a `HIGH` one. Nothing changes for a campaign
-  that sets no priorities, except that workflows interrupted by a restart, which AuCaM
-  queues as `HIGH`, now start first.
+  that sets no priorities.
+- A restart keeps priorities. An interrupted workflow is queued again with the
+  priority it had, not as `HIGH`, and a request that has waited longer than
+  `age_threshold_s` is saved with the priority it was made with.
 - `max_start_wait_s` applies to every workflow type. For a type that sets it, run
   time counts from the first task event or report instead of from the start of its
   block.
-- `WorkflowResult.returncode` of a failed workflow is the `returncode` of the
-  exception that ended it, such as `subprocess.CalledProcessError`, or 1.
+- `WorkflowResult.returncode` of a failed workflow is the `returncode` or `exit_code`
+  of the exception that ended it, such as `subprocess.CalledProcessError`, or 1.
 - After a restart, AuCaM follows a program that kept running only if its type has
   `survives_restart=True`.
 
@@ -43,6 +45,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `WorkflowConfig.backends`: names of the engine's backends a workflow type routes
   tasks to. `run()` raises `ValueError` before anything starts if the engine lacks one.
+- `CampaignSpec.reserve_after_s`: when a request has waited this long for resources,
+  AuCaM starts nothing of a lower priority until it fits. Without it, small
+  workflows can keep a large one waiting. Off by default.
 - `PolicyResult.add_workflows`: the controller can add workflow types while the
   campaign runs, so the spec need not list them all.
 - `exit_reason="engine_shutdown"`: the engine was shut down under the campaign.
@@ -65,6 +70,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - It did not wait for its last writes to the data backend. A caller that shut
     the Dragon or Redis store down next could have them reconnect to it. It now
     waits up to 10 s.
+- Load-aware launching counted tasks still waiting for their dependencies as a
+  backlog, so a workflow that creates a chain of tasks up front could lower how
+  many workflows may run, on idle nodes. Such tasks are now counted apart, as
+  `blocked` in `obs["tasks"]`, and do not lower it.
 - A workflow ended with `FINISH` no longer counts towards its type's learned
   cost. It stopped early, so it made later workflows of the type look cheaper
   than they are.

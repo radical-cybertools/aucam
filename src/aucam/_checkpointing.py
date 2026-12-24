@@ -41,7 +41,9 @@ class CheckpointMixin:
     def _build_checkpoint(self) -> CampaignCheckpoint:
         """Snapshot current mutable state into a serializable checkpoint."""
         now = time.time()
-        queue_records = [_request_record(req, pri) for req, pri in self._queue.entries()]
+        # With the priority each was made with; its waiting time is kept too, so
+        # a request that has aged in the queue ages again after a restart.
+        queue_records = [_request_record(req) for req in self._queue.candidates()]
         queue_records += [
             _request_record(r) for reqs in self._awaiting_config.values() for r in reqs
         ]
@@ -56,7 +58,7 @@ class CheckpointMixin:
                 spent_so_far=self._spent_so_far(inst, now, self._spend_keys(inst)),
             )
             for inst in self._active.values()
-        ]
+        ] + self._awaiting_resume
         return CampaignCheckpoint(
             campaign_name=self.name,
             queue=queue_records,
@@ -143,9 +145,9 @@ class CheckpointMixin:
         """Apply checkpoint state before the first policy cycle.
 
         Queue items are re-pushed verbatim.
-        Active workflows are re-enqueued at HIGH priority (they were running
-        when CM died; for block-based tasks the coroutine is gone and must
-        restart from scratch).
+        Active workflows are re-enqueued with the priority they had (they were
+        running when CM died; for block-based tasks the coroutine is gone and
+        must restart from scratch).
         Counters and spent are restored so the summary log is accurate.
         Requests for a type the controller had added wait until it adds that
         type again: a checkpoint cannot hold the workflow's code.
@@ -229,26 +231,50 @@ class CheckpointMixin:
         for rec in ckpt.queue:
             self.enqueue(_request_from_record(rec))
 
-        # Re-enqueue workflows that were active — they need to be re-run
+        # Workflows that were active: follow those that still run, run the rest again
         adopted = lost = 0
         for rec in ckpt.active:
-            if self._can_adopt(rec):
-                self._adopt(rec)
+            if rec.workflow_type in self._types_to_add_again and self._programs_may_outlive_us():
+                # Only its type says whether it still runs: wait for the
+                # controller to add it (_add_workflow resumes it then).
+                self._awaiting_resume.append(rec)
+            elif self._resume(rec):
                 adopted += 1
-                continue
-            # It died with AuCaM: charge what it had used, then run it again.
-            lost += 1
-            if rec.spent_so_far:
-                self._allocator.record(self.name, rec.spent_so_far)
-            logger.info(
-                f"[CKPT] {self.name}: {rec.wf_id} was running — charged "
-                f"{rec.spent_so_far or 'nothing'} and queued again"
-            )
-            orig = _request_from_record(rec.request) if rec.request is not None else None
-            req = LaunchRequest(
+            else:
+                lost += 1
+
+        logger.info(
+            f"[CKPT] {self.name}: restored "
+            f"queued={len(ckpt.queue)} "
+            f"held_by_dependencies={len(ckpt.dep_pending)} "
+            f"re-enqueued_active={lost} adopted={adopted} "
+            f"waiting_for_their_type={len(self._awaiting_resume)} "
+            f"cycles_before={ckpt.policy_cycles}"
+        )
+
+    def _resume(self, rec: ActiveWorkflowRecord) -> bool:
+        """Follow a workflow that was running when AuCaM stopped, or run it again.
+
+        True if it is still running and is followed.
+        """
+        if self._can_adopt(rec):
+            self._adopt(rec)
+            return True
+        # It died with AuCaM: charge what it had used, then run it again.
+        if rec.spent_so_far:
+            self._allocator.record(self.name, rec.spent_so_far)
+        logger.info(
+            f"[CKPT] {self.name}: {rec.wf_id} was running — charged "
+            f"{rec.spent_so_far or 'nothing'} and queued again"
+        )
+        orig = _request_from_record(rec.request) if rec.request is not None else None
+        self.enqueue(
+            LaunchRequest(
                 workflow_type=rec.workflow_type,
-                priority=LaunchPriority.HIGH,  # bump priority for recovery
-                enqueued_at=time.time(),
+                # As the controller asked, and as old as it was, so that it goes
+                # before newer requests of its priority and type.
+                priority=orig.priority if orig is not None else LaunchPriority.NORMAL,
+                enqueued_at=orig.enqueued_at if orig is not None else rec.started_at,
                 context={
                     **(orig.context if orig is not None else {}),
                     "recovered_from": rec.wf_id,
@@ -258,14 +284,16 @@ class CheckpointMixin:
                 spending_limit=orig.spending_limit if orig is not None else None,
                 resources=orig.resources if orig is not None else None,
             )
-            self.enqueue(req)
+        )
+        return False
 
-        logger.info(
-            f"[CKPT] {self.name}: restored "
-            f"queued={len(ckpt.queue)} "
-            f"held_by_dependencies={len(ckpt.dep_pending)} "
-            f"re-enqueued_active={lost} adopted={adopted} "
-            f"cycles_before={ckpt.policy_cycles}"
+    def _programs_may_outlive_us(self) -> bool:
+        """Does the data backend let a program report without AuCaM running?"""
+        backend = self.spec.data_backend
+        return (
+            backend is not None
+            and backend.endpoint() is not None
+            and not hasattr(backend, "sync_get_report")
         )
 
     def _can_adopt(self, rec: ActiveWorkflowRecord) -> bool:
@@ -275,17 +303,11 @@ class CheckpointMixin:
         can outlive AuCaM and be followed without a task handle, and only its
         type can say that it does (WorkflowConfig.survives_restart).
         """
-        backend = self.spec.data_backend
         try:
             wfc = self._wf_config(rec.workflow_type)
         except Exception:
             return False
-        return (
-            wfc.survives_restart
-            and backend is not None
-            and backend.endpoint() is not None
-            and not hasattr(backend, "sync_get_report")
-        )
+        return wfc.survives_restart and self._programs_may_outlive_us()
 
     def _adopt(self, rec: ActiveWorkflowRecord) -> None:
         """Track a workflow whose program is still running by its reports."""
@@ -344,8 +366,6 @@ class CheckpointMixin:
                 self.enqueue(
                     dataclasses.replace(
                         inst.request,
-                        priority=LaunchPriority.HIGH,
-                        enqueued_at=time.time(),
                         context={**inst.request.context, "recovered_from": wf_id},
                         requester="cm:recovery",
                     )

@@ -798,16 +798,19 @@ def _counting_instance():
 
 
 def test_task_counts_follow_task_events() -> None:
-    """Tasks move waiting → submitted → running and leave the counts when they end;
-    blocks, unknown tags and out-of-order events do not distort the counts."""
+    """Tasks move blocked → waiting → submitted → running and leave the counts
+    when they end; blocks, unknown tags and out-of-order events do not distort
+    the counts."""
     inst = _counting_instance()
     tag = "block.000001"
-    for uid in ("task.1", "task.2", "task.3"):
+    for uid in ("task.0", "task.1", "task.2", "task.3"):
         inst._on_task_event(_task_event("TaskCreated", uid, tag))
+    for uid in ("task.1", "task.2", "task.3"):
+        inst._on_task_event(_task_event("asyncflow.TaskResolved", uid, tag))
     inst._on_task_event(_task_event("TaskSubmitted", "task.2", tag))
     inst._on_task_event(_task_event("TaskSubmitted", "task.3", tag))
     inst._on_task_event(_task_event("TaskStarted", "task.3", tag))
-    assert inst.task_counts() == {"waiting": 1, "submitted": 1, "running": 1}
+    assert inst.task_counts() == {"blocked": 1, "waiting": 1, "submitted": 1, "running": 1}
 
     # A late event never moves a task back to an earlier state.
     inst._on_task_event(_task_event("TaskQueued", "task.3", tag))
@@ -816,15 +819,29 @@ def test_task_counts_follow_task_events() -> None:
     # Blocks are not tasks; tasks of other campaigns (unknown tag) are ignored.
     inst._on_task_event(_task_event("TaskCreated", "block.000002", tag))
     inst._on_task_event(_task_event("TaskCreated", "task.9", "block.999999"))
-    assert sum(inst.task_counts().values()) == 3
+    assert sum(inst.task_counts().values()) == 4
 
     for uid, end in (
+        ("task.0", "TaskCanceled"),
         ("task.1", "TaskCanceled"),
         ("task.2", "TaskFailed"),
         ("task.3", "TaskCompleted"),
     ):
         inst._on_task_event(_task_event(end, uid, tag))
-    assert inst.task_counts() == {"waiting": 0, "submitted": 0, "running": 0}
+    assert inst.task_counts() == {"blocked": 0, "waiting": 0, "submitted": 0, "running": 0}
+
+
+def test_tasks_blocked_by_dependencies_do_not_lower_the_workflows_allowed() -> None:
+    """A workflow that creates a chain of tasks up front has many tasks waiting
+    for their dependencies.  More resources would not start them, so they must
+    not count as a backlog."""
+    inst = _counting_instance()
+    for i in range(100):
+        inst._on_task_event(_task_event("TaskCreated", f"task.{i}", "block.000001"))
+    inst.spec.budget.max_concurrent_workflows = 4
+    inst._allowed, inst._util, inst._room, inst._load = 4, None, False, None
+    inst._update_load(None, inst.task_counts())
+    assert inst.task_counts()["blocked"] == 100 and inst._allowed == 4
 
 
 def test_task_observation_needs_telemetry() -> None:
@@ -835,4 +852,4 @@ def test_task_observation_needs_telemetry() -> None:
 
     inst._tracking_tasks = True
     inst._on_task_event(_task_event("TaskCreated", "task.1", "block.000001"))
-    assert inst._task_observation() == {"waiting": 1, "submitted": 0, "running": 0}
+    assert inst._task_observation() == {"blocked": 1, "waiting": 0, "submitted": 0, "running": 0}

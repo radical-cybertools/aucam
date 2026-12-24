@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shlex
 import subprocess
 import sys
 
@@ -77,6 +78,31 @@ def test_the_exit_code_an_exception_carries_is_the_workflows(code, expected) -> 
         raise subprocess.CalledProcessError(code, "prog")
 
     assert _run(block).returncode == expected
+
+
+def test_a_program_can_pass_on_its_exit_code() -> None:
+    # As in docs/workflows.md, "Running a program".
+    async def block(flow) -> None:
+        @flow.executable_task
+        async def run():
+            return shlex.join([sys.executable, "-c", "import sys; sys.exit(7)"])
+
+        task = run()
+        try:
+            await task
+        except Exception as exc:
+            raise subprocess.CalledProcessError(task.task["exit_code"], "sim") from exc
+
+    assert _run(block).returncode == 7
+
+
+def test_the_exit_code_of_rhapsodys_error_is_the_workflows() -> None:
+    from rhapsody.api.errors import TaskExecutionError
+
+    async def block(flow) -> None:
+        raise TaskExecutionError("task.1", "failed", exit_code=5)
+
+    assert _run(block).returncode == 5
 
 
 @pytest.mark.parametrize(("key", "part"), [("cpu_hours", "CPU_HOURS"), ("$(id)", "__ID_")])

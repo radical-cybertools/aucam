@@ -42,6 +42,24 @@ The controller can give each request a priority, for example
 - A policy of your own, or a `rule_fn` for `ADRSchedulingPolicy`, gets the requests in
   this order, but may choose any of them.
 
+### Large workflows among small ones
+
+A request with a high priority is tried first, but it can start only when its
+resources are free at the same time. While it waits, smaller workflows that fit take
+what is free, so a steady stream of small `LOW` work can keep a large `HIGH` request
+waiting. `CRITICAL` does not change that.
+
+Set `CampaignSpec.reserve_after_s` to stop it. Once a request has waited that many
+seconds for resources, AuCaM starts nothing of a **lower** priority until it fits:
+
+```python
+CampaignSpec(..., reserve_after_s=600)
+```
+
+Some resources are then unused while the running workflows finish. It is off by
+default. Give the large request a higher priority than the small ones: requests of the
+same priority are not held back.
+
 ## The bandit
 
 The default policy is a *bandit* (UCB1). It learns from each finished workflow
@@ -109,7 +127,8 @@ at `max_concurrent_workflows` and, every policy cycle:
 
 - allows a quarter fewer when more than `max_waiting_tasks` tasks of the
   running workflows are waiting for resources (by default 2 ×
-  `max_concurrent_workflows`);
+  `max_concurrent_workflows`). Tasks that wait for another task to finish do not
+  count: more resources would not start them;
 - allows one more when the nodes' CPU or GPU use is below `target_utilization`
   (default 0.85) and few tasks are waiting, up to `max_concurrent_workflows`.
 

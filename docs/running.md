@@ -92,7 +92,7 @@ queue, spending, goals and everything it learned. For the workflows that were
 running:
 
 - They stopped with AuCaM. They are charged for what they had spent and start
-  again from the beginning.
+  again from the beginning, with the priority they had.
 - The exception is a type with `survives_restart=True`: a program that reports
   through Redis or Dragon and may have kept running. AuCaM follows it again by its
   reports, but cannot stop it by force: a CANCEL reaches it only if it checks for
@@ -103,8 +103,9 @@ running:
 
 Workflow types that the controller
 [added during the run](controller.md#adding-workflow-types) are not in the
-checkpoint, because it cannot hold their code. Their queued requests are kept, and
-start once the controller adds the types again.
+checkpoint, because it cannot hold their code. Their requests are kept, and start once
+the controller adds the types again. The same goes for programs of such a type that may
+still be running: AuCaM follows them from then on.
 
 **It had finished.** A new campaign starts. With `learn_from_last_run=True`, it
 keeps what the last one learned: the cost of each type, and what the scheduling

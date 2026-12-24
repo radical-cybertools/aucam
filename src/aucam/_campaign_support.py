@@ -227,13 +227,11 @@ def _jsonable(value: Any, what: str) -> Any:
     return value
 
 
-def _request_record(
-    req: LaunchRequest, priority: LaunchPriority | None = None
-) -> QueuedRequestRecord:
-    """A LaunchRequest as a checkpoint record; ``priority``: as aged in the queue."""
+def _request_record(req: LaunchRequest) -> QueuedRequestRecord:
+    """A LaunchRequest as a checkpoint record."""
     return QueuedRequestRecord(
         workflow_type=req.workflow_type,
-        priority=(priority or req.priority).value,
+        priority=req.priority.value,
         enqueued_at=req.enqueued_at,
         context=req.context,
         requester=req.requester,
