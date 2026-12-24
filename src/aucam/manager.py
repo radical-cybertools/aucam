@@ -260,6 +260,9 @@ class CampaignManager:
             failure_examples=getattr(inst, "failure_examples", {}),
             model_usage=getattr(inst, "model_usage", {}),
             goals=list(getattr(inst, "goals", [])),
+            quarantined=dict(getattr(inst, "quarantined", {})),
+            stranded=dict(getattr(inst, "stranded", {})),
+            quarantine_dropped=getattr(inst, "quarantine_dropped", 0),
         )
 
     @staticmethod
