@@ -1018,8 +1018,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             # run now; None without telemetry.
             load=self._load,
         )
-        result, decided_by = await self._decide(obs)
-        self._collect_usage(self.spec.controller)
+        try:
+            result, decided_by = await self._decide(obs)
+        finally:
+            # Its tokens are spent whether or not the decision came back.
+            self._collect_usage(self.spec.controller)
         self._last_obs = obs
         self._apply_auto_cancels(result, live_reports, now)
         if self._campaign_limit_hit(now):

@@ -65,6 +65,15 @@ def backend_problems(flow: Any, names: list[str]) -> list[str]:
     return problems
 
 
+def telemetry(flow: Any) -> Any:
+    """The telemetry manager the engine is emitting into, or None.
+
+    The driver owns the engine, so it owns its telemetry too: AuCaM reads this
+    rather than starting its own over the top of it.
+    """
+    return getattr(flow, "telemetry", None)
+
+
 def session_id(tel: Any) -> str | None:
     """The telemetry session's id, or None."""
     if tel is None:
