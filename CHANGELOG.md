@@ -56,6 +56,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   was meant to be allowed. It used to be used exactly as given, which switched
   learning off for a type for as long as the controller kept setting one. Set
   `LaunchRequest.exact=True` for the old behaviour. `resources` are unchanged.
+- Spending is charged from the first source available, in this order: what the
+  workflow reported, then task telemetry, then its resources x run time. The
+  workflow's own figure used to come second. It knows what it spent, and on most
+  engines it is the only exact source there is: charging from task events needs
+  the engine to put each task's requested resources on them, which AsyncFlow does
+  not do today. Telemetry stays worth turning on for node utilization, task
+  counts and accurate run times.
+- When a workflow reports its spending and its tasks were also measured, its own
+  figure is what the outcome and the learned cost use, while the campaign total
+  keeps what the task events charged. The two disagreeing means the workflow is
+  misreporting, and it is logged rather than reconciled.
 
 ### Removed
 
@@ -101,6 +112,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   of running to its budget.
 - `LaunchRequest.exact`: use the spending limit this request names as given,
   with no learning applied to it.
+- AuCaM says once when an engine tags its task events but omits their resources,
+  so spending cannot be measured from them. It was silent, and an operator who
+  turned telemetry on for measured figures had no way to learn they were not
+  getting them.
+- A workflow whose reported spending disagrees with what its tasks measured by
+  more than 20 % is logged. Both sources exist only on an engine that emits
+  per-task resources; the outcome shows the reported figure and the campaign is
+  charged the measured one, so the two will not add up.
 
 ### Fixed
 

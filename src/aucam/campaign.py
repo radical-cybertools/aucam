@@ -236,6 +236,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # telemetry is on (_tracking_tasks).
         self._task_states: dict[str, tuple[str, str]] = {}
         self._tracking_tasks = False
+        # Said once when the engine tags task events but omits their resources.
+        self._warned_no_task_resources = False
         # Cost estimate set at launch (its limit), per running
         # workflow.  The in-flight estimate is always derived from it.
         self._estimates: dict[str, dict[str, float]] = {}

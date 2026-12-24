@@ -21,17 +21,36 @@ Each workflow also gets its own spending limit and resources when it starts; see
 
 ## How spending is measured
 
-AuCaM runs every workflow as one AsyncFlow *block*, so AsyncFlow's telemetry can
-show what each workflow is doing and what it uses. Turn it on with
-`CampaignManager(flow, enable_telemetry=True)`.
+!!! warning "Report what your workflows spend"
 
-To charge a workflow, AuCaM uses the best source it has:
+    A workflow that reports its own `cpu_hours` / `gpu_hours` is charged exactly
+    that. A workflow that reports nothing is charged its resources × its run
+    time, which counts every second it held them whether it was computing or
+    waiting. **If you want accurate numbers, have your workflows report their
+    spending.** Charging from task telemetry instead needs the engine to put
+    each task's requested resources on its task events, and most backends do not:
+    with AsyncFlow today only `DragonNativeExecutionBackend` is expected to. Know
+    which backend you are on before relying on it. AuCaM says so once in the log
+    when an engine tags its task events but omits their resources.
 
-| Source | What is charged |
-|---|---|
-| **Telemetry** | What AsyncFlow's telemetry shows the workflow used |
-| **Reports** | The totals in the workflow's last report |
-| **Resources × time** | The CPUs / GPUs it was given × its run time |
+To charge a workflow, AuCaM uses the first source it has, in this order:
+
+| Source | What is charged | Needs |
+|---|---|---|
+| **Reports** | The totals in the workflow's last report | The workflow reports `cpu_hours` / `gpu_hours` |
+| **Task telemetry** | Each task's requested resources × its duration | Telemetry on, **and** an engine that emits per-task resources |
+| **Resources × time** | The CPUs / GPUs it was given × its run time | Nothing |
+
+The workflow's own figure comes first because it knows what it spent, and
+because on most engines it is the only exact source there is. Telemetry is still
+worth turning on for what it does do: node utilization and task counts, which
+drive load-aware launching, and accurate run times when a block's first task
+waits in a queue.
+
+When both a report and task telemetry exist and they disagree by more than 20 %,
+AuCaM logs it. The outcome shows the reported figure while the campaign was
+charged the measured one, so the two will not add up: the workflow is
+misreporting, and that is for its author to fix.
 
 - **Reports** must say what the workflow has spent since it started, because
   AuCaM charges the last one and does not add them up. A workflow that uses 100
