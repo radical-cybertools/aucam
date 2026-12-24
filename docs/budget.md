@@ -28,10 +28,11 @@ Each workflow also gets its own spending limit and resources when it starts; see
     time, which counts every second it held them whether it was computing or
     waiting. **If you want accurate numbers, have your workflows report their
     spending.** Charging from task telemetry instead needs the engine to put
-    each task's requested resources on its task events, and most backends do not:
-    with AsyncFlow today only `DragonNativeExecutionBackend` is expected to. Know
-    which backend you are on before relying on it. AuCaM says so once in the log
-    when an engine tags its task events but omits their resources.
+    each task's requested resources on its task events, and **no AsyncFlow backend
+    does today**. Telemetry under `DragonNativeExecutionBackend` reports more than
+    the others, so that is where the capability would appear first, but do not
+    assume it until you have seen it. AuCaM says so once in the log when an engine
+    tags its task events but omits their resources.
 
 To charge a workflow, AuCaM uses the first source it has, in this order:
 
