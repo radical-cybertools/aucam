@@ -131,8 +131,11 @@ WorkflowConfig(
 )
 ```
 
-`task_description` goes to the backend that runs the task. `resources` tells AuCaM
-how many CPUs and GPUs the workflow holds, so it must match. A program that exits
+`task_description` goes to the backend that runs the task. `resources` is the
+allocation: what AuCaM gives the workflow and passes in `context["resources"]`,
+what the workflow sizes its tasks to, and what AuCaM charges by when the
+workflow reports nothing. The backend places the tasks and decides what its
+nodes hold. A program that exits
 with anything but 0 fails its task, and with it the workflow. Its
 `WorkflowResult.returncode` is then 1. To get the program's own exit code there, pass
 it on:

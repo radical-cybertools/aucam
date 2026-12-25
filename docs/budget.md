@@ -18,10 +18,9 @@ may run, and `WorkflowConfig.max_running`, how many may run at once.
 Each workflow also gets its own spending limit when it starts; see
 [how much each workflow gets](scheduling.md#how-much-each-workflow-gets).
 
-AuCaM does not limit how many CPUs or GPUs a campaign may hold. The engine's
-backend places tasks and decides what its nodes can take; what AuCaM bounds is
-how much work it has in flight, with `max_concurrent_workflows` and
-`max_waiting_tasks`.
+The engine's backend places the tasks and decides what its nodes can take. What
+a campaign bounds is how much work it has in flight, with
+`max_concurrent_workflows` and `max_waiting_tasks`.
 
 ## How spending is measured
 
@@ -46,7 +45,7 @@ To charge a workflow, AuCaM uses the first source it has, in this order:
 |---|---|---|
 | **Reports** | The totals in the workflow's last report | The workflow reports `cpu_hours` / `gpu_hours` |
 | **Task telemetry** | Each task's requested resources × its duration | Telemetry on, **and** an engine that emits per-task resources |
-| **Declared rate × time** | `cost_rate` × its run time | `cost_rate`, or the older `resources` |
+| **Declared rate × time** | `cost_rate` × its run time | `cost_rate`, or `resources` |
 | **Nothing** | — the type is set aside | — |
 
 The workflow's own figure comes first because it knows what it spent, and
@@ -69,10 +68,10 @@ misreporting, and that is for its author to fix.
   a workflow of that type runs. It is a fallback and nothing more. AuCaM takes it
   as given and never learns, averages or corrects it, so a wrong figure stays
   wrong for the whole campaign — which is the reason to report instead.
-- **`resources`** is the older spelling of the same idea, and is used only when
-  there is no `cost_rate`: `resources={"cpus": 32}` means 32 CPU-hours an hour. It
-  can only ever express CPU- and GPU-hours, so a campaign budgeted in anything
-  else (node hours, `llm_tokens`) needs `cost_rate`.
+- **`resources`** charges in the same way when a type declares no `cost_rate`:
+  `resources={"cpus": 32}` means 32 CPU-hours an hour. It reaches only CPU- and
+  GPU-hours, so a campaign budgeted in anything else (node hours, `llm_tokens`)
+  needs `cost_rate`.
 - The two differ in one way that matters. `cost_rate` is read from the type and
   used as written. `resources` is an amount AuCaM sizes, so with `learn=True` it
   rises towards the peak use the type has shown, and the rate charged to an
