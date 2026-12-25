@@ -69,7 +69,6 @@ def _spec(ctl, ckpt_dir: Path, name: str = "life", **kw) -> CampaignSpec:
     return CampaignSpec(
         name=name,
         budget=CampaignBudget(
-            capacity={"cpus": 64},
             max_concurrent_workflows=1,
             max_concurrency_per_workflow=1,
             spending={"cpu_hours": 100 / H},

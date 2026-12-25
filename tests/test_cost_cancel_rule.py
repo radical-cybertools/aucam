@@ -19,9 +19,6 @@ from aucam import (
 )
 from tests.engine import run_campaign
 
-CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
-
-
 H = 3600.0
 
 
@@ -90,9 +87,7 @@ def test_stuck_workflow_is_cancelled_improving_one_completes():
     ctl = Once()
     spec = CampaignSpec(
         name="costcancel",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=2, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=2, max_concurrency_per_workflow=1),
         controller=ctl,
         workflows=[
             WorkflowConfig(

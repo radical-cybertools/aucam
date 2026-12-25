@@ -59,7 +59,6 @@ def _spec(block, ctl) -> CampaignSpec:
     return CampaignSpec(
         name="summary",
         budget=CampaignBudget(
-            capacity={"cpus": 64},
             max_concurrent_workflows=1,
             max_concurrency_per_workflow=1,
         ),

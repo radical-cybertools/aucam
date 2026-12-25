@@ -41,7 +41,6 @@ def _run(controller, workflows, **spec_kw):
     spec = CampaignSpec(
         name="finish",
         budget=CampaignBudget(
-            capacity={"cpus": 8},
             max_concurrent_workflows=2,
             max_concurrency_per_workflow=2,
             spending=spec_kw.pop("spending", None) or {},

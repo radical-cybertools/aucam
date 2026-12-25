@@ -155,7 +155,6 @@ def build_spec() -> CampaignSpec:
         budget=CampaignBudget(
             max_concurrent_workflows=1,  # one at a time, so that the order is easy to see
             max_concurrency_per_workflow=1,
-            capacity={"cpus": 1},
             spending={"cpu_hours": 0.05},
         ),
         controller=ChainController(),

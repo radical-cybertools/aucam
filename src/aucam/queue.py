@@ -46,7 +46,15 @@ class WorkflowQueue:
         return self._heap[0][3]
 
     def remove_by_type(self, workflow_type: str, count: int) -> int:
-        """Evict up to `count` lowest-priority requests of `workflow_type`."""
+        """Evict up to `count` lowest-priority requests of `workflow_type`.
+
+        A count of 0 or less evicts nothing.  Without the clamp a negative
+        count would slice as targets[:count] and quietly evict all but the last
+        few -- a controller computing `wanted - have` and getting a negative
+        number would wipe its own queue.
+        """
+        if count <= 0:
+            return 0
         targets = sorted(
             [
                 (pri, t, seq, req)
@@ -105,6 +113,10 @@ class WorkflowQueue:
 
     def entries(self) -> list[tuple[LaunchRequest, LaunchPriority]]:
         """Every queued request with the priority it has now (aging included)."""
+        # Without this the promise in the line above is not kept: a NORMAL
+        # request that has aged into HIGH would still be reported as NORMAL,
+        # unlike pop(), peek() and candidates(), which all age first.
+        self._apply_aging()
         by_rank = {rank: pri for pri, rank in PRIORITY_RANK.items()}
         return [(req, by_rank[rank]) for rank, _, _, req in self._heap]
 

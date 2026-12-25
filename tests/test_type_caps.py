@@ -19,8 +19,6 @@ from aucam import (
 )
 from tests.engine import run_campaign
 
-CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
-
 
 async def work(flow, reporter: WorkflowReporter) -> None:
     await asyncio.sleep(0.1)
@@ -55,9 +53,7 @@ def test_each_type_keeps_its_own_cap(policy, priority):
     ctl = Fill(priority)
     spec = CampaignSpec(
         name="caps",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=5, max_concurrency_per_workflow=3
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=5, max_concurrency_per_workflow=3),
         controller=ctl,
         workflows=[
             WorkflowConfig(

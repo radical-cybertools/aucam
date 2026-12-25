@@ -81,7 +81,6 @@ def _run(ctl, workflows, *, dependencies=(), max_consecutive_failures=None, idle
         budget=CampaignBudget(
             max_concurrent_workflows=4,
             max_concurrency_per_workflow=4,
-            capacity={"cpus": 8},
             spending={"cpu_hours": 10.0},
         ),
         controller=ctl,

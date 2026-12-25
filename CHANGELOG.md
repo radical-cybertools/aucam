@@ -100,6 +100,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   task counts and `max_concurrent_workflows` alone applies, as before.
 - `docs/reference.md` gave `overcommit` as 1.0 where the default had become 1.25;
   the row is gone with the field.
+- `CampaignSpec` and `WorkflowConfig` reject unknown fields (`extra="forbid"`)
+  instead of silently discarding them. Pydantic's default meant a typo or a
+  renamed setting -- `policy=` for `scheduling_policy=`, `reserve_after=` for
+  `reserve_after_s=` -- vanished without a word and the campaign ran on
+  defaults. `WorkflowConfig` already raised for a handful of specific removed
+  names for exactly this reason; this covers the general case. The friendly
+  messages for removed fields still come first.
 
 ### Removed
 
@@ -211,6 +218,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   times out, as the scheduling policy's already was: an agentic controller's
   tokens are spent whether or not its decision came back.
 - `docs/reference.md` still described `CampaignBudget.capacity` as required.
+- `WorkflowQueue.remove_by_type` (and so `PolicyResult.cancel_queued`) evicted
+  almost the whole queue when given a negative count: it sliced as
+  `targets[:count]`, so `-1` meant "all but the last" and removed 4 of 5 queued
+  requests. A controller computing something like `wanted - have` and getting a
+  negative number would silently wipe its own queue. A count of 0 or less now
+  evicts nothing. Found while adding the first test coverage this path has ever
+  had.
+- `WorkflowQueue.entries()` promised the priority a request has "now (aging
+  included)" but never applied aging, so a NORMAL request past
+  `age_threshold_s` was still reported as NORMAL -- unlike `pop()`, `peek()` and
+  `candidates()`, which all age first.
 
 ## [0.2.0] 2026-12-16
 

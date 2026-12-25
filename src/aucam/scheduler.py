@@ -126,10 +126,6 @@ class SizingContext:
     # Every finished workflow so far, oldest first (AllocationRecord): what it
     # got, how it ended, its progress and credit.  For learners overriding size().
     allocations: list = field(default_factory=list)
-    # Resources free now (capacity minus what running workflows were given) and
-    # the campaign's total capacity; a resource it does not name counts as 0.
-    free: dict[str, float] = field(default_factory=dict)
-    capacity: dict[str, float] = field(default_factory=dict)
     learn: bool = True
 
 

@@ -152,7 +152,6 @@ def _spec(blocks: dict, budget_kw: dict | None = None) -> tuple[CampaignSpec, Ru
     spec = CampaignSpec(
         name="reports",
         budget=CampaignBudget(
-            capacity={"cpus": 8},
             max_concurrent_workflows=4,
             max_concurrency_per_workflow=4,
             **(budget_kw or {}),

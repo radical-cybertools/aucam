@@ -29,9 +29,7 @@ from tests.engine import engine
 def _spec(*workflows: WorkflowConfig, name: str = "routes") -> CampaignSpec:
     return CampaignSpec(
         name=name,
-        budget=CampaignBudget(
-            capacity={"cpus": 8}, max_concurrent_workflows=2, max_concurrency_per_workflow=2
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=2, max_concurrency_per_workflow=2),
         controller=CampaignController(goal_type=workflows[0].name, goal_n=1),
         workflows=list(workflows),
         policy_interval_s=0.02,

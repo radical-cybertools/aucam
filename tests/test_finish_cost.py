@@ -22,8 +22,6 @@ from aucam import (
 )
 from tests.engine import run_campaign
 
-CAPACITY = {"cpus": 64, "gpus": 8}
-
 
 class FinishTruncated(CampaignController):
     """Launches one run of each type and sends FINISH to the `truncated` one."""
@@ -83,7 +81,6 @@ def test_a_finished_run_is_not_a_cost_sample() -> None:
     spec = CampaignSpec(
         name="finish-cost",
         budget=CampaignBudget(
-            capacity=CAPACITY,
             max_concurrent_workflows=4,
             max_concurrency_per_workflow=2,
         ),

@@ -132,7 +132,6 @@ async def _budget_case(cpu_limited: bool) -> dict:
         budget=CampaignBudget(
             max_concurrent_workflows=3,
             max_concurrency_per_workflow=3,
-            capacity={"cpus": 6},
             spending={"cpu_hours": limit / H},
             on_limit="cancel",
         ),
@@ -210,7 +209,6 @@ async def exp_bandit() -> dict:
         budget=CampaignBudget(
             max_concurrent_workflows=1,
             max_concurrency_per_workflow=1,
-            capacity={"cpus": 1},
             spending={"cpu_hours": limit / H},
         ),
         controller=CampaignController(launch=["good", "poor"]),
@@ -288,7 +286,8 @@ async def exp_runlimit() -> dict:
     spec = CampaignSpec(
         name="runlimit-demo",
         budget=CampaignBudget(
-            max_concurrent_workflows=4, max_concurrency_per_workflow=2, capacity={"cpus": 8}
+            max_concurrent_workflows=4,
+            max_concurrency_per_workflow=2,
         ),
         controller=Ctrl(launch=["steady", "runaway"]),
         workflows=[

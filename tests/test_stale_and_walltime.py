@@ -35,9 +35,6 @@ from aucam import (
 )
 from tests.engine import run_campaign
 
-CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
-
-
 # ── Workers ───────────────────────────────────────────────────────────────────
 
 
@@ -134,9 +131,7 @@ async def _run_stale() -> None:
 
     spec = CampaignSpec(
         name="stale_test",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=3, max_concurrency_per_workflow=2
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=3, max_concurrency_per_workflow=2),
         controller=ctrl2,
         workflows=[
             WorkflowConfig(
@@ -177,9 +172,7 @@ async def _run_walltime() -> None:
 
     spec = CampaignSpec(
         name="walltime_test",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=3, max_concurrency_per_workflow=2
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=3, max_concurrency_per_workflow=2),
         controller=ctrl,
         workflows=[
             WorkflowConfig(
@@ -219,9 +212,7 @@ async def _run_both() -> None:
 
     spec = CampaignSpec(
         name="both_test",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=4, max_concurrency_per_workflow=2
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=4, max_concurrency_per_workflow=2),
         controller=ctrl,
         workflows=[
             WorkflowConfig(

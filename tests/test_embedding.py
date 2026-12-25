@@ -27,9 +27,7 @@ from tests.engine import engine, run_campaign
 def _spec(ctl, block, **kw) -> CampaignSpec:
     return CampaignSpec(
         name="emb",
-        budget=CampaignBudget(
-            capacity={"cpus": 64}, max_concurrent_workflows=2, max_concurrency_per_workflow=2
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=2, max_concurrency_per_workflow=2),
         controller=ctl,
         workflows=[
             WorkflowConfig(

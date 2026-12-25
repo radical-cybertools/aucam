@@ -251,7 +251,7 @@ class CampaignOutcome:
     # Workflows cancelled for spending past their own spending limit.
     budget_cancels: int = 0
     # Launch requests dropped because their allocation did not fit the
-    # remaining budget or the capacity, with nothing else running.
+    # remaining budget, with nothing else running.
     unfit_dropped: int = 0
     # Policy cycles where the controller's decide() or observe() failed or
     # timed out; AuCaM used its built-in rules for those cycles.

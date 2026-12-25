@@ -36,7 +36,6 @@ def _wf(name: str, **kw) -> WorkflowConfig:
 
 def _budget(**kw) -> CampaignBudget:
     args = {
-        "capacity": {"cpus": 8},
         "max_concurrent_workflows": 2,
         "max_concurrency_per_workflow": 2,
     }
@@ -123,9 +122,9 @@ def test_bad_budget_values_are_rejected(kw) -> None:
         {"policy_interval_s": -5.0},
         {"shutdown_timeout_s": -1.0},
         {"age_threshold_s": -1.0},
+        {"cancel_grace_s": float("inf")},
         {"reserve_after_s": -1.0},
         {"reserve_after_s": "soon"},
-        {"cancel_grace_s": float("inf")},
         {"max_queue_depth": 0},
         {"decide_timeout_s": 0},
         {"min_cost_samples": 0},

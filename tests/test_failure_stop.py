@@ -18,8 +18,6 @@ from aucam import (
 )
 from tests.engine import run_campaign
 
-CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
-
 
 class UpTo(CampaignController):
     """Keeps launching "wf"; terminates after n finished runs (any outcome)."""
@@ -43,7 +41,6 @@ def _spec(block, ctl, *, stop=None, spending=None, limit=1000.0) -> CampaignSpec
     return CampaignSpec(
         name="fails",
         budget=CampaignBudget(
-            capacity=CAPACITY,
             max_concurrent_workflows=1,
             max_concurrency_per_workflow=1,
             spending=spending or {},

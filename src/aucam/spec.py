@@ -181,7 +181,11 @@ class WorkflowConfig(BaseModel):
     # ends, and a program that finishes with `aucam-report done`.
     survives_restart: bool = False
 
-    model_config = {"arbitrary_types_allowed": True}
+    # extra="forbid": an unknown field is a mistake, not something to ignore.
+    # Pydantic's default silently discards it, so a typo or a renamed setting
+    # (policy= for scheduling_policy=, reserve_after= for reserve_after_s=)
+    # vanishes and the campaign quietly runs on defaults.
+    model_config = {"arbitrary_types_allowed": True, "extra": "forbid"}
 
     @model_validator(mode="before")
     @classmethod
@@ -279,15 +283,6 @@ class CampaignBudget:
 
     max_concurrent_workflows     — workflows running at once in this campaign.
     max_concurrency_per_workflow — running instances per workflow type.
-    capacity — a ceiling AuCaM keeps itself to, below what the allocation
-               offers, e.g. {"cpus": 512, "gpus": 16}.  While it is set, a
-               workflow starts only if the resources it is given fit what is
-               free: capacity minus what the running workflows were given, and
-               a resource the capacity does not name counts as 0.  Empty (the
-               default) means no such ceiling: the engine's backend places
-               tasks and decides what the nodes can hold, and how much work
-               AuCaM has in flight is bounded by max_concurrent_workflows and
-               max_waiting_tasks instead.
     spending — lifetime spending limit per dimension
                (e.g. {"gpu_hours": 100.0} = stop launching after 100 GPU·h).
                Tracked in the BudgetAllocator ledger; checked by the scheduler.
@@ -295,7 +290,6 @@ class CampaignBudget:
 
     max_concurrent_workflows: int
     max_concurrency_per_workflow: int
-    capacity: dict[str, float] = field(default_factory=dict)
     spending: dict[str, float] = field(default_factory=dict)
     # What happens when actual spending (charged + what running workflows have
     # used so far) goes past the spending limit: "cancel" — cancel the
@@ -327,15 +321,6 @@ class CampaignBudget:
         for key, value in (self.spending or {}).items():
             if not _non_negative(value):
                 raise ValueError(f"spending[{key!r}] must be a number >= 0, got {value!r}")
-        from .types import RESOURCE_KEYS  # noqa: PLC0415
-
-        if not isinstance(self.capacity, dict):
-            raise ValueError('capacity must be a dict, e.g. capacity={"cpus": 64}')
-        for key, value in self.capacity.items():
-            if key not in RESOURCE_KEYS:
-                raise ValueError(f"capacity: unknown resource {key!r}; use {RESOURCE_KEYS}")
-            if value is None or float(value) < 0:
-                raise ValueError(f"capacity[{key!r}] must be >= 0")
 
 
 class CampaignSpec(BaseModel):
@@ -349,10 +334,11 @@ class CampaignSpec(BaseModel):
     policy_interval_s: float = 60.0
     max_queue_depth: int = 50
     age_threshold_s: float = 300.0
-    # Once a request has waited this many seconds only because the resources it
-    # needs are not free at once, AuCaM starts no request of a lower priority
-    # until it fits.  Without it, small workflows that fit can keep a large one
-    # waiting for as long as they are queued.  None: never keep resources free.
+    # Once a request has waited this many seconds only because its allocation
+    # did not fit what was left while other workflows ran, AuCaM starts no
+    # request of a lower priority until it fits.  Without it, small workflows
+    # that do fit can keep a large one waiting for as long as they are queued.
+    # None: never hold a slot.
     reserve_after_s: float | None = None
     shutdown_timeout_s: float = 120.0
     # Finished successful workflows of a type needed before AuCaM uses their
@@ -403,7 +389,11 @@ class CampaignSpec(BaseModel):
     # "<campaign>_summary.txt" inside it; any other path is used as the file.
     summary_path: str | None = None
 
-    model_config = {"arbitrary_types_allowed": True}
+    # extra="forbid": an unknown field is a mistake, not something to ignore.
+    # Pydantic's default silently discards it, so a typo or a renamed setting
+    # (policy= for scheduling_policy=, reserve_after= for reserve_after_s=)
+    # vanishes and the campaign quietly runs on defaults.
+    model_config = {"arbitrary_types_allowed": True, "extra": "forbid"}
 
     @field_validator("summary_path")
     @classmethod
