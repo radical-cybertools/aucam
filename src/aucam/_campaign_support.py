@@ -35,14 +35,16 @@ def _charge_rate(
 ) -> dict[str, float]:
     """What a workflow costs per hour of run time, per budget dimension.
 
-    AuCaM's last resort for charging, used only when the workflow reported
-    nothing and task telemetry gave nothing.  A declared ``cost_rate`` is taken
-    as given; without one the rate is derived from ``resources`` (cpus →
-    cpu_hours, gpus → gpu_hours), the older spelling, which can only express
-    those two dimensions.  Empty means the workflow cannot be charged this way
-    at all.  Nothing here is learned or corrected: an inaccurate declaration
-    stays inaccurate, which is why a campaign that needs accurate spending has
-    its workflows report their own.
+    Used when the workflow reported nothing of its own.  The rate comes from
+    ``resources`` -- the allocation it was given -- at one unit per hour
+    (cpus → cpu_hours, gpus → gpu_hours).  A declared ``cost_rate`` overrides
+    that, for a rate that is not one for one or a dimension that is not
+    hardware; ``resources`` still says what the workflow may use.  Empty means
+    the workflow cannot be charged this way at all.
+
+    Nothing here is learned or corrected: an inaccurate declaration stays
+    inaccurate, which is why a campaign that needs accurate spending has its
+    workflows report their own.
     """
     if cost_rate:
         return {k: float(v) for k, v in cost_rate.items() if float(v) > 0}
