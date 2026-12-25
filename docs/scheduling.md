@@ -42,23 +42,29 @@ The controller can give each request a priority, for example
 - A policy of your own, or a `rule_fn` for `ADRSchedulingPolicy`, gets the requests in
   this order, but may choose any of them.
 
-### Large workflows among small ones
+### Keeping a slot for a request that is waiting on budget
 
-A request with a high priority is tried first, but it can start only when its
-resources are free at the same time. While it waits, smaller workflows that fit take
-what is free, so a steady stream of small `LOW` work can keep a large `HIGH` request
-waiting. `CRITICAL` does not change that.
+A request with a high priority is tried first, but it can start only when the
+budget stretches to what it is given. While it waits, cheaper workflows that do
+fit keep taking the slots, so a steady stream of small `LOW` work can keep a
+`HIGH` request waiting. `CRITICAL` does not change that.
 
-Set `CampaignSpec.reserve_after_s` to stop it. Once a request has waited that many
-seconds for resources, AuCaM starts nothing of a **lower** priority until it fits:
+Set `CampaignSpec.reserve_after_s` to stop it. Once a request has gone unlaunched
+for that many seconds only because the budget did not stretch, AuCaM starts
+nothing of a **lower** priority until it fits:
 
 ```python
 CampaignSpec(..., reserve_after_s=600)
 ```
 
-Some resources are then unused while the running workflows finish. It is off by
-default. Give the large request a higher priority than the small ones: requests of the
-same priority are not held back.
+A slot then sits empty while the running workflows finish and give back what
+they held. It is off by default. Give the waiting request a higher priority than
+the others: requests of the same priority are not held back.
+
+This is about AuCaM's own queue and its own budget. It is not about free CPUs:
+AuCaM does not track those, and the scheduler sizes a request down to what is
+left rather than refusing it, so a workflow is not held up by being large in
+itself.
 
 ## The bandit
 
@@ -101,8 +107,9 @@ So, per dimension, the first of these that applies:
       with `FINISH` are left out, because they stopped early;
     - resources: the most CPUs and GPUs each one's tasks requested at once,
       averaged over those workflows, **+ 25 %** and rounded up;
-3. after a workflow of the type was cancelled at its limit, that limit
-   **+ 25 %**;
+3. after a workflow of the type was cancelled for spending past its limit, that
+   limit **+ 25 %** (spending limits only: AuCaM no longer cancels a workflow
+   for the resources it uses, so there is nothing to raise there);
 4. the type's starting value (`WorkflowConfig.spending_limit`, `resources`).
 
 `cost_rate` is not part of this: it is not an amount a workflow is given, but the
