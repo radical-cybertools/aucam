@@ -17,8 +17,9 @@ Capabilities shown:
   Self-reported budget Workflows report cpu_hours in emit() for accurate charging
   Per-workflow limits  Each workflow gets a spending_limit and resources from AuCaM
                        (context["spending_limit"], context["resources"]) and stays within
-                       them; --overspend makes precise_sim ignore its spending limit and
-                       --overcpu makes it use twice its CPUs, and AuCaM cancels it
+                       them; --overspend makes precise_sim ignore its spending limit, which
+                       AuCaM cancels it for; --overcpu makes it use twice its CPUs, which
+                       AuCaM tolerates and charges as usual
   Named backends       The engine has two: sims run on "compute", analyses on "local".
                        --missing-backend leaves "local" out, and AuCaM refuses to start
   Workflows added      --refine: a good sim makes the controller add a new workflow type,
@@ -38,7 +39,7 @@ Usage:
   python run_campaign.py --policy custom    # custom SchedulingPolicy subclass
   python run_campaign.py -v                 # verbose: every launch and cycle
   python run_campaign.py --overspend        # precise_sim ignores its budget → cancelled
-  python run_campaign.py --overcpu          # precise_sim uses 2× its CPUs → cancelled
+  python run_campaign.py --overcpu          # precise_sim uses 2× its CPUs → tolerated
   python run_campaign.py --missing-backend  # the engine lacks a backend → refused
   python run_campaign.py --refine           # the controller adds workflow types as it runs
 """
