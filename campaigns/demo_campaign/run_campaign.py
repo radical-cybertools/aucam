@@ -417,7 +417,12 @@ class ShowcaseController(CampaignController):
         sims_done = sum(self.completed.get(t, 0) for t in ("fast_sim", "precise_sim"))
         sims_cancelled = sum(self.cancelled.get(t, 0) for t in ("fast_sim", "precise_sim"))
         return {
-            "best_score": self._best,
+            # Only runs that completed: a cancelled workflow reports its score
+            # before it is cancelled, so AuCaM's goal can be met by a score
+            # that never appears here.  --overspend shows it: every
+            # precise_sim is cancelled at its limit, the goal is reached from
+            # what they reported, and this stays at the best fast_sim.
+            "best_completed_score": self._best,
             "analyses_done": self.completed.get("analysis", 0),
             "types_added": self._n_added,
             "sims_done": sims_done,
@@ -569,7 +574,7 @@ async def run(args: argparse.Namespace) -> None:
     logging.info(
         "done (%s) — best=%.3f  analyses=%d  cancel_rate=%.0f%%",
         outcome.exit_reason,
-        s.get("best_score") or 0.0,
+        s.get("best_completed_score") or 0.0,
         s.get("analyses_done") or 0,
         (s.get("cancel_rate") or 0.0) * 100,
     )
