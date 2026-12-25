@@ -34,12 +34,11 @@ a campaign bounds is how much work it has in flight, with
     A type that declares no `cost_rate` and reports nothing cannot be charged at
     all, and AuCaM [sets it aside](running.md#when-a-type-is-set-aside).
 
-    Task telemetry needs the engine to put each task's requested resources on its
-    task events, and **no AsyncFlow backend does today**. Telemetry under
-    `DragonNativeExecutionBackend` reports more than the others, so that is where
-    it would appear first; do not assume it until you have seen it. AuCaM says so
-    once in the log when an engine tags its task events but omits their
-    resources.
+    Charging from task telemetry needs the engine to put each task's requested
+    resources on its task events. AuCaM uses that source when the engine
+    provides it, falls back to the declared rate when it does not, and says so
+    once in the log when an engine tags its task events but leaves the resources
+    off.
 
 To charge a workflow, AuCaM uses the first source it has, in this order:
 
