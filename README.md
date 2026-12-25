@@ -56,9 +56,7 @@ async def my_sim(flow, reporter) -> None:
 
 spec = CampaignSpec(
     name="my_campaign",
-    budget=CampaignBudget(
-        max_concurrent_workflows=4, max_concurrency_per_workflow=4
-    ),
+    budget=CampaignBudget(max_concurrent_workflows=4, max_concurrency_per_workflow=4),
     controller=CampaignController(launch=["sim"], goal_type="sim", goal_n=10),
     workflows=[
         WorkflowConfig(
