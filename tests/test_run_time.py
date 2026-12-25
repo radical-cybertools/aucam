@@ -215,7 +215,7 @@ def test_the_correction_says_so_in_the_log(caplog) -> None:
     line = "\n".join(caplog.messages)
     assert "started 26." in line  # 30s alive, 4s of it running
     assert "its first report" in line
-    assert "no longer charged" in line
+    assert "not charged" in line
 
     # A workflow that starts at once says nothing at INFO.
     quick = _inst()

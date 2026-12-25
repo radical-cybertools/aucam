@@ -127,7 +127,7 @@ def _correlate_events(
     overlapped this workflow's window.
     TaskStarted events carry no node, so overlap is counted over all nodes:
     with tasks on other nodes this charges less than the workflow used, never
-    more (CPU used to be charged in full to every overlapping workflow).
+    more.
     """
     start_t = end_t = None
     resource_updates: list[dict] = []
@@ -404,14 +404,14 @@ class _WorkflowInstance:
         self.run_start_mono = time.monotonic() - ago
         if not known:
             return
-        # What the correction is worth: until now this was charged from the
-        # launch, which is all a queued workflow can be charged from.
+        # What the correction is worth: a workflow still queued can only be
+        # charged from its launch, so this is the wait that drops out.
         queued = waited - ago
         where = source or "its task"
         if queued >= 1.0:
             logger.info(
                 f"[WORKFLOW-{self.wf_id}] started {queued:.1f}s after it was launched"
-                f" ({where}) — that wait is no longer charged"
+                f" ({where}) — that wait is not charged"
             )
         else:
             logger.debug(
