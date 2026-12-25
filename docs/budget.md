@@ -27,17 +27,19 @@ a campaign bounds is how much work it has in flight, with
 !!! warning "Report what your workflows spend"
 
     A workflow that reports its own `cpu_hours` / `gpu_hours` is charged exactly
-    that. A workflow that reports nothing is charged its type's declared
-    `cost_rate` × its run time, which counts every second from its start whether
-    it was computing or waiting. **If you want accurate numbers, have your
-    workflows report their spending.** A type that declares no `cost_rate` and
-    whose workflows report nothing cannot be charged at all, and AuCaM sets it
-    aside rather than run it against a budget it cannot track. Charging from task telemetry instead needs the engine to put
-    each task's requested resources on its task events, and **no AsyncFlow backend
-    does today**. Telemetry under `DragonNativeExecutionBackend` reports more than
-    the others, so that is where the capability would appear first, but do not
-    assume it until you have seen it. AuCaM says so once in the log when an engine
-    tags its task events but omits their resources.
+    that. One that reports nothing is charged its type's `cost_rate` × its run
+    time, counted from its start whether it was computing or waiting. **If you
+    want accurate numbers, have your workflows report their spending.**
+
+    A type that declares no `cost_rate` and reports nothing cannot be charged at
+    all, and AuCaM [sets it aside](running.md#when-a-type-is-set-aside).
+
+    Task telemetry needs the engine to put each task's requested resources on its
+    task events, and **no AsyncFlow backend does today**. Telemetry under
+    `DragonNativeExecutionBackend` reports more than the others, so that is where
+    it would appear first; do not assume it until you have seen it. AuCaM says so
+    once in the log when an engine tags its task events but omits their
+    resources.
 
 To charge a workflow, AuCaM uses the first source it has, in this order:
 
@@ -46,7 +48,7 @@ To charge a workflow, AuCaM uses the first source it has, in this order:
 | **Reports** | The totals in the workflow's last report | The workflow reports `cpu_hours` / `gpu_hours` |
 | **Task telemetry** | Each task's requested resources × its duration | Telemetry on, **and** an engine that emits per-task resources |
 | **Declared rate × time** | `cost_rate` × its run time | `cost_rate`, or `resources` |
-| **Nothing** | — the type is set aside | — |
+| **Nothing** | nothing: the type is [set aside](running.md#when-a-type-is-set-aside) | — |
 
 The workflow's own figure comes first because it knows what it spent, and
 because on most engines it is the only exact source there is. Telemetry is still
@@ -97,12 +99,8 @@ with a limit of 10 can start, one with a limit of 20 has to wait.
 AuCaM cancels a workflow that has spent more than its limit. Its result then
 has `over_budget=True`.
 
-A workflow that uses more CPUs or GPUs at once than it was given is **not**
-cancelled: the engine's backend places tasks and decides what its nodes can
-hold, and AuCaM tracks the budget.
-
 Your controller receives the result in
-[`on_complete()`](controller.md#your-own-logic) and can use these flags, for
+[`on_complete()`](controller.md#your-own-logic) and can use that flag, for
 example for logging or to decide what to launch next.
 
 ![Per-workflow spending limit](figures/aucam_run_limit.png)
