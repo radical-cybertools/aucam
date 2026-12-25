@@ -27,38 +27,39 @@ a campaign bounds is how much work it has in flight, with
 !!! warning "Report what your workflows spend"
 
     A workflow that reports its own `cpu_hours` / `gpu_hours` is charged exactly
-    that. One that reports nothing is charged its type's `cost_rate` × its run
-    time, counted from its start whether it was computing or waiting. **If you
-    want accurate numbers, have your workflows report their spending.**
+    that. One that reports nothing is charged its declared rate × its run time,
+    counted from its start whether it was computing or waiting. **If you want
+    accurate numbers, have your workflows report their spending.**
 
-    A type that declares no `cost_rate` and reports nothing cannot be charged at
-    all, and AuCaM [sets it aside](running.md#when-a-type-is-set-aside).
-
-    Charging from task telemetry needs the engine to put each task's requested
-    resources on its task events. AuCaM uses that source when the engine
-    provides it, falls back to the declared rate when it does not, and says so
-    once in the log when an engine tags its task events but leaves the resources
-    off.
+    A type that declares neither `resources` nor `cost_rate`, and reports
+    nothing, cannot be charged at all, and AuCaM
+    [sets it aside](running.md#when-a-type-is-set-aside).
 
 To charge a workflow, AuCaM uses the first source it has, in this order:
 
 | Source | What is charged | Needs |
 |---|---|---|
 | **Reports** | The totals in the workflow's last report | The workflow reports `cpu_hours` / `gpu_hours` |
-| **Task telemetry** | Each task's requested resources × its duration | Telemetry on, **and** an engine that emits per-task resources |
-| **Declared rate × time** | `cost_rate` × its run time | `cost_rate`, or `resources` |
+| **Declared rate × time** | the rate × its run time | `resources`, or a `cost_rate` that overrides it |
 | **Nothing** | nothing: the type is [set aside](running.md#when-a-type-is-set-aside) | — |
 
-The workflow's own figure comes first because it knows what it spent, and
-because on most engines it is the only exact source there is. Telemetry is still
-worth turning on for what it does do: task counts, which keep AuCaM from
-outrunning the backend's queue; node utilization, which it reports to your
-controller; and accurate run times when a block's first task waits in a queue.
+The workflow's own figure comes first because it knows what it spent. Failing
+that, the rate comes from `resources` — the allocation the workflow was given —
+at one unit per hour, or from `cost_rate` where a dimension is weighted or is
+not hardware at all. Charging a declared allocation for the time it is held is
+how batch schedulers bill: a reserved core is unavailable to everyone else
+whether the workflow uses it or not, and the cost is knowable before the run.
 
-When both a report and task telemetry exist and they disagree by more than 20 %,
-AuCaM logs it. The outcome shows the reported figure while the campaign was
-charged the measured one, so the two will not add up: the workflow is
-misreporting, and that is for its author to fix.
+The rate is a declaration, not a measurement. AuCaM never corrects it, which is
+why a campaign that needs accurate spending has its workflows report their own.
+Each run is told the rate it will be charged at, in `context["cost_rate"]` and
+`CM_COST_RATE_<DIM>`, so a workflow that does not report can still tell what a
+step will cost it.
+
+Telemetry is worth turning on for what it does do: task counts, which keep
+AuCaM from outrunning the backend's queue; node utilization, which it reports
+to your controller; and accurate run times when a block's first task waits in a
+queue. It does not carry what a task consumed, so it takes no part in charging.
 
 - **Reports** must say what the workflow has spent since it started, because
   AuCaM charges the last one and does not add them up. A workflow that uses 100
