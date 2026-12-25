@@ -69,6 +69,20 @@ class BudgetConfig:
     gpu_hours: float | None = None
 
 
+def _derived_cost_rate(resources: dict) -> dict:
+    """The charge rate AuCaM used to derive from `resources` itself.
+
+    AuCaM charges a workflow that reports nothing at cost_rate x run time.  It
+    used to derive that rate from `resources` (cpus -> cpu_hours); stating it
+    here keeps the charge identical and survives `resources` going away.
+    """
+    rate = {}
+    for res, dim in (("cpus", "cpu_hours"), ("gpus", "gpu_hours")):
+        if float(resources.get(res, 0) or 0) > 0:
+            rate[dim] = float(resources[res])
+    return rate
+
+
 @dataclass
 class SimWorkerConfig:
     n_iters: int = 10
@@ -78,6 +92,13 @@ class SimWorkerConfig:
     respect_limit: bool = True  # False: the run ignores its limit (AuCaM cancels it)
     resources: dict = field(default_factory=dict)  # CPUs/GPUs one run may use at once
     respect_resources: bool = True  # False: the run uses twice its CPUs (tolerated)
+    # Charged per hour of run time when the run reports nothing; derived from
+    # resources when the config does not say.
+    cost_rate: dict = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.cost_rate:
+            self.cost_rate = _derived_cost_rate(self.resources)
 
 
 @dataclass
@@ -88,6 +109,13 @@ class SimWorkerBConfig:
     respect_limit: bool = True
     resources: dict = field(default_factory=dict)
     respect_resources: bool = True
+    # Charged per hour of run time when the run reports nothing; derived from
+    # resources when the config does not say.
+    cost_rate: dict = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.cost_rate:
+            self.cost_rate = _derived_cost_rate(self.resources)
 
 
 @dataclass
@@ -97,6 +125,13 @@ class AnalysisWorkerConfig:
     respect_limit: bool = True
     resources: dict = field(default_factory=dict)
     respect_resources: bool = True
+    # Charged per hour of run time when the run reports nothing; derived from
+    # resources when the config does not say.
+    cost_rate: dict = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.cost_rate:
+            self.cost_rate = _derived_cost_rate(self.resources)
 
 
 @dataclass
@@ -207,6 +242,7 @@ def load_campaign(path: str | Path) -> CampaignConfig:
                 spending_limit={k: float(v) for k, v in (sim.get("spending_limit") or {}).items()},
                 respect_limit=bool(sim.get("respect_limit", True)),
                 resources={k: float(v) for k, v in (sim.get("resources") or {}).items()},
+                cost_rate={k: float(v) for k, v in (sim.get("cost_rate") or {}).items()},
                 respect_resources=bool(sim.get("respect_resources", True)),
             ),
             sim_worker_b=SimWorkerBConfig(
@@ -214,6 +250,7 @@ def load_campaign(path: str | Path) -> CampaignConfig:
                 spending_limit={k: float(v) for k, v in (simb.get("spending_limit") or {}).items()},
                 respect_limit=bool(simb.get("respect_limit", True)),
                 resources={k: float(v) for k, v in (simb.get("resources") or {}).items()},
+                cost_rate={k: float(v) for k, v in (simb.get("cost_rate") or {}).items()},
                 respect_resources=bool(simb.get("respect_resources", True)),
             ),
             analysis_worker=AnalysisWorkerConfig(
@@ -221,6 +258,7 @@ def load_campaign(path: str | Path) -> CampaignConfig:
                 spending_limit={k: float(v) for k, v in (ana.get("spending_limit") or {}).items()},
                 respect_limit=bool(ana.get("respect_limit", True)),
                 resources={k: float(v) for k, v in (ana.get("resources") or {}).items()},
+                cost_rate={k: float(v) for k, v in (ana.get("cost_rate") or {}).items()},
                 respect_resources=bool(ana.get("respect_resources", True)),
             ),
         ),

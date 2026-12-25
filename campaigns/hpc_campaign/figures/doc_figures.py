@@ -143,6 +143,7 @@ async def _budget_case(cpu_limited: bool) -> dict:
                 workflow=sim,
                 spending_limit=cpu_limit(2.5) if cpu_limited else {"gpu_hours": 1.0},
                 resources={"cpus": cpus},
+                cost_rate={"cpu_hours": float(cpus)},
             )
         ],
         policy_interval_s=0.1,
@@ -215,7 +216,11 @@ async def exp_bandit() -> dict:
         controller=CampaignController(launch=["good", "poor"]),
         workflows=[
             WorkflowConfig(
-                name=t, workflow=b, spending_limit=cpu_limit(1.25 * 0.35), resources={"cpus": 1}
+                name=t,
+                workflow=b,
+                spending_limit=cpu_limit(1.25 * 0.35),
+                resources={"cpus": 1},
+                cost_rate={"cpu_hours": 1.0},
             )
             for t, b in (("good", good), ("poor", poor))
         ],
@@ -291,6 +296,7 @@ async def exp_runlimit() -> dict:
                 name=k,
                 workflow=make(k),
                 resources={"cpus": cpus},
+                cost_rate={"cpu_hours": float(cpus)},
                 spending_limit=lim,
                 learn=False,  # keep the limit fixed, so every run has the same one
             )

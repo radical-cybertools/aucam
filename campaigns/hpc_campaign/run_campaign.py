@@ -134,6 +134,7 @@ def build_spec(
             on_completion=_on_complete,
             spending_limit=ccfg.workflows.sim_worker.spending_limit,
             resources=ccfg.workflows.sim_worker.resources,
+            cost_rate=ccfg.workflows.sim_worker.cost_rate,
         ),
         WorkflowConfig(
             name="sim_worker_b",
@@ -143,6 +144,7 @@ def build_spec(
             on_completion=_on_complete,
             spending_limit=ccfg.workflows.sim_worker_b.spending_limit,
             resources=ccfg.workflows.sim_worker_b.resources,
+            cost_rate=ccfg.workflows.sim_worker_b.cost_rate,
         ),
         WorkflowConfig(
             name="analysis_worker",
@@ -151,6 +153,7 @@ def build_spec(
             on_completion=_on_complete,
             spending_limit=ccfg.workflows.analysis_worker.spending_limit,
             resources=ccfg.workflows.analysis_worker.resources,
+            cost_rate=ccfg.workflows.analysis_worker.cost_rate,
         ),
     ]
     dependencies = [
@@ -174,6 +177,7 @@ def build_spec(
                 on_completion=_on_complete,
                 spending_limit=ccfg.workflows.sim_worker.spending_limit,
                 resources=ccfg.workflows.sim_worker.resources,
+                cost_rate=ccfg.workflows.sim_worker.cost_rate,
             )
         )
         dependencies.append(
