@@ -57,6 +57,7 @@ workflow 'train': Unknown backend 'compute': the engine's backends are 'local'
 | `consecutive_failures` | `max_consecutive_failures` workflows failed in a row (off by default) |
 | `engine_shutdown` | The AsyncFlow engine was shut down while the campaign ran |
 | `signal` | It was told to stop: by `cm.stop()`, Ctrl+C, or SIGTERM, which a cluster sends before it ends a job |
+| `goal_type_quarantined` | The goal needs a type that was [set aside](#when-a-type-is-set-aside), so nothing can reach it |
 
 AuCaM then stops what is still running, saves a final checkpoint if checkpoints
 are on, and returns the outcome.
@@ -65,6 +66,43 @@ If AuCaM runs inside a program that handles SIGINT and SIGTERM itself, use
 `CampaignManager(flow, install_signal_handlers=False)` and call `cm.stop()` from
 that program. Creating the engine installs handlers that shut it down, so set
 yours after it, with `loop.add_signal_handler()`, which replaces them.
+
+## When a type is set aside
+
+AuCaM stops launching a workflow type, and the campaign carries on with the
+rest, in two cases:
+
+- **It keeps failing before it does anything.** Two runs in a row that end
+  quickly with no report, no metrics and no task of their own: a bad backend
+  name, a wrong signature, a missing import. A run that reported, or whose tasks
+  ran, did real work, so a poor result counts as the science failing, not the
+  type being broken.
+- **There is no way to charge it.** It completed, reported no spending, had no
+  task telemetry, and declares no `cost_rate`. Its runs would go on against a
+  limit that never moves, and the campaign would finish reporting a spend that
+  left them out. See [how spending is measured](budget.md#how-spending-is-measured).
+
+The log says so at `ERROR`, with how many queued requests were dropped with it:
+
+```
+[CM] my_campaign: workflow type 'sim' set aside (2 runs failed without
+producing anything); 5 queued request(s) dropped. The campaign continues
+without it.
+```
+
+Afterwards `outcome.quarantined` maps each type that was set aside to the reason,
+`outcome.quarantine_dropped` counts the requests dropped with them, and
+`outcome.stranded` names the types that can never run because every source of
+their dependency was set aside.
+
+Two cases end differently. If the goal needs that type, nothing can reach the
+goal, so the campaign ends with `goal_type_quarantined`. If it is the only type
+left, it is not set aside -- there would be nothing to run -- and AuCaM says so
+in the log instead; `max_consecutive_failures` is the setting for a campaign
+whose only type keeps failing.
+
+A restart gives every type another chance: what was set aside is not written to
+the checkpoint.
 
 ## The summary file
 
