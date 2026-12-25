@@ -75,7 +75,10 @@ class ImpeccablePolicy(SchedulingPolicy):
         base = super().size(request, ctx)
         if base is None:
             return None
-        free = float(ctx.free.get("cpus", self.capacity))
+        # The CPUs this campaign says it has.  AuCaM tracks the budget and
+        # does not report what is free: the engine's backend places the tasks
+        # and decides what its nodes hold.
+        free = self.capacity
         stage = request.workflow_type
         n = len((request.context or {}).get("compounds") or [])
         others_fg = max(0, self._queued_fg - (1 if stage == "fg" else 0))
