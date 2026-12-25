@@ -57,13 +57,11 @@ nothing of a **lower** priority until it fits:
 CampaignSpec(..., reserve_after_s=600)
 ```
 
-A slot then sits empty while the running workflows finish and give back what
-they held. It is off by default. Give the waiting request a higher priority than
-the others: requests of the same priority are not held back.
-
-What makes a request wait here is the budget. The scheduler sizes a request down
-to whatever is left, so what holds a costlier workflow back is how much of the
-limit remains while the others run.
+It then waits for a running workflow to finish and release the budget it was
+holding. Until it starts, the campaign runs below its concurrency limit: that is
+the cost of the setting, and why it is off by default. Requests of the same
+priority are not held back, so give the waiting one a higher priority than the
+others.
 
 ## The bandit
 
