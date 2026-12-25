@@ -133,7 +133,6 @@ def build_spec(
                 on_completion=_on_complete,
                 spending_limit=ccfg.workflows.fast_spending_limit,
                 resources=ccfg.workflows.fast_resources,
-                cost_rate=_derived_cost_rate(ccfg.workflows.fast_resources),
             ),
             WorkflowConfig(
                 name="miniapps_slow",
@@ -144,9 +143,6 @@ def build_spec(
                 on_completion=_on_complete,
                 spending_limit=ccfg.workflows.resolved_slow_spending_limit(),
                 resources=ccfg.workflows.slow_resources or ccfg.workflows.fast_resources,
-                cost_rate=_derived_cost_rate(
-                    ccfg.workflows.slow_resources or ccfg.workflows.fast_resources
-                ),
             ),
         ],
         policy_interval_s=ccfg.policy_interval_s,
@@ -306,19 +302,6 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
 
     return p
 
-
-def _derived_cost_rate(resources: dict) -> dict:
-    """The charge rate AuCaM used to derive from `resources` itself.
-
-    AuCaM charges a workflow that reports nothing at cost_rate x run time.  It
-    used to derive that rate from `resources` (cpus -> cpu_hours); stating it
-    here keeps the charge identical and survives `resources` going away.
-    """
-    rate = {}
-    for res, dim in (("cpus", "cpu_hours"), ("gpus", "gpu_hours")):
-        if float(resources.get(res, 0) or 0) > 0:
-            rate[dim] = float(resources[res])
-    return rate
 
 
 def main() -> None:

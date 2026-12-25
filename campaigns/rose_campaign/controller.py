@@ -337,7 +337,6 @@ class SliceController(CampaignController):
                         arm_type(a.target, a.strategy),
                         context=context,
                         resources={"cpus": cpus},
-                        cost_rate={"cpu_hours": float(cpus)},
                         # Its own limit, sized to this slice (the bandit scales
                         # it with the cpus it gives): the one AuCaM would learn
                         # for the type comes from past slices of any size.

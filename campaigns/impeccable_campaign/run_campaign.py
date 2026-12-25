@@ -90,7 +90,6 @@ def build_spec(name: str, ccfg: CampaignConfig, *, summary_path: str | None = No
             workflow=make_stage_block(stage, funnel, time_scale=ccfg.impeccable.time_scale),
             launch_on_start=False,  # the controller launches
             resources=fixed(stage),
-            cost_rate=_derived_cost_rate(fixed(stage)),
             spending_limit=ccfg.stages[stage].spending_limit,
             stale_timeout_s=ccfg.stages[stage].stale_timeout_s,
             learn=False,  # fixed amounts: sizing is the scheduler's, or the config's
@@ -200,19 +199,6 @@ async def _backend(engine: str):
 
     return await ConcurrentExecutionBackend()
 
-
-def _derived_cost_rate(resources: dict) -> dict:
-    """The charge rate AuCaM used to derive from `resources` itself.
-
-    AuCaM charges a workflow that reports nothing at cost_rate x run time.  It
-    used to derive that rate from `resources` (cpus -> cpu_hours); stating it
-    here keeps the charge identical and survives `resources` going away.
-    """
-    rate = {}
-    for res, dim in (("cpus", "cpu_hours"), ("gpus", "gpu_hours")):
-        if float(resources.get(res, 0) or 0) > 0:
-            rate[dim] = float(resources[res])
-    return rate
 
 
 async def main() -> int:

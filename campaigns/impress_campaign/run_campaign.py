@@ -254,7 +254,6 @@ def build_spec(
             launch_on_start=True,
             spending_limit=ccfg.workflows.impress.spending_limit,
             resources=ccfg.workflows.impress.resources,
-            cost_rate=_derived_cost_rate(ccfg.workflows.impress.resources),
         )
         reward_fn = None
 
@@ -1002,19 +1001,6 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     )
     return p
 
-
-def _derived_cost_rate(resources: dict) -> dict:
-    """The charge rate AuCaM used to derive from `resources` itself.
-
-    AuCaM charges a workflow that reports nothing at cost_rate x run time.  It
-    used to derive that rate from `resources` (cpus -> cpu_hours); stating it
-    here keeps the charge identical and survives `resources` going away.
-    """
-    rate = {}
-    for res, dim in (("cpus", "cpu_hours"), ("gpus", "gpu_hours")):
-        if float(resources.get(res, 0) or 0) > 0:
-            rate[dim] = float(resources[res])
-    return rate
 
 
 def main() -> None:

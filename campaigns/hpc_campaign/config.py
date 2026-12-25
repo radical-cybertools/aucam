@@ -69,19 +69,6 @@ class BudgetConfig:
     gpu_hours: float | None = None
 
 
-def _derived_cost_rate(resources: dict) -> dict:
-    """The charge rate AuCaM used to derive from `resources` itself.
-
-    AuCaM charges a workflow that reports nothing at cost_rate x run time.  It
-    used to derive that rate from `resources` (cpus -> cpu_hours); stating it
-    here keeps the charge identical and survives `resources` going away.
-    """
-    rate = {}
-    for res, dim in (("cpus", "cpu_hours"), ("gpus", "gpu_hours")):
-        if float(resources.get(res, 0) or 0) > 0:
-            rate[dim] = float(resources[res])
-    return rate
-
 
 @dataclass
 class SimWorkerConfig:
@@ -92,13 +79,9 @@ class SimWorkerConfig:
     respect_limit: bool = True  # False: the run ignores its limit (AuCaM cancels it)
     resources: dict = field(default_factory=dict)  # CPUs/GPUs one run may use at once
     respect_resources: bool = True  # False: the run uses twice its CPUs (tolerated)
-    # Charged per hour of run time when the run reports nothing; derived from
-    # resources when the config does not say.
+    # Optional: overrides what this type costs per hour when the run reports
+    # nothing.  Left empty, AuCaM charges by `resources` at one unit per hour.
     cost_rate: dict = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        if not self.cost_rate:
-            self.cost_rate = _derived_cost_rate(self.resources)
 
 
 @dataclass
@@ -109,13 +92,9 @@ class SimWorkerBConfig:
     respect_limit: bool = True
     resources: dict = field(default_factory=dict)
     respect_resources: bool = True
-    # Charged per hour of run time when the run reports nothing; derived from
-    # resources when the config does not say.
+    # Optional: overrides what this type costs per hour when the run reports
+    # nothing.  Left empty, AuCaM charges by `resources` at one unit per hour.
     cost_rate: dict = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        if not self.cost_rate:
-            self.cost_rate = _derived_cost_rate(self.resources)
 
 
 @dataclass
@@ -125,13 +104,9 @@ class AnalysisWorkerConfig:
     respect_limit: bool = True
     resources: dict = field(default_factory=dict)
     respect_resources: bool = True
-    # Charged per hour of run time when the run reports nothing; derived from
-    # resources when the config does not say.
+    # Optional: overrides what this type costs per hour when the run reports
+    # nothing.  Left empty, AuCaM charges by `resources` at one unit per hour.
     cost_rate: dict = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        if not self.cost_rate:
-            self.cost_rate = _derived_cost_rate(self.resources)
 
 
 @dataclass

@@ -90,7 +90,6 @@ def build_spec(
                     # and the data it continues from.
                     launch_on_start=False,
                     resources=wcfg.learner_resources,
-                    cost_rate=_derived_cost_rate(wcfg.learner_resources),
                     spending_limit=wcfg.learner_spending_limit,
                     stale_timeout_s=wcfg.stale_timeout_s,
                     max_running=1,  # one slice of a learner at a time
@@ -112,7 +111,6 @@ def build_spec(
                 workflow=make_validator(ccfg, t),
                 launch_on_start=False,
                 resources=wcfg.validator_resources,
-                cost_rate=_derived_cost_rate(wcfg.validator_resources),
                 spending_limit=wcfg.validator_spending_limit,
                 stale_timeout_s=wcfg.stale_timeout_s,
             )
@@ -201,19 +199,6 @@ async def _backend(engine: str, task_threads: int):
 
     return await ConcurrentExecutionBackend(ThreadPoolExecutor(max_workers=task_threads))
 
-
-def _derived_cost_rate(resources: dict) -> dict:
-    """The charge rate AuCaM used to derive from `resources` itself.
-
-    AuCaM charges a workflow that reports nothing at cost_rate x run time.  It
-    used to derive that rate from `resources` (cpus -> cpu_hours); stating it
-    here keeps the charge identical and survives `resources` going away.
-    """
-    rate = {}
-    for res, dim in (("cpus", "cpu_hours"), ("gpus", "gpu_hours")):
-        if float(resources.get(res, 0) or 0) > 0:
-            rate[dim] = float(resources[res])
-    return rate
 
 
 async def main() -> int:
