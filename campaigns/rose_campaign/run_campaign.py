@@ -200,7 +200,6 @@ async def _backend(engine: str, task_threads: int):
     return await ConcurrentExecutionBackend(ThreadPoolExecutor(max_workers=task_threads))
 
 
-
 async def main() -> int:
     # The config files first, so the other options default to *their*
     # values: with --hpc, --campaign-config or --global-config, a default

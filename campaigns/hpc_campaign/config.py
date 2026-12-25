@@ -69,7 +69,6 @@ class BudgetConfig:
     gpu_hours: float | None = None
 
 
-
 @dataclass
 class SimWorkerConfig:
     n_iters: int = 10

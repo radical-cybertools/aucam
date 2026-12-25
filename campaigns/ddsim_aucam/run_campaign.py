@@ -303,7 +303,6 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     return p
 
 
-
 def main() -> None:
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--global-config", default="campaign_configs/global.yaml")
