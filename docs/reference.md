@@ -3,6 +3,15 @@
 Every setting and result field. Classes and methods are in the
 [API reference](api/aucam/manager.md).
 
+!!! note "Field names are checked"
+
+    `CampaignSpec` and `WorkflowConfig` reject a field they do not define, so a
+    misspelled or renamed setting raises instead of being quietly ignored. If
+    you get `Extra inputs are not permitted`, the name is on this page: check
+    it against the table. `scheduling_policy`, not `policy`; `reserve_after_s`,
+    not `reserve_after`; `dependencies` belongs on `CampaignSpec`, not on a
+    `WorkflowConfig`.
+
 ## CampaignSpec
 
 | Field | Default | Meaning |
@@ -22,7 +31,7 @@ Every setting and result field. Classes and methods are in the
 | `min_cost_samples` | 3 | Successful workflows of a type before AuCaM uses what it learned |
 | `shutdown_timeout_s` | 120 | Longest to wait for running workflows at shutdown |
 | `age_threshold_s` | 300 | `NORMAL` requests that wait longer become `HIGH` |
-| `reserve_after_s` | `None` | Seconds a request may wait for resources before AuCaM [keeps what is free for it](scheduling.md#large-workflows-among-small-ones) |
+| `reserve_after_s` | `None` | Seconds a request may go unlaunched on budget before AuCaM [keeps a slot for it](scheduling.md#keeping-a-slot-for-a-request-that-is-waiting-on-budget) |
 | `max_queue_depth` | 50 | Warns above this; requests are still queued |
 
 ## CampaignBudget
@@ -30,7 +39,6 @@ Every setting and result field. Classes and methods are in the
 | Field | Default | Meaning |
 |---|---|---|
 | `max_concurrent_workflows`, `max_concurrency_per_workflow` | — | Required: workflows at once, in total and per type |
-| `capacity` | `{}` | A ceiling AuCaM keeps itself to, below what the allocation offers. Empty: the backend decides what its nodes hold |
 | `spending` | `{}` | Limit per dimension for the whole campaign |
 | `on_limit` | `"cancel"` | At the limit, cancel running workflows, or let them `"finish"` |
 | `max_waiting_tasks` | `None` | Run fewer workflows above this many tasks waiting to run, one more below half of it. `None`: 2 × `max_concurrent_workflows` |
@@ -80,7 +88,7 @@ Every setting and result field. Classes and methods are in the
 | `completed`, `cancelled`, `failed`, `finished` | Counts per type; `finished` are completions ended with `FINISH` |
 | `elapsed_s`, `spent`, `model_usage` | Time, spending and tokens |
 | `summary`, `goals` | The controller's summary, and the goals at the end |
-| `budget_cancels`, `resource_cancels` | How many workflows were cancelled at their spending or resource limit |
+| `budget_cancels` | How many workflows were cancelled for spending past their own limit |
 | `unfit_dropped` | How many requests were dropped because they did not fit the budget |
 | `controller_errors` | How often `decide()` failed or timed out |
 | `report_issues` | Reported values that AuCaM had to ignore |

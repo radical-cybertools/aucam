@@ -7,7 +7,6 @@ total**.
 CampaignBudget(
     max_concurrent_workflows=4,
     max_concurrency_per_workflow=2,  # per type; WorkflowConfig.max_running overrides it
-    capacity={"cpus": 64, "gpus": 4},  # the allocation's resources (required)
     spending={"cpu_hours": 100.0, "llm_tokens": 2e6},  # in total (optional)
 )
 ```
@@ -16,8 +15,13 @@ CampaignBudget(
 workflow type instead: `WorkflowConfig.max_wall_time_s`, how long one workflow
 may run, and `WorkflowConfig.max_running`, how many may run at once.
 
-Each workflow also gets its own spending limit and resources when it starts; see
+Each workflow also gets its own spending limit when it starts; see
 [how much each workflow gets](scheduling.md#how-much-each-workflow-gets).
+
+AuCaM does not limit how many CPUs or GPUs a campaign may hold. The engine's
+backend places tasks and decides what its nodes can take; what AuCaM bounds is
+how much work it has in flight, with `max_concurrent_workflows` and
+`max_waiting_tasks`.
 
 ## How spending is measured
 
@@ -69,6 +73,11 @@ misreporting, and that is for its author to fix.
   there is no `cost_rate`: `resources={"cpus": 32}` means 32 CPU-hours an hour. It
   can only ever express CPU- and GPU-hours, so a campaign budgeted in anything
   else (node hours, `llm_tokens`) needs `cost_rate`.
+- The two differ in one way that matters. `cost_rate` is read from the type and
+  used as written. `resources` is an amount AuCaM sizes, so with `learn=True` it
+  rises towards the peak use the type has shown, and the rate charged to an
+  unmeasured run rises with it. A campaign that wants a fixed, predictable
+  fallback should declare `cost_rate`, or set `learn=False`.
 - A dimension that nothing reports and no rate covers is never charged.
 - For **declared rate × time**, run time counts from the start of the workflow, even if
   its first task then waits for free CPUs or GPUs. If that can happen, set
@@ -135,7 +144,6 @@ stands:
 | Key | Content |
 |---|---|
 | `limits`, `spent`, `in_flight` | The limit, what is spent, and what is set aside for running workflows |
-| `capacity` | `total`, `in_use` and `free`, per resource |
 | `burn` | How fast the budget is used: `remaining`, `fraction_left`, `rate_per_hour`, `hours_to_limit`, and `projected`, the spending if everything queued runs too |
 | `by_type` | Per type: counts, `spent`, `avg_cost`, `cost_per_completed`, `mean_score` |
 

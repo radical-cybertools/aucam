@@ -57,12 +57,15 @@ async def my_sim(flow, reporter) -> None:
 spec = CampaignSpec(
     name="my_campaign",
     budget=CampaignBudget(
-        max_concurrent_workflows=4, max_concurrency_per_workflow=4, capacity={"cpus": 8}
+        max_concurrent_workflows=4, max_concurrency_per_workflow=4
     ),
     controller=CampaignController(launch=["sim"], goal_type="sim", goal_n=10),
     workflows=[
         WorkflowConfig(
-            name="sim", workflow=my_sim, spending_limit={"cpu_hours": 0.01}, resources={"cpus": 1}
+            name="sim",
+            workflow=my_sim,
+            spending_limit={"cpu_hours": 0.01},
+            cost_rate={"cpu_hours": 1.0},
         )
     ],
     policy_interval_s=0.5,

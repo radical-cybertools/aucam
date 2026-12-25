@@ -134,7 +134,7 @@ is the effect of that one change.
 ## Results
 
 10 seeds (each a different set of 4 targets), 40 targets in all per row. The
-CPU count is the campaign's whole capacity (`CampaignBudget.capacity`), which
+CPU count is the campaign's whole allocation (`capacity` in its own YAML), which
 AuCaM divides among the workflows running at once; a stage asks for up to 4
 CPUs (`dock`), 2 (`cg`, `fg`) or 1 (`ml1`), capped at what is left. So 2 CPUs
 queues almost everything and 8 rarely makes a workflow wait.
