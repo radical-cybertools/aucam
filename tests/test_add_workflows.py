@@ -55,9 +55,7 @@ class Script(CampaignController):
 def _spec(ctl, *workflows, **kw) -> CampaignSpec:
     return CampaignSpec(
         name="add",
-        budget=CampaignBudget(
-            capacity={"cpus": 8}, max_concurrent_workflows=4, max_concurrency_per_workflow=4
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=4, max_concurrency_per_workflow=4),
         controller=ctl,
         workflows=list(workflows),
         policy_interval_s=0.05,

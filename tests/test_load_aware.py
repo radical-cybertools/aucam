@@ -81,12 +81,11 @@ def _fake_telemetry(monkeypatch, cpu_percent=None, waiting=None):
         )
 
 
-def _run(ctl, cpus=None, capacity=None, **budget):
+def _run(ctl, cpus=None, **budget):
     RUNNING.update(now=0, peak=0)
     spec = CampaignSpec(
         name="load",
         budget=CampaignBudget(
-            capacity=capacity or {"cpus": 1024},
             max_concurrent_workflows=4,
             max_concurrency_per_workflow=4,
             **budget,
@@ -131,11 +130,13 @@ def _bare_instance(**budget):
     inst = campaign_mod._CampaignInstance.__new__(campaign_mod._CampaignInstance)
     inst.spec = type("Spec", (), {})()
     inst.spec.budget = CampaignBudget(
-        capacity={"cpus": 8},
         max_concurrent_workflows=4,
         max_concurrency_per_workflow=4,
         **budget,
     )
+    # _campaign_uses_gpus reads the workflows: the utilization readout needs to
+    # know whether a node's GPU percent is worth reporting beside its CPU percent.
+    inst.spec.workflows = []
     inst.name, inst._allowed, inst._util, inst._load = "x", 1, None, None
     return inst
 
@@ -172,16 +173,7 @@ def test_utilization_is_still_reported_to_the_controller():
     assert "room" not in inst._load
 
 
-def test_the_capacity_ceiling_is_never_exceeded(monkeypatch):
-    """4 CPUs per workflow against a capacity of 8: two fit, and with the nodes
-    idle AuCaM no longer hands out more than the ceiling it was given."""
-    _fake_telemetry(monkeypatch, cpu_percent=20.0, waiting=0)
-    ctl = Watch(cycles=25)
-    _run(ctl, cpus={"cpus": 4}, capacity={"cpus": 8})
-    assert RUNNING["peak"] == 2
-
-
-def test_gpu_use_counts_when_the_capacity_has_gpus():
+def test_gpu_use_counts_when_the_campaign_uses_gpus():
     nodes = {"a": NodeResources("dragon", "a", cpu_percent=10, gpu_percent=90)}
     assert campaign_mod._node_utilization(nodes, gpus=True) == pytest.approx(0.9)
     assert campaign_mod._node_utilization(nodes, gpus=False) == pytest.approx(0.1)
@@ -196,6 +188,4 @@ def test_gpu_use_counts_when_the_capacity_has_gpus():
 )
 def test_settings_are_checked(kw):
     with pytest.raises(ValueError):
-        CampaignBudget(
-            capacity={"cpus": 1}, max_concurrent_workflows=1, max_concurrency_per_workflow=1, **kw
-        )
+        CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1, **kw)

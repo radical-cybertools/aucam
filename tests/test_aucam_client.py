@@ -33,8 +33,6 @@ from aucam_client import Reporter, ReporterConfigError, encode_report  # noqa: E
 from aucam_client.cli import main as cli_main  # noqa: E402
 from tests.engine import program, run_campaign  # noqa: E402
 
-CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
-
 
 @pytest.fixture()
 def redis_endpoint():
@@ -282,9 +280,7 @@ def test_shell_workflow_reports_through_cli(redis_endpoint) -> None:
     ctl = Collect()
     spec = CampaignSpec(
         name="shellcamp",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1),
         controller=ctl,
         workflows=[
             WorkflowConfig(
@@ -322,9 +318,7 @@ def test_python_workflow_reports_through_redis(redis_endpoint) -> None:
     ctl = CollectPy()
     spec = CampaignSpec(
         name="pycamp",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1),
         controller=ctl,
         workflows=[
             WorkflowConfig(

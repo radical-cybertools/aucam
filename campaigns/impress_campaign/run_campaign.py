@@ -283,7 +283,6 @@ def build_spec(
         budget=CampaignBudget(
             max_concurrent_workflows=ccfg.budget.max_concurrent,
             max_concurrency_per_workflow=ccfg.budget.max_concurrency_per_workflow,
-            capacity=ccfg.budget.capacity,
             spending=spending if spending else {},
         ),
         controller=ctrl,
@@ -465,7 +464,6 @@ def build_multi_arm_spec(
         budget=CampaignBudget(
             max_concurrent_workflows=budget.max_concurrent,
             max_concurrency_per_workflow=budget.max_concurrency_per_workflow,
-            capacity=budget.capacity,
             # _spending_for: the config's figures, or capacity x wall_hours.
             spending=spending,
             on_limit=budget.on_limit,

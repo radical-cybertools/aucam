@@ -21,9 +21,6 @@ from aucam import (
 )
 from tests.engine import program, run_campaign
 
-CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
-
-
 # ── SchedulingPolicy.size(), the default sizing step ──────────────────────────
 
 
@@ -80,7 +77,6 @@ def _run(workflows, requests, spending=None):
     spec = CampaignSpec(
         name="sizing",
         budget=CampaignBudget(
-            capacity=CAPACITY,
             max_concurrent_workflows=4,
             max_concurrency_per_workflow=4,
             spending=spending or {},

@@ -20,10 +20,12 @@ from aucam import (
     RankingSchedulingPolicy,
     TelemetrySnapshot,
     WorkflowConfig,
+    WorkflowReporter,
     WorkflowResult,
     checkpoint_path,
     write_checkpoint,
 )
+from aucam import campaign as campaign_mod
 from aucam.checkpoint import ActiveWorkflowRecord, QueuedRequestRecord
 from aucam.scheduler import SchedulingContext
 from tests.engine import run_campaign
@@ -112,9 +114,7 @@ def _order(*requests: LaunchRequest, policy=None, launch=True, **kw) -> list[str
 
     spec = CampaignSpec(
         name="order",
-        budget=CampaignBudget(
-            capacity={"cpus": 1}, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1),
         controller=_Once(*requests if launch else ()),
         workflows=[
             WorkflowConfig(
@@ -191,103 +191,136 @@ def test_an_interrupted_workflow_keeps_its_priority(tmp_path) -> None:
     assert order == ["now", "urgent", "sim", "analysis"]
 
 
-# ── large workflows among small ones ─────────────────────────────────────────
+# ── keeping a slot for a request that has waited on budget ───────────────────
+#
+# This used to be "large workflows among small ones": a workflow needing more
+# CPUs than were free could wait forever behind small ones that fitted.  AuCaM
+# no longer tracks free CPUs, and the scheduler sizes a request down to whatever
+# budget is left rather than refusing it, so that specific starvation does not
+# arise any more.  What reserve_after_s does now is narrower and about AuCaM's
+# own queue: of the requests that have gone unlaunched because the budget did
+# not stretch, the highest in priority is kept a slot, and lower-priority
+# requests are held until it goes.
 
 
-def _big_among_small(big: LaunchPriority, reserve_after_s, n_small: int = 14) -> int:
-    """How many small LOW workflows start before one that needs both CPUs."""
-    order: list[str] = []
+def _reserving_instance(reserve_after_s, **budget):
+    inst = campaign_mod._CampaignInstance.__new__(campaign_mod._CampaignInstance)
+    inst.spec = type("Spec", (), {})()
+    inst.spec.reserve_after_s = reserve_after_s
+    inst.spec.budget = CampaignBudget(
+        max_concurrent_workflows=4, max_concurrency_per_workflow=2, **budget
+    )
+    inst._no_room_since = {}
+    return inst
 
-    async def small(flow) -> None:
-        order.append("small")
-        # The first is shorter: from then on, one always ends halfway through
-        # another, and two CPUs are never free at once.
-        await asyncio.sleep(0.1 if len(order) == 1 else 0.2)
 
-    async def large(flow) -> None:
-        order.append("large")
+def _waited(inst, *requests, ago: float = 5.0):
+    """Mark each request as having gone unlaunched since `ago` seconds back."""
+    for r in requests:
+        inst._no_room_since[id(r)] = time.monotonic() - ago
 
-    class Ctl(CampaignController):
-        cycle = 0
+
+def test_no_slot_is_kept_without_the_setting() -> None:
+    inst = _reserving_instance(None)
+    reqs = [LaunchRequest.make("a", LOW), LaunchRequest.make("b", HIGH)]
+    _waited(inst, *reqs)
+    assert inst._reservation(reqs, {}, {}) is None
+
+
+def test_the_slot_goes_to_the_highest_priority_that_waited() -> None:
+    inst = _reserving_instance(1.0)
+    low, high = LaunchRequest.make("a", LOW), LaunchRequest.make("b", HIGH)
+    _waited(inst, low, high)
+    assert inst._reservation([low, high], {}, {}) is high
+
+
+def test_a_request_that_has_not_waited_long_enough_is_passed_over() -> None:
+    inst = _reserving_instance(10.0)
+    high = LaunchRequest.make("b", HIGH)
+    _waited(inst, high, ago=1.0)
+    assert inst._reservation([high], {}, {}) is None
+
+
+def test_nothing_is_kept_for_a_type_already_at_its_limit() -> None:
+    """It could not start anyway, so holding a slot would only idle the campaign."""
+    inst = _reserving_instance(1.0)
+    high, low = LaunchRequest.make("b", HIGH), LaunchRequest.make("a", LOW)
+    _waited(inst, high, low)
+    assert inst._reservation([high, low], {"b": 2}, {}) is low
+
+
+def test_a_request_that_left_the_queue_is_forgotten() -> None:
+    inst = _reserving_instance(1.0)
+    gone, stays = LaunchRequest.make("a", HIGH), LaunchRequest.make("b", LOW)
+    _waited(inst, gone, stays)
+    assert inst._reservation([stays], {}, {}) is stays
+    assert id(gone) not in inst._no_room_since
+
+
+def test_a_lower_priority_request_is_held_while_a_slot_is_kept(monkeypatch):
+    """The hold itself, not just the choice of what to hold it for.
+
+    `_reservation` picking a request is one thing; `_try` then refusing to
+    launch anything of lower priority is the part that has teeth, and it had no
+    coverage at all.  Forcing a reservation keeps this deterministic rather than
+    depending on a budget race.
+    """
+    ran: list[str] = []
+
+    async def work(flow, reporter: WorkflowReporter) -> None:
+        ran.append("w")
+        await reporter.emit(score=1.0, metrics={"cpu_hours": 0.001})
+
+    class Ask(CampaignController):
+        rounds = 0
 
         def decide(self, obs: dict) -> PolicyResult:
-            self.cycle += 1
-            if self.cycle == 1:
+            self.rounds += 1
+            if self.rounds > 40:
+                return PolicyResult(terminate=True)
+            if self.rounds == 1:
                 return PolicyResult(
-                    launch_requests=[LaunchRequest.make("small", LOW) for _ in range(n_small)]
+                    launch_requests=[LaunchRequest.make("w", LOW) for _ in range(4)]
                 )
-            return PolicyResult(
-                launch_requests=[LaunchRequest.make("large", big)] if self.cycle == 2 else []
-            )
+            return PolicyResult()
 
-    spec = CampaignSpec(
-        name="big",
-        budget=CampaignBudget(
-            capacity={"cpus": 2}, max_concurrent_workflows=2, max_concurrency_per_workflow=2
-        ),
-        controller=Ctl(),
-        workflows=[
-            WorkflowConfig(
-                name=name,
-                workflow=body,
-                launch_on_start=False,
-                spending_limit={"cpu_hours": 1.0},
-                resources={"cpus": cpus},
-                learn=False,
-            )
-            for name, body, cpus in [("small", small, 1), ("large", large, 2)]
-        ],
-        policy_interval_s=0.05,
-        idle_exit_s=0.4,
-        reserve_after_s=reserve_after_s,
+    def _spec() -> CampaignSpec:
+        return CampaignSpec(
+            name="held",
+            budget=CampaignBudget(
+                max_concurrent_workflows=2,
+                max_concurrency_per_workflow=2,
+                spending={"cpu_hours": 1.0},
+            ),
+            controller=Ask(),
+            workflows=[
+                WorkflowConfig(
+                    name="w",
+                    workflow=work,
+                    launch_on_start=False,
+                    spending_limit={"cpu_hours": 0.01},
+                    cost_rate={"cpu_hours": 1.0},
+                )
+            ],
+            policy_interval_s=0.02,
+            reserve_after_s=0.0,
+            idle_exit_s=0.5,
+        )
+
+    # A slot kept for a HIGH request no controller ever queues: every LOW
+    # request is of lower priority, so none may start.
+    keep = LaunchRequest.make("other", HIGH)
+    monkeypatch.setattr(
+        campaign_mod._CampaignInstance, "_reservation", lambda self, q, c, caps: keep
     )
-    out = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30))
-    assert out.completed == {"small": n_small, "large": 1}  # nothing is lost either way
-    return order.index("large")
+    out = asyncio.run(asyncio.wait_for(run_campaign(_spec()), timeout=30))
+    assert ran == [], "a LOW request launched while a slot was kept for a HIGH one"
+    assert out.completed.get("w", 0) == 0
 
-
-@pytest.mark.parametrize("priority", [HIGH, LaunchPriority.CRITICAL])
-def test_resources_are_kept_for_a_request_that_waited_long_enough(priority) -> None:
-    assert _big_among_small(priority, reserve_after_s=0.2) <= 8
-
-
-def test_equal_priorities_are_not_held_back() -> None:
-    assert _big_among_small(LOW, reserve_after_s=0.0) > 8
-
-
-def test_nothing_is_kept_for_a_type_at_its_limit() -> None:
-    """A held-back campaign would never get to "small"."""
-    order: list[str] = []
-
-    async def large(flow) -> None:
-        order.append("large")
-        await asyncio.sleep(0.5)
-
-    async def small(flow) -> None:
-        order.append("small")
-
-    make = LaunchRequest.make
-    requests = [make("large", HIGH), make("large", HIGH), make("small", LOW)]
-    spec = CampaignSpec(
-        name="limit",
-        budget=CampaignBudget(
-            capacity={"cpus": 3}, max_concurrent_workflows=3, max_concurrency_per_workflow=3
-        ),
-        controller=_Once(*requests),
-        workflows=[
-            WorkflowConfig(
-                name=name,
-                workflow=body,
-                launch_on_start=False,
-                max_running=1,
-                spending_limit={"cpu_hours": 1.0},
-                resources={"cpus": cpus},
-            )
-            for name, body, cpus in [("large", large, 2), ("small", small, 1)]
-        ],
-        policy_interval_s=0.05,
-        idle_exit_s=0.3,
-        reserve_after_s=0.0,
+    # Same campaign, nothing reserved: they run.
+    ran.clear()
+    monkeypatch.setattr(
+        campaign_mod._CampaignInstance, "_reservation", lambda self, q, c, caps: None
     )
-    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30))
-    assert order == ["large", "small", "large"]
+    out = asyncio.run(asyncio.wait_for(run_campaign(_spec()), timeout=30))
+    assert out.completed.get("w") == 4

@@ -32,9 +32,7 @@ def _run(block):
     ctl = FirstResult()
     spec = CampaignSpec(
         name="prog camp's",
-        budget=CampaignBudget(
-            capacity={"cpus": 8}, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1),
         controller=ctl,
         workflows=[
             WorkflowConfig(

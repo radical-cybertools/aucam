@@ -30,8 +30,6 @@ from aucam import (
 from aucam.scheduler import _json_from, _openai_chat
 from tests.engine import run_campaign
 
-CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
-
 
 async def quick(flow, reporter: WorkflowReporter) -> None:
     await asyncio.sleep(0.02)
@@ -41,9 +39,7 @@ async def quick(flow, reporter: WorkflowReporter) -> None:
 def _spec(policy, controller=None, n=12, decide_timeout_s=None):
     return CampaignSpec(
         name="ai",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1),
         controller=controller or CampaignController(launch=["a", "b"], goal_type="b", goal_n=n),
         workflows=[
             WorkflowConfig(

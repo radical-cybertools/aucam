@@ -69,9 +69,7 @@ def _run(decision: CampaignDecision):
     ctl = _StopsIt(decision)
     spec = CampaignSpec(
         name=f"stop-{decision.value.lower()}",
-        budget=CampaignBudget(
-            capacity={"cpus": 8}, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1),
         controller=ctl,
         workflows=[
             WorkflowConfig(

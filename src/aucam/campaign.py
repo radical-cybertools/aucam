@@ -252,8 +252,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._awaiting_config: dict[str, list[LaunchRequest]] = {}
         # Workflows of those types that were running, maybe still are.
         self._awaiting_resume: list[ActiveWorkflowRecord] = []
-        # Since when a queued request, by id(), has lacked free resources
-        # (CampaignSpec.reserve_after_s).
+
+        # Since when a queued request, by id(), has gone unlaunched only because
+        # its allocation did not fit what was left (CampaignSpec.reserve_after_s).
         self._no_room_since: dict[int, float] = {}
 
         # Determine which types start without waiting for a DAG dependency.
@@ -417,11 +418,6 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             )
             b["hours_to_limit"] = b["remaining"] / rate if rate > 0 else None
         view["by_type"] = self._by_type()
-        free = self._free_capacity()
-        view["capacity"] = {
-            k: {"total": float(v), "in_use": float(v) - free.get(k, 0.0), "free": free.get(k, 0.0)}
-            for k, v in self.spec.budget.capacity.items()
-        }
         return view
 
     def _by_type(self) -> dict[str, dict]:
@@ -520,11 +516,16 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     def _reservation(
         self, queued: list[LaunchRequest], counts: dict[str, int], caps: dict[str, int]
     ) -> LaunchRequest | None:
-        """The request that what is free is kept for (CampaignSpec.reserve_after_s).
+        """The request that a slot is kept for (CampaignSpec.reserve_after_s).
 
-        The highest in priority, then the longest waiting, of those that have
-        lacked free resources for that long.  While its type is at its limit it
-        could not start anyway, so nothing is kept for it.
+        The highest in priority, then the longest waiting, of those whose
+        allocation has not fitted for that long.  While its type is at its limit
+        it could not start anyway, so nothing is kept for it.
+
+        A large workflow needs a bigger spending limit than a small one, so
+        while smaller requests keep fitting and taking the slots, it can wait
+        indefinitely.  This is about AuCaM's own queue and its own budget, not
+        about what the nodes can hold -- the engine's backend decides that.
         """
         ids = {id(r) for r in queued}
         self._no_room_since = {i: t for i, t in self._no_room_since.items() if i in ids}
@@ -600,12 +601,13 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 reserved is not None
                 and PRIORITY_RANK[req.priority] > PRIORITY_RANK[reserved.priority]
             ):
-                return "held"  # what is free is kept for the reserved request
+                return "held"  # the slot is kept for the reserved request
             alloc = self._size(req)
             if alloc is None and self._active:
                 # It does not fit now, but running workflows hold their full
                 # limits and give back what they do not use: wait for them.
                 unfit.add(id(req))
+                self._no_room_since.setdefault(id(req), time.monotonic())
                 if id(req) not in self._unfit_logged:
                     self._unfit_logged.add(id(req))
                     logger.info(
@@ -641,40 +643,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                         f"budget_floor {floor_val:.4g}"
                     )
                     return "dropped"
-            # Capacity: a ceiling AuCaM keeps itself to, when one is set.  With
-            # none, the engine's backend decides what the nodes can hold, and
-            # the concurrency caps bound what AuCaM has in flight.
-            cap = self.spec.budget.capacity
-            over_total = (
-                {k: v for k, v in alloc.resources.items() if v > float(cap.get(k, 0.0))}
-                if cap
-                else {}
-            )
-            if over_total:
-                self._queue.remove_request(req)
-                self._unfit_logged.discard(id(req))
-                self._unfit_dropped += 1
-                dropped += 1
-                logger.info(
-                    f"[SCHEDULER-{self.name}] DROP {req.workflow_type}: resources {over_total} "
-                    f"exceed the campaign's capacity {cap}"
-                )
-                return "dropped"
-            free = self._free_capacity() if cap else {}
-            if cap and any(v > free.get(k, 0.0) + 1e-9 for k, v in alloc.resources.items()):
-                unfit.add(id(req))
-                self._no_room_since.setdefault(id(req), time.monotonic())
-                if id(req) not in self._unfit_logged:
-                    self._unfit_logged.add(id(req))
-                    logger.info(
-                        f"[SCHEDULER-{self.name}] WAIT {req.workflow_type}: resources "
-                        f"{alloc.resources} do not fit what is free {free}; stays queued"
-                    )
-                return "unfit"
             cost = self._held_estimate(req, alloc.spending_limit)
             short = self._allocator.shortfall(self.name, cost)
             if short is not None:
                 unfit.add(id(req))
+                self._no_room_since.setdefault(id(req), time.monotonic())
                 if id(req) not in self._unfit_logged:
                     self._unfit_logged.add(id(req))
                     key, need, left = short
@@ -1199,6 +1172,16 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
     # ── Keeping the backlog in hand ──────────────────────────────────────
 
+    @property
+    def _campaign_uses_gpus(self) -> bool:
+        """Whether any workflow type is priced in GPU hours.
+
+        Only the utilization readout needs this, to decide whether a node's GPU
+        percent is worth reporting beside its CPU percent.  It used to come from
+        the declared capacity naming gpus.
+        """
+        return any("gpu_hours" in (w.cost_rate or {}) for w in self.spec.workflows)
+
     def _update_load(self, telemetry: Any, tasks: dict | None) -> None:
         """Set how many workflows may run now from the backend's task backlog.
 
@@ -1223,7 +1206,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         b = self.spec.budget
         cap = b.max_concurrent_workflows
         nodes = getattr(telemetry, "node_resources", None) or {}
-        util_now = _node_utilization(nodes, gpus=float(b.capacity.get("gpus", 0)) > 0)
+        util_now = _node_utilization(nodes, gpus=self._campaign_uses_gpus)
         if util_now is not None:
             self._util = util_now if self._util is None else 0.5 * self._util + 0.5 * util_now
         backlog = (

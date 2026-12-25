@@ -40,9 +40,6 @@ from aucam.checkpoint import (
 )
 from tests.engine import engine, run_campaign
 
-CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
-
-
 # ── helpers ───────────────────────────────────────────────────────────────────
 
 
@@ -105,7 +102,6 @@ def test_b1_burn_in_observation() -> None:
     spec = CampaignSpec(
         name="burn_obs",
         budget=CampaignBudget(
-            capacity=CAPACITY,
             max_concurrent_workflows=1,
             max_concurrency_per_workflow=1,
             spending={"cpu_hours": 10.0},
@@ -139,9 +135,7 @@ def test_b3_learned_cost_unit() -> None:
 
     spec = CampaignSpec(
         name="lc",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1),
         controller=CampaignController(),
         workflows=[
             WorkflowConfig(
@@ -192,9 +186,7 @@ def test_campaign_idle_exit() -> None:
 
     spec = CampaignSpec(
         name="idle_exit",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=2, max_concurrency_per_workflow=2
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=2, max_concurrency_per_workflow=2),
         controller=IdleCtrl(),
         workflows=[
             WorkflowConfig(
@@ -225,9 +217,7 @@ def _idle_spec(name: str, **kw) -> CampaignSpec:
 
     return CampaignSpec(
         name=name,
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1),
         controller=OneShot(),
         workflows=[
             WorkflowConfig(
@@ -325,9 +315,8 @@ def test_dep_satisfied_restored_before_queue(tmp_path: Path) -> None:
             done = sum(self.completed.values()) >= 1
             return PolicyResult(terminate=done and not running and q.total_queued == 0)
 
-    # Write a checkpoint that has: source already done (dep_satisfied contains
-    # the source wf_id), and target queued.
-    source_wf_id = "dep_restored.source.fake000"
+    # Write a checkpoint that has: the target already unlocked by a source that
+    # succeeded before the restart, and the target queued.
     ckpt = CampaignCheckpoint(
         campaign_name="dep_restored",
         queue=[
@@ -340,7 +329,11 @@ def test_dep_satisfied_restored_before_queue(tmp_path: Path) -> None:
             )
         ],
         active=[],
-        dep_satisfied=[source_wf_id],
+        # _dep_satisfied holds the *target* type names that have been unlocked
+        # (_finishing adds dep.target), not source workflow ids.  This used to
+        # hold source_wf_id, which could never match -- and it went unnoticed
+        # because the dependency itself was being discarded too.
+        dep_satisfied=["target"],
         instances_run=1,
         completed=1,
     )
@@ -349,9 +342,7 @@ def test_dep_satisfied_restored_before_queue(tmp_path: Path) -> None:
     ctrl = DoneCtrl()
     spec = CampaignSpec(
         name="dep_restored",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=2, max_concurrency_per_workflow=2
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=2, max_concurrency_per_workflow=2),
         controller=ctrl,
         workflows=[
             WorkflowConfig(
@@ -367,10 +358,14 @@ def test_dep_satisfied_restored_before_queue(tmp_path: Path) -> None:
                 name="target",
                 workflow=quick,
                 launch_on_start=False,
-                # depends on source; satisfied by checkpoint dep_satisfied list
-                dependencies=[WorkflowDependency(source="source", target="target")],
             ),
         ],
+        # depends on source; satisfied by the checkpoint's dep_satisfied list.
+        # This used to be passed to WorkflowConfig, which has no such field and
+        # silently discarded it -- so the campaign had no dependency and the
+        # target launched because nothing blocked it, not because the checkpoint
+        # restored anything.
+        dependencies=[WorkflowDependency(source="source", target="target")],
         policy_interval_s=0.05,
         shutdown_timeout_s=5.0,
         checkpoint_dir=str(tmp_path),
@@ -398,9 +393,7 @@ def test_inner_block_uid_registered_in_wf_tags() -> None:
 
     spec = CampaignSpec(
         name="inner",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1),
         controller=CampaignController(),
         workflows=[
             WorkflowConfig(
@@ -463,9 +456,7 @@ def test_inner_block_cross_campaign_not_registered() -> None:
 
     spec = CampaignSpec(
         name="other",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1),
         controller=CampaignController(),
         workflows=[
             WorkflowConfig(
@@ -521,7 +512,6 @@ def test_live_inflight_holds_the_limit_while_it_runs() -> None:
     spec = CampaignSpec(
         name="live_prorate",
         budget=CampaignBudget(
-            capacity=CAPACITY,
             max_concurrent_workflows=1,
             max_concurrency_per_workflow=1,
             spending={"cpu_hours": 100.0},
@@ -565,7 +555,6 @@ def test_live_inflight_reported_below_the_limit_keeps_it() -> None:
     spec = CampaignSpec(
         name="live_reported",
         budget=CampaignBudget(
-            capacity=CAPACITY,
             max_concurrent_workflows=1,
             max_concurrency_per_workflow=1,
             spending={"cpu_hours": 100.0},
@@ -597,7 +586,6 @@ def _bare_instance(name: str = "fx", wf_type: str = "w") -> _CampaignInstance:
     spec = CampaignSpec(
         name=name,
         budget=CampaignBudget(
-            capacity=CAPACITY,
             max_concurrent_workflows=2,
             max_concurrency_per_workflow=2,
             spending={"cpu_hours": 100.0},
@@ -639,9 +627,7 @@ def test_task_level_workflow_without_charges_finishes() -> None:
 
     spec = CampaignSpec(
         name="tl_nocharge",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1),
         controller=Ctrl(),
         workflows=[
             WorkflowConfig(
@@ -729,9 +715,7 @@ def test_learned_cost_only_from_successful_runs() -> None:
     cfg = {"spending_limit": {"cpu_hours": 3.0}, "resources": {"cpus": 1}}
     spec = CampaignSpec(
         name="lc_rc",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=2, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=2, max_concurrency_per_workflow=1),
         controller=Ctrl(),
         workflows=[
             WorkflowConfig(name="ok", workflow=ok, launch_on_start=False, **cfg),
@@ -777,9 +761,7 @@ def _counting_instance():
 
     spec = CampaignSpec(
         name="counts",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=2, max_concurrency_per_workflow=2
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=2, max_concurrency_per_workflow=2),
         controller=CampaignController(),
         workflows=[
             WorkflowConfig(

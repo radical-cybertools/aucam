@@ -71,7 +71,6 @@ def spec(checkpoint_dir: str, controller: CampaignController) -> CampaignSpec:
     return CampaignSpec(
         name=NAME,
         budget=CampaignBudget(
-            capacity={"cpus": 8},
             max_concurrent_workflows=1,
             max_concurrency_per_workflow=1,
             spending={"cpu_hours": 100 / H},

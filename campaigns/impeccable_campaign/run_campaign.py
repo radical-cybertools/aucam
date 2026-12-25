@@ -102,7 +102,6 @@ def build_spec(name: str, ccfg: CampaignConfig, *, summary_path: str | None = No
         budget=CampaignBudget(
             max_concurrent_workflows=ccfg.budget.max_concurrent,
             max_concurrency_per_workflow=ccfg.budget.max_concurrency_per_workflow,
-            capacity=ccfg.budget.capacity,
             spending=dict(ccfg.budget.spending or {}),
         ),
         controller=ctrl,
@@ -202,7 +201,7 @@ async def _backend(engine: str):
     return await ConcurrentExecutionBackend()
 
 
-async def _derived_cost_rate(resources: dict) -> dict:
+def _derived_cost_rate(resources: dict) -> dict:
     """The charge rate AuCaM used to derive from `resources` itself.
 
     AuCaM charges a workflow that reports nothing at cost_rate x run time.  It
@@ -216,7 +215,7 @@ async def _derived_cost_rate(resources: dict) -> dict:
     return rate
 
 
-def main() -> int:
+async def main() -> int:
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--global-config")
     pre.add_argument("--campaign-config")

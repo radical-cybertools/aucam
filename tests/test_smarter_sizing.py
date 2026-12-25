@@ -22,8 +22,6 @@ from aucam import (
 )
 from tests.engine import run_campaign
 
-CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
-
 
 def _result(wf_type: str, cpu: float, rc: int = 0) -> WorkflowResult:
     return WorkflowResult(
@@ -157,9 +155,7 @@ def test_campaign_learns_resource_size_from_reports():
     ctl = Collect(5)
     spec = CampaignSpec(
         name="learnres",
-        budget=CampaignBudget(
-            capacity=CAPACITY, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1),
         controller=ctl,
         workflows=[
             WorkflowConfig(

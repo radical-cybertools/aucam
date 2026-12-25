@@ -103,9 +103,7 @@ class One(CampaignController):
 def _run(summary_path) -> CampaignOutcome:
     spec = CampaignSpec(
         name="written",
-        budget=CampaignBudget(
-            capacity={"cpus": 2}, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1),
         controller=One(),
         workflows=[
             WorkflowConfig(
@@ -150,9 +148,7 @@ def test_an_empty_path_is_rejected_when_the_spec_is_built() -> None:
     with pytest.raises(ValueError, match="summary_path"):
         CampaignSpec(
             name="c",
-            budget=CampaignBudget(
-                capacity={"cpus": 1}, max_concurrent_workflows=1, max_concurrency_per_workflow=1
-            ),
+            budget=CampaignBudget(max_concurrent_workflows=1, max_concurrency_per_workflow=1),
             controller=One(),
             workflows=[
                 WorkflowConfig(

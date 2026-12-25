@@ -699,13 +699,11 @@
   "field_order": [
    "max_concurrent_workflows",
    "max_concurrency_per_workflow",
-   "capacity",
    "spending",
    "on_limit",
    "max_waiting_tasks"
   ],
   "fields": {
-   "capacity": "<factory>",
    "max_concurrency_per_workflow": "<required>",
    "max_concurrent_workflows": "<required>",
    "max_waiting_tasks": "None",
@@ -2771,15 +2769,11 @@
    "start",
    "raised",
    "allocations",
-   "free",
-   "capacity",
    "learn"
   ],
   "fields": {
    "allocations": "<factory>",
    "by_type": "<factory>",
-   "capacity": "<factory>",
-   "free": "<factory>",
    "learn": "True",
    "learned_cost": "<required>",
    "learned_resources": "<factory>",

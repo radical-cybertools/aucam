@@ -133,7 +133,6 @@ def build_spec(
         budget=CampaignBudget(
             max_concurrent_workflows=ccfg.budget.max_concurrent,
             max_concurrency_per_workflow=ccfg.budget.max_concurrency_per_workflow,
-            capacity=ccfg.budget.capacity,
             spending=dict(ccfg.budget.spending or {}),
         ),
         controller=ctrl,
@@ -203,7 +202,7 @@ async def _backend(engine: str, task_threads: int):
     return await ConcurrentExecutionBackend(ThreadPoolExecutor(max_workers=task_threads))
 
 
-async def _derived_cost_rate(resources: dict) -> dict:
+def _derived_cost_rate(resources: dict) -> dict:
     """The charge rate AuCaM used to derive from `resources` itself.
 
     AuCaM charges a workflow that reports nothing at cost_rate x run time.  It
@@ -217,7 +216,7 @@ async def _derived_cost_rate(resources: dict) -> dict:
     return rate
 
 
-def main() -> int:
+async def main() -> int:
     # The config files first, so the other options default to *their*
     # values: with --hpc, --campaign-config or --global-config, a default
     # taken from campaign.yaml or global.yaml would override the file asked for.

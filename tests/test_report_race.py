@@ -57,9 +57,7 @@ class Runner(CampaignController):
 def test_workflow_finishing_during_get_report_does_not_end_campaign() -> None:
     spec = CampaignSpec(
         name="race",
-        budget=CampaignBudget(
-            capacity={"cpus": 8}, max_concurrent_workflows=3, max_concurrency_per_workflow=3
-        ),
+        budget=CampaignBudget(max_concurrent_workflows=3, max_concurrency_per_workflow=3),
         controller=Runner(),
         workflows=[
             WorkflowConfig(

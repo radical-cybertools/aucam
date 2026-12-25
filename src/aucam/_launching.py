@@ -211,8 +211,6 @@ class LaunchMixin:
             ),
             raised=dict(self._type_raised.get(request.workflow_type, {})) if wfc.learn else {},
             allocations=self._allocation_history(),
-            free=self._free_capacity(),
-            capacity=dict(self.spec.budget.capacity),
             learn=wfc.learn,
         )
         alloc = self._policy.size(request, ctx)
@@ -234,19 +232,6 @@ class LaunchMixin:
         return {
             w.name: w.max_running for w in self._workflows.values() if w.max_running is not None
         }
-
-    def _free_capacity(self) -> dict[str, float]:
-        """Capacity minus the resources running workflows were given (step 3).
-
-        Only meaningful while ``CampaignBudget.capacity`` is set, which is a
-        ceiling the campaign chose for itself; empty, there is nothing to be
-        free of and this returns an empty mapping.
-        """
-        free = {k: float(v) for k, v in self.spec.budget.capacity.items()}
-        for inst in self._active.values():
-            for k, v in inst.resources.items():
-                free[k] = free.get(k, 0.0) - float(v)
-        return free
 
     def _held_estimate(self, request: LaunchRequest, limit: dict[str, float]) -> dict[str, float]:
         """What a workflow is held at against the campaign while it runs.

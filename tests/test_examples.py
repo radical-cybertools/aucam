@@ -144,9 +144,14 @@ def test_hpc_campaign_overspending_workflows_are_cancelled():
 
 def test_hpc_campaign_cpu_overuse_is_no_longer_cancelled():
     """The config still asks a workflow to use twice its CPUs.  AuCaM tracks the
-    budget, not capacity, so that is the backend's business now and the campaign
-    runs to its goal."""
-    assert _hpc("campaign_overuse_cpus.yaml")["exit"] == "goals_satisfied"
+    budget, not capacity, so that is the backend's business now.
+
+    The run is no longer killed for it -- which means it runs to completion and
+    is charged for what it spends, so this campaign now tends to reach its
+    spending limit where it used to have the over-using workflow cut short.
+    Either ending is correct; being cancelled for the CPUs is not, and that is
+    what this asserts."""
+    assert _hpc("campaign_overuse_cpus.yaml")["exit"] in ("goals_satisfied", "spending_limit")
 
 
 def test_chained_workflows_run_in_the_controllers_order():
@@ -229,7 +234,10 @@ def _redis_global_config(tmp_path: Path) -> str:
     [
         ("campaign.yaml", lambda r: r["exit"] == "goals_satisfied"),
         ("campaign_overuse.yaml", lambda r: r["budget"] >= 1),
-        ("campaign_overuse_cpus.yaml", lambda r: r["exit"] == "goals_satisfied"),
+        (
+            "campaign_overuse_cpus.yaml",
+            lambda r: r["exit"] in ("goals_satisfied", "spending_limit"),
+        ),
     ],
 )
 def test_hpc_campaign_over_redis(tmp_path, config, check):

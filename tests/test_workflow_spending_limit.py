@@ -19,8 +19,6 @@ from aucam import (
 )
 from tests.engine import program, run_campaign
 
-CAPACITY = {"cpus": 1024, "gpus": 64}  # the allocation tests run on
-
 
 class LaunchOnce(CampaignController):
     """Launch the given requests once; stop when all of them have finished.
@@ -55,7 +53,6 @@ def _run(workflows, requests, spending=None):
     spec = CampaignSpec(
         name="limits",
         budget=CampaignBudget(
-            capacity=CAPACITY,
             max_concurrent_workflows=4,
             max_concurrency_per_workflow=4,
             spending=spending or {},
