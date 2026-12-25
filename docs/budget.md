@@ -154,6 +154,6 @@ After the campaign, spending is in `CampaignOutcome.spent` and
 | `[SPEND] wf_done … method=…` | What a finished workflow was charged, and how it was measured |
 | `[SPEND] campaign=… budget_used=…%` | The campaign so far, every policy cycle |
 | `[SCHEDULER-…] WAIT <type>` | A request does not fit yet, and waits |
-| `[SCHEDULER-…] DROP <type>` | A request can no longer fit, or would get less than its `budget_floor` |
+| `[SCHEDULER-…] DROP <type>` | A request does not fit, or would get less than its `budget_floor` |
 | `[WORKFLOW-…] spending limit exceeded` | AuCaM cancels a workflow past its own spending limit |
 | `[SCHEDULER-…] campaign spending limit exceeded` | AuCaM cancels the running workflows |
