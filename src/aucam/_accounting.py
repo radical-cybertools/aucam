@@ -407,10 +407,15 @@ class AccountingMixin:
     ) -> dict[str, float]:
         """A running workflow's spending so far, per dimension of its limit (or ``keys``).
 
-        Best source first, as when it is charged: per-task charges from AsyncFlow
+        Best source first, the same order as when it is charged: the running
+        totals the workflow reports, then per-task charges from AsyncFlow
         telemetry (finished tasks plus the elapsed share of running ones), then
-        the running totals the workflow reports, then the resources it holds ×
-        elapsed time (CPU / GPU hours).  A dimension with no source is absent.
+        the resources it holds × elapsed time (CPU / GPU hours).  A dimension
+        with no source is absent.
+
+        The workflow's own figure comes first because it knows what it spent,
+        and because a workflow must not be cancelled on one source and charged
+        on another.
         """
         out: dict[str, float] = {}
         task_level = inst.wf_id in self._task_level
@@ -430,11 +435,11 @@ class AccountingMixin:
         metrics = inst.last_report.metrics if inst.last_report is not None else None
         metrics = metrics or {}
         for key in inst.spending_limit if keys is None else keys:
-            if task_level and key in ("cpu_hours", "gpu_hours"):
-                out[key] = charged.get(key, 0.0) + live.get(key, 0.0)
-            elif (amount := _reported_amount(metrics.get(key))) is not None:
+            if (amount := _reported_amount(metrics.get(key))) is not None:
                 inst.reported_spend[key] = amount
                 out[key] = amount
+            elif task_level and key in ("cpu_hours", "gpu_hours"):
+                out[key] = charged.get(key, 0.0) + live.get(key, 0.0)
             elif key in inst.charge_rate:
                 # No usable amount in the latest report: the resources it holds
                 # x the time it has run, as for a workflow that reports nothing.

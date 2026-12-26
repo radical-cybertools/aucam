@@ -7,7 +7,6 @@ total**.
 CampaignBudget(
     max_concurrent_workflows=4,
     max_concurrency_per_workflow=2,  # per type; WorkflowConfig.max_running overrides it
-    capacity={"cpus": 64, "gpus": 4},  # the allocation's resources (required)
     spending={"cpu_hours": 100.0, "llm_tokens": 2e6},  # in total (optional)
 )
 ```
@@ -16,45 +15,51 @@ CampaignBudget(
 workflow type instead: `WorkflowConfig.max_wall_time_s`, how long one workflow
 may run, and `WorkflowConfig.max_running`, how many may run at once.
 
-Each workflow also gets its own spending limit and resources when it starts; see
+Each workflow also gets its own spending limit when it starts; see
 [how much each workflow gets](scheduling.md#how-much-each-workflow-gets).
+
+The engine's backend places the tasks and decides what its nodes can take. What
+a campaign bounds is how much work it has in flight, with
+`max_concurrent_workflows` and `max_waiting_tasks`.
 
 ## How spending is measured
 
 !!! warning "Report what your workflows spend"
 
     A workflow that reports its own `cpu_hours` / `gpu_hours` is charged exactly
-    that. A workflow that reports nothing is charged its type's declared
-    `cost_rate` × its run time, which counts every second from its start whether
-    it was computing or waiting. **If you want accurate numbers, have your
-    workflows report their spending.** A type that declares no `cost_rate` and
-    whose workflows report nothing cannot be charged at all, and AuCaM sets it
-    aside rather than run it against a budget it cannot track. Charging from task telemetry instead needs the engine to put
-    each task's requested resources on its task events, and **no AsyncFlow backend
-    does today**. Telemetry under `DragonNativeExecutionBackend` reports more than
-    the others, so that is where the capability would appear first, but do not
-    assume it until you have seen it. AuCaM says so once in the log when an engine
-    tags its task events but omits their resources.
+    that. One that reports nothing is charged its declared rate × its run time,
+    counted from its start whether it was computing or waiting. **If you want
+    accurate numbers, have your workflows report their spending.**
+
+    A type that declares neither `resources` nor `cost_rate`, and reports
+    nothing, cannot be charged at all, and AuCaM
+    [sets it aside](running.md#when-a-type-is-set-aside).
 
 To charge a workflow, AuCaM uses the first source it has, in this order:
 
 | Source | What is charged | Needs |
 |---|---|---|
 | **Reports** | The totals in the workflow's last report | The workflow reports `cpu_hours` / `gpu_hours` |
-| **Task telemetry** | Each task's requested resources × its duration | Telemetry on, **and** an engine that emits per-task resources |
-| **Declared rate × time** | `cost_rate` × its run time | `cost_rate`, or the older `resources` |
-| **Nothing** | — the type is set aside | — |
+| **Declared rate × time** | the rate × its run time | `resources`, or a `cost_rate` that overrides it |
+| **Nothing** | nothing: the type is [set aside](running.md#when-a-type-is-set-aside) | — |
 
-The workflow's own figure comes first because it knows what it spent, and
-because on most engines it is the only exact source there is. Telemetry is still
-worth turning on for what it does do: task counts, which keep AuCaM from
-outrunning the backend's queue; node utilization, which it reports to your
-controller; and accurate run times when a block's first task waits in a queue.
+The workflow's own figure comes first because it knows what it spent. Failing
+that, the rate comes from `resources` — the allocation the workflow was given —
+at one unit per hour, or from `cost_rate` where a dimension is weighted or is
+not hardware at all. Charging a declared allocation for the time it is held is
+how batch schedulers bill: a reserved core is unavailable to everyone else
+whether the workflow uses it or not, and the cost is knowable before the run.
 
-When both a report and task telemetry exist and they disagree by more than 20 %,
-AuCaM logs it. The outcome shows the reported figure while the campaign was
-charged the measured one, so the two will not add up: the workflow is
-misreporting, and that is for its author to fix.
+The rate is a declaration, not a measurement. AuCaM never corrects it, which is
+why a campaign that needs accurate spending has its workflows report their own.
+Each run is told the rate it will be charged at, in `context["cost_rate"]` and
+`CM_COST_RATE_<DIM>`, so a workflow that does not report can still tell what a
+step will cost it.
+
+Telemetry is worth turning on for what it does do: task counts, which keep
+AuCaM from outrunning the backend's queue; node utilization, which it reports
+to your controller; and accurate run times when a block's first task waits in a
+queue. It does not carry what a task consumed, so it takes no part in charging.
 
 - **Reports** must say what the workflow has spent since it started, because
   AuCaM charges the last one and does not add them up. A workflow that uses 100
@@ -65,10 +70,15 @@ misreporting, and that is for its author to fix.
   a workflow of that type runs. It is a fallback and nothing more. AuCaM takes it
   as given and never learns, averages or corrects it, so a wrong figure stays
   wrong for the whole campaign — which is the reason to report instead.
-- **`resources`** is the older spelling of the same idea, and is used only when
-  there is no `cost_rate`: `resources={"cpus": 32}` means 32 CPU-hours an hour. It
-  can only ever express CPU- and GPU-hours, so a campaign budgeted in anything
-  else (node hours, `llm_tokens`) needs `cost_rate`.
+- **`resources`** charges in the same way when a type declares no `cost_rate`:
+  `resources={"cpus": 32}` means 32 CPU-hours an hour. It reaches only CPU- and
+  GPU-hours, so a campaign budgeted in anything else (node hours, `llm_tokens`)
+  needs `cost_rate`.
+- The two differ in one way that matters. `cost_rate` is read from the type and
+  used as written. `resources` is an amount AuCaM sizes, so with `learn=True` it
+  rises towards the peak use the type has shown, and the rate charged to an
+  unmeasured run rises with it. A campaign that wants a fixed, predictable
+  fallback should declare `cost_rate`, or set `learn=False`.
 - A dimension that nothing reports and no rate covers is never charged.
 - For **declared rate × time**, run time counts from the start of the workflow, even if
   its first task then waits for free CPUs or GPUs. If that can happen, set
@@ -76,6 +86,28 @@ misreporting, and that is for its author to fix.
   (seen in telemetry) or the first report, whichever comes first, and cancels a
   workflow that waits longer. Without telemetry, send a report as soon as the work
   starts.
+
+### Who sets the rate
+
+A type's rate is fixed when the type enters the campaign, and nothing changes it
+afterwards. It comes from the type's `cost_rate`, or from its `resources` where
+that is empty. A controller that
+[adds a type mid-run](controller.md#adding-workflow-types) names the rate in the
+`WorkflowConfig` it passes, and a type already in the campaign keeps the rate it
+has.
+
+Neither a controller nor a scheduling policy can change it. `LaunchRequest` and
+`Allocation` carry a spending limit and resources, and no rate: a controller
+decides how much a workflow may spend and what hardware it holds, while what an
+hour costs stays where the campaign declared it. A controller able to lower the
+rate could keep a campaign inside its budget by charging it less, and the
+campaign's total would not match what the facility bills.
+
+| | Declared `cost_rate` | Derived from `resources` |
+|---|---|---|
+| Charged for each hour of run time | the figure as written | the CPUs and GPUs it holds |
+| When learning raises `resources` | unchanged | rises with them |
+| Fits | billing by the node, weighted cores, a dimension that is not hardware | billing by the core |
 
 ## How limits are enforced
 
@@ -89,12 +121,8 @@ with a limit of 10 can start, one with a limit of 20 has to wait.
 AuCaM cancels a workflow that has spent more than its limit. Its result then
 has `over_budget=True`.
 
-A workflow that uses more CPUs or GPUs at once than it was given is **not**
-cancelled: the engine's backend places tasks and decides what its nodes can
-hold, and AuCaM tracks the budget.
-
 Your controller receives the result in
-[`on_complete()`](controller.md#your-own-logic) and can use these flags, for
+[`on_complete()`](controller.md#your-own-logic) and can use that flag, for
 example for logging or to decide what to launch next.
 
 ![Per-workflow spending limit](figures/aucam_run_limit.png)
@@ -135,7 +163,6 @@ stands:
 | Key | Content |
 |---|---|
 | `limits`, `spent`, `in_flight` | The limit, what is spent, and what is set aside for running workflows |
-| `capacity` | `total`, `in_use` and `free`, per resource |
 | `burn` | How fast the budget is used: `remaining`, `fraction_left`, `rate_per_hour`, `hours_to_limit`, and `projected`, the spending if everything queued runs too |
 | `by_type` | Per type: counts, `spent`, `avg_cost`, `cost_per_completed`, `mean_score` |
 
@@ -149,6 +176,6 @@ After the campaign, spending is in `CampaignOutcome.spent` and
 | `[SPEND] wf_done … method=…` | What a finished workflow was charged, and how it was measured |
 | `[SPEND] campaign=… budget_used=…%` | The campaign so far, every policy cycle |
 | `[SCHEDULER-…] WAIT <type>` | A request does not fit yet, and waits |
-| `[SCHEDULER-…] DROP <type>` | A request can no longer fit, or would get less than its `budget_floor` |
+| `[SCHEDULER-…] DROP <type>` | A request does not fit, or would get less than its `budget_floor` |
 | `[WORKFLOW-…] spending limit exceeded` | AuCaM cancels a workflow past its own spending limit |
 | `[SCHEDULER-…] campaign spending limit exceeded` | AuCaM cancels the running workflows |

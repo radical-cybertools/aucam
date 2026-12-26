@@ -42,23 +42,26 @@ The controller can give each request a priority, for example
 - A policy of your own, or a `rule_fn` for `ADRSchedulingPolicy`, gets the requests in
   this order, but may choose any of them.
 
-### Large workflows among small ones
+### Keeping a slot for a request that is waiting on budget
 
-A request with a high priority is tried first, but it can start only when its
-resources are free at the same time. While it waits, smaller workflows that fit take
-what is free, so a steady stream of small `LOW` work can keep a large `HIGH` request
-waiting. `CRITICAL` does not change that.
+A request with a high priority is tried first, but it can start only when the
+budget stretches to what it is given. While it waits, cheaper workflows that do
+fit keep taking the slots, so a steady stream of small `LOW` work can keep a
+`HIGH` request waiting. `CRITICAL` does not change that.
 
-Set `CampaignSpec.reserve_after_s` to stop it. Once a request has waited that many
-seconds for resources, AuCaM starts nothing of a **lower** priority until it fits:
+Set `CampaignSpec.reserve_after_s` to stop it. Once a request has gone unlaunched
+for that many seconds only because the budget did not stretch, AuCaM starts
+nothing of a **lower** priority until it fits:
 
 ```python
 CampaignSpec(..., reserve_after_s=600)
 ```
 
-Some resources are then unused while the running workflows finish. It is off by
-default. Give the large request a higher priority than the small ones: requests of the
-same priority are not held back.
+It then waits for a running workflow to finish and release the budget it was
+holding. Until it starts, the campaign runs below its concurrency limit: that is
+the cost of the setting, and why it is off by default. Requests of the same
+priority are not held back, so give the waiting one a higher priority than the
+others.
 
 ## The bandit
 
@@ -101,13 +104,16 @@ So, per dimension, the first of these that applies:
       with `FINISH` are left out, because they stopped early;
     - resources: the most CPUs and GPUs each one's tasks requested at once,
       averaged over those workflows, **+ 25 %** and rounded up;
-3. after a workflow of the type was cancelled at its limit, that limit
-   **+ 25 %**;
+3. after a workflow of the type was cancelled for spending past its limit, that
+   limit **+ 25 %** (spending limits only);
 4. the type's starting value (`WorkflowConfig.spending_limit`, `resources`).
 
 `cost_rate` is not part of this: it is not an amount a workflow is given, but the
 rate AuCaM charges a workflow that reports nothing (see
-[how spending is measured](budget.md#how-spending-is-measured)).
+[how spending is measured](budget.md#how-spending-is-measured)). Neither a
+controller nor a policy sets it — a `LaunchRequest` and an `Allocation` carry a
+spending limit and resources, and no rate (see
+[who sets the rate](budget.md#who-sets-the-rate)).
 
 Set `exact=True` on a launch request to use the spending limit it names as
 given, for a run that is deliberately larger or smaller than its type usually is
@@ -142,11 +148,10 @@ Use [`LLMSchedulingPolicy`](api/aucam/scheduler.md) for language models, and
 ## Keeping the backlog in hand
 
 With telemetry on, AuCaM adjusts how many workflows may run at once from the
-backend's task backlog. This is not about how busy the nodes are — the engine's
-backend places tasks and decides what its nodes can hold. It is about AuCaM not
-handing the backend more work than the allocation can work through: tasks piling
-up unstarted means more workflows have been launched than can make progress, and
-launching more would only lengthen the queue.
+backend's task backlog. The signal is the queue itself: tasks piling up unstarted
+mean more workflows have been launched than the allocation can work through, and
+launching more would only lengthen it. The backend places the tasks and decides
+what its nodes can hold.
 
 It starts at `max_concurrent_workflows` and, every policy cycle:
 
@@ -159,8 +164,8 @@ It starts at `max_concurrent_workflows` and, every policy cycle:
 
 Running workflows are never stopped; fewer just start. Without telemetry there
 are no task counts, nothing adjusts, and `max_concurrent_workflows` alone
-applies. Node utilization is still reported to your controller in
-`obs["load"]["utilization"]`; AuCaM no longer launches by it.
+applies. Node utilization is reported to your controller in
+`obs["load"]["utilization"]`.
 
 ## Writing your own policy
 

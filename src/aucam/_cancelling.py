@@ -156,9 +156,8 @@ class CancelMixin:
         live_reports: dict,
         now: float,
     ) -> None:
-        """Inject CANCEL decisions for stale reporters, wall-time overruns, runs
-        that spent past their own spending limit, and runs using more resources
-        at once than they were given.
+        """Inject CANCEL decisions for stale reporters, wall-time overruns and
+        runs that spent past their own spending limit.
 
         Runs after the controller decides so the controller still sees the
         workflows in the observation.  Auto-cancels never override an existing

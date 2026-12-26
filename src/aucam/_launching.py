@@ -13,6 +13,7 @@ from typing import Any
 
 from . import _asyncflow
 from ._campaign_support import (
+    _charge_rate,
     _wants_context,
     _wants_reporter,
     _WorkflowInstance,
@@ -39,6 +40,7 @@ class LaunchMixin:
         context: dict | None = None,
         spending_limit: dict[str, float] | None = None,
         resources: dict[str, float] | None = None,
+        charge_rate: dict[str, float] | None = None,
     ) -> asyncio.Future:
         # Every workflow runs as one AsyncFlow block: the block is CM's unit of
         # launch, cancellation (cancelling it cancels every task inside) and
@@ -64,7 +66,13 @@ class LaunchMixin:
                 ctx["spending_limit"] = dict(spending_limit)
             if resources:
                 ctx["resources"] = dict(resources)
-            ctx["cm_env"] = self._cm_env(wf_id, spending_limit, resources)
+            # The rate AuCaM will actually charge this run by, declared or
+            # derived from its resources.  A workflow that limits or reports
+            # its own spending must use the same number, or it stops at a
+            # different point than AuCaM charges it to.
+            if charge_rate:
+                ctx["cost_rate"] = dict(charge_rate)
+            ctx["cm_env"] = self._cm_env(wf_id, spending_limit, resources, charge_rate)
             call_kwargs["context"] = ctx
 
         async def _body(**kw):
@@ -79,6 +87,7 @@ class LaunchMixin:
         wf_id: str,
         spending_limit: dict[str, float] | None = None,
         resources: dict[str, float] | None = None,
+        charge_rate: dict[str, float] | None = None,
     ) -> dict[str, str]:
         """The variables a program needs to report as this workflow (aucam-report).
 
@@ -92,6 +101,9 @@ class LaunchMixin:
         # The resources it may use at once, one variable per key.
         for k, v in (resources or {}).items():
             env[f"CM_RESOURCES_{env_name_part(k)}"] = repr(float(v))
+        # The rate it is charged at, one variable per budget dimension.
+        for k, v in (charge_rate or {}).items():
+            env[f"CM_COST_RATE_{env_name_part(k)}"] = repr(float(v))
         ep = self.spec.data_backend.endpoint() if self.spec.data_backend is not None else None
         if ep is not None:
             env["CM_DATA_ENDPOINT"] = ep
@@ -256,7 +268,8 @@ class LaunchMixin:
         )
 
         self._wf_tags[wf_id] = wf_id
-        future = self._make_future(wfc, wf_id, request.context, limit, resources)
+        charge_rate = _charge_rate(resources, wfc.cost_rate)
+        future = self._make_future(wfc, wf_id, request.context, limit, resources, charge_rate)
         inst = _WorkflowInstance(
             wf_id=wf_id,
             workflow_type=request.workflow_type,

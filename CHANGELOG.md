@@ -37,14 +37,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `enable_telemetry=True` starts one only when the engine has none, stopping
   afterwards only what it started itself. It used to start one unconditionally,
   which replaced any the driver had started and left it running but detached.
-- `CampaignBudget.overcommit` defaults to 1.25, so load-aware launching can give
-  out a quarter more than the capacity while the nodes are under
-  `target_utilization`. A workflow holds what it was given for its whole run
-  while its tasks hold the nodes for part of it, so at 1.0 the resource check
-  kept nodes idle. Set `overcommit=1.0` to keep the old behaviour.
 - A campaign running without engine telemetry says so once at the start, naming
-  what is inactive: load-aware launching, overcommit, and resource sizing from
-  anything but `cpus_in_use` / `gpus_in_use` reports.
+  what is inactive: `max_waiting_tasks`, which needs task counts, and resource
+  sizing from anything but `cpus_in_use` / `gpus_in_use` reports.
 - `RankingSchedulingPolicy` says once, after `max_age_cycles`, when no ranking
   has ever been set. It is a base class in practice -- a subclass fills the
   ranking in `refresh()` -- so used directly, or with a subclass whose model or
@@ -56,34 +51,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   was meant to be allowed. It used to be used exactly as given, which switched
   learning off for a type for as long as the controller kept setting one. Set
   `LaunchRequest.exact=True` for the old behaviour. `resources` are unchanged.
-- Spending is charged from the first source available, in this order: what the
-  workflow reported, then task telemetry, then its resources x run time. The
-  workflow's own figure used to come second. It knows what it spent, and on most
-  engines it is the only exact source there is: charging from task events needs
-  the engine to put each task's requested resources on them, which AsyncFlow does
-  not do today. Telemetry stays worth turning on for node utilization, task
-  counts and accurate run times.
-- When a workflow reports its spending and its tasks were also measured, its own
-  figure is what the outcome and the learned cost use, while the campaign total
-  keeps what the task events charged. The two disagreeing means the workflow is
-  misreporting, and it is logged rather than reconciled.
-- **Breaking:** `CampaignBudget.capacity` is optional. AuCaM tracks the budget;
-  the engine's backend tracks capacity. Dragon places tasks with a real view of
-  its nodes and will not oversubscribe them, and the concurrent backend runs on a
-  pool sized from the machine, so AuCaM comparing declared CPUs against a
-  declared total was a second, coarser gate in front of a scheduler that knows
-  more. It is now a ceiling a campaign may keep itself to -- for sharing an
-  allocation, or deliberately holding back -- rather than a description of the
-  machine every campaign had to supply. Set, the admission check behaves exactly
-  as before. Unset, there is none: the backend decides what its nodes can hold,
-  and `max_concurrent_workflows` and `max_waiting_tasks` bound what AuCaM has in
-  flight. Per-type `resources` are untouched and still charge a workflow that
-  reports nothing.
-- `WorkflowConfig.resources` is no longer required. A type that declares neither
-  it nor `cost_rate` is warned about when the spec is built, naming the budget
-  dimensions the campaign limits.
-- A workflow type that completes a run AuCaM cannot charge -- nothing reported,
-  no task telemetry, and no declared rate -- is now set aside, as a structurally
+- Spending is charged from the first source available: what the workflow
+  reported, then its declared rate x run time. The workflow's own figure used to
+  come second. It knows what it spent, and it is the only exact source there is:
+  charging from task events would need the engine to put each task's resources
+  on them, and nothing in the stack does -- rhapsody's task events carry
+  identity, timestamps and duration, and its node sampling carries no task id.
+  Telemetry stays worth turning on for node utilization, task counts and
+  accurate run times.
+- `WorkflowConfig.resources` is no longer required, though it stays the usual
+  way to say what a workflow is given and what it is charged by. A type that
+  declares neither it nor `cost_rate` is warned about when the spec is built,
+  naming the budget dimensions the campaign limits.
+- A workflow type that completes a run AuCaM cannot charge -- nothing reported
+  and no declared rate -- is now set aside, as a structurally
   failing type already was. The budget is the one thing a campaign enforces, and
   such runs would otherwise go on against a limit that never moves while the
   final spend quietly left them out. One completion is enough; a cancelled or
@@ -98,8 +79,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the backend more work than the allocation can work through, and how much work
   AuCaM has in flight is AuCaM's own business. Without telemetry there are no
   task counts and `max_concurrent_workflows` alone applies, as before.
-- `docs/reference.md` gave `overcommit` as 1.0 where the default had become 1.25;
-  the row is gone with the field.
 - `CampaignSpec` and `WorkflowConfig` reject unknown fields (`extra="forbid"`)
   instead of silently discarding them. Pydantic's default meant a typo or a
   renamed setting -- `policy=` for `scheduling_policy=`, `reserve_after=` for
@@ -114,7 +93,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   program from a block, as a `@flow.executable_task`; see "Running a program" in
   the documentation. The variables that AuCaM set for the program are in
   `context["cm_env"]`, except `CM_CTX_<KEY>`: pass what the program needs from
-  `context` yourself. `resources` is now always required.
+  `context` yourself.
 - **Breaking:** over-use cancellation. AuCaM no longer cancels a workflow for
   using more CPUs or GPUs at once than it was given. Dragon places tasks with a
   real view of its nodes and will not oversubscribe them, and the concurrent
@@ -124,6 +103,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   still cancels a workflow that spends past its own limit.
   `WorkflowResult.over_resources`, `CampaignOutcome.resource_cancels` and the
   `resource_cancels` property are removed with it.
+- **Breaking:** `CampaignBudget.capacity`. AuCaM tracks the budget; the engine's
+  backend tracks capacity. Dragon places tasks with a real view of its nodes and
+  will not oversubscribe them, and the concurrent backend runs on a pool sized
+  from the machine, so AuCaM comparing declared CPUs against a declared total
+  was a second, coarser gate in front of a scheduler that knows more. Passing it
+  now raises `TypeError`; drop the argument. The backend decides what its nodes
+  can hold, and `max_concurrent_workflows` and `max_waiting_tasks` bound what
+  AuCaM has in flight. Per-type `resources` are untouched.
 - **Breaking:** `CampaignBudget.target_utilization` and
   `CampaignBudget.overcommit`. Both inferred free capacity from a utilization
   average across nodes, which is what the backend measures directly. Passing
@@ -170,22 +157,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   of running to its budget.
 - `LaunchRequest.exact`: use the spending limit this request names as given,
   with no learning applied to it.
-- AuCaM says once when an engine tags its task events but omits their resources,
-  so spending cannot be measured from them. It was silent, and an operator who
-  turned telemetry on for measured figures had no way to learn they were not
-  getting them.
-- A workflow whose reported spending disagrees with what its tasks measured by
-  more than 20 % is logged. Both sources exist only on an engine that emits
-  per-task resources; the outcome shows the reported figure and the campaign is
-  charged the measured one, so the two will not add up.
-- `WorkflowConfig.cost_rate`: what a workflow of this type costs per hour of run
-  time, in the campaign's own budget dimensions, e.g. `{"cpu_hours": 32.0}`. This
-  is AuCaM's last resort for charging -- used only when the workflow reported
-  nothing and task telemetry gave nothing -- and it is a declaration, not a
-  measurement: AuCaM takes it as given and never learns, averages or corrects it.
-  It replaces `resources` as the proration input, and unlike `resources` it can
-  express any dimension the campaign budgets, not just CPU- and GPU-hours.
-  `resources` keeps working unchanged wherever `cost_rate` is absent.
+- `WorkflowConfig.cost_rate`: overrides the rate a workflow of this type is
+  charged at when it reports nothing, in the campaign's own budget dimensions,
+  e.g. `{"cpu_hours": 32.0}`. Without it the rate comes from `resources` -- the
+  allocation the workflow is given -- at one unit per hour, which is unchanged.
+  Declare it where a dimension is weighted rather than counted one for one, or
+  is not hardware at all. Either way it is a declaration, not a measurement:
+  AuCaM takes it as given and never learns, averages or corrects it.
+- Each run is told the rate it will be charged at, in `context["cost_rate"]`
+  and `CM_COST_RATE_<DIM>`, so a workflow that does not report its own spending
+  can tell what a step will cost it without re-deriving the rate.
 
 ### Fixed
 
@@ -218,6 +199,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   times out, as the scheduling policy's already was: an agentic controller's
   tokens are spent whether or not its decision came back.
 - `docs/reference.md` still described `CampaignBudget.capacity` as required.
+- A campaign whose workflow types ask for GPUs through `resources` rather than
+  `cost_rate` is recognised as a GPU campaign again, so `obs["load"]
+  ["utilization"]` reports each node's GPU percent beside its CPU percent. The
+  check read `cost_rate` alone, and no campaign declares one.
 - `WorkflowQueue.remove_by_type` (and so `PolicyResult.cancel_queued`) evicted
   almost the whole queue when given a negative count: it sliced as
   `targets[:count]`, so `-1` meant "all but the last" and removed 4 of 5 queued

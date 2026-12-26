@@ -62,10 +62,11 @@ _NUMERIC_METRICS = (
     "gpu_seconds",
     "cpu_hours",
     "gpu_hours",
-    # AuCaM reads these to cancel a workflow using more than it was given.
-    # _in_use() already ignores a bad value, but silently: without cleaning
-    # them here, a workflow reporting cpus_in_use="two" simply stops being
-    # checked, with nothing in the log to say so.
+    # AuCaM reads these to learn a type's peak resource use, which raises
+    # what later workflows of that type are given (learn=False keeps it
+    # fixed).  _in_use() already ignores a bad value, but silently: without
+    # cleaning them here, a workflow reporting cpus_in_use="two" simply stops
+    # being counted, with nothing in the log to say so.
     "cpus_in_use",
     "gpus_in_use",
 )

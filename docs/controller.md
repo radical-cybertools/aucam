@@ -63,7 +63,7 @@ class BestScore(CampaignController):
 | `live_reports` | Latest report of each running workflow, by workflow id |
 | `wf_types` | Workflow id → workflow type |
 | `running`, `queue_snapshot` | Running and queued counts per type |
-| `budget` | Limits, spending, burn rate, capacity and per-type results ([Budgets](budget.md#what-the-controller-sees)) |
+| `budget` | Limits, spending, burn rate and per-type results ([Budgets](budget.md#what-the-controller-sees)) |
 | `wf_spend` | Each running workflow's spending so far |
 | `learned_cost`, `allocations` | What AuCaM has learned per type, and what each finished workflow got and achieved |
 | `telemetry`, `tasks`, `load` | Node readings, task counts and [load](scheduling.md#keeping-the-backlog-in-hand) |

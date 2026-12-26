@@ -27,7 +27,7 @@ when a sim reaches a score of 0.99.
 | Option | What changes |
 |---|---|
 | `--overspend` | `precise_sim` ignores its spending limit; AuCaM cancels it |
-| `--overcpu` | `precise_sim` uses twice its CPUs; AuCaM cancels it, and gives the next one 25 % more |
+| `--overcpu` | `precise_sim` uses twice its CPUs; AuCaM tolerates that and charges it as usual |
 | `--missing-backend` | The engine has no `local` backend; AuCaM refuses the campaign before anything starts |
 | `--refine` | A sim with a good score makes the controller add a new workflow type, which continues from that score |
 | `--bad-reports` | `fast_sim` reports malformed fields; AuCaM drops them with a `[REPORT]` warning |

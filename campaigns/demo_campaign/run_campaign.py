@@ -17,8 +17,9 @@ Capabilities shown:
   Self-reported budget Workflows report cpu_hours in emit() for accurate charging
   Per-workflow limits  Each workflow gets a spending_limit and resources from AuCaM
                        (context["spending_limit"], context["resources"]) and stays within
-                       them; --overspend makes precise_sim ignore its spending limit and
-                       --overcpu makes it use twice its CPUs, and AuCaM cancels it
+                       them; --overspend makes precise_sim ignore its spending limit, which
+                       AuCaM cancels it for; --overcpu makes it use twice its CPUs, which
+                       AuCaM tolerates and charges as usual
   Named backends       The engine has two: sims run on "compute", analyses on "local".
                        --missing-backend leaves "local" out, and AuCaM refuses to start
   Workflows added      --refine: a good sim makes the controller add a new workflow type,
@@ -38,7 +39,7 @@ Usage:
   python run_campaign.py --policy custom    # custom SchedulingPolicy subclass
   python run_campaign.py -v                 # verbose: every launch and cycle
   python run_campaign.py --overspend        # precise_sim ignores its budget → cancelled
-  python run_campaign.py --overcpu          # precise_sim uses 2× its CPUs → cancelled
+  python run_campaign.py --overcpu          # precise_sim uses 2× its CPUs → tolerated
   python run_campaign.py --missing-backend  # the engine lacks a backend → refused
   python run_campaign.py --refine           # the controller adds workflow types as it runs
 """
@@ -281,7 +282,6 @@ def refine_config(name: str, start: float) -> WorkflowConfig:
         cancel_grace_s=2.0,
         spending_limit={"cpu_hours": round(1.25 * REFINE_STEPS * REFINE_STEP_CPU_H, 6)},
         resources={"cpus": 1},
-        cost_rate={"cpu_hours": 1},
     )
 
 
@@ -417,7 +417,12 @@ class ShowcaseController(CampaignController):
         sims_done = sum(self.completed.get(t, 0) for t in ("fast_sim", "precise_sim"))
         sims_cancelled = sum(self.cancelled.get(t, 0) for t in ("fast_sim", "precise_sim"))
         return {
-            "best_score": self._best,
+            # Only runs that completed: a cancelled workflow reports its score
+            # before it is cancelled, so AuCaM's goal can be met by a score
+            # that never appears here.  --overspend shows it: every
+            # precise_sim is cancelled at its limit, the goal is reached from
+            # what they reported, and this stays at the best fast_sim.
+            "best_completed_score": self._best,
             "analyses_done": self.completed.get("analysis", 0),
             "types_added": self._n_added,
             "sims_done": sims_done,
@@ -481,7 +486,6 @@ def build_spec(
                 cancel_grace_s=2.0,  # it stops on CANCEL; AuCaM waits up to 2 s
                 spending_limit={"cpu_hours": round(9 * FAST_STEP_CPU_H, 6)},
                 resources={"cpus": 1},
-                cost_rate={"cpu_hours": 1},
             ),
             WorkflowConfig(
                 name="precise_sim",
@@ -499,7 +503,6 @@ def build_spec(
                 cancel_grace_s=2.0,
                 spending_limit={"cpu_hours": round(12.5 * PRECISE_STEP_CPU_H, 6)},
                 resources={"cpus": 2},
-                cost_rate={"cpu_hours": 2},
             ),
             WorkflowConfig(
                 name="analysis",
@@ -508,7 +511,6 @@ def build_spec(
                 launch_on_start=False,  # only triggered by dependency below
                 spending_limit={"cpu_hours": 2 * ANALYSIS_CPU_H},
                 resources={"cpus": 1},
-                cost_rate={"cpu_hours": 1},
             ),
         ],
         dependencies=[
@@ -572,7 +574,7 @@ async def run(args: argparse.Namespace) -> None:
     logging.info(
         "done (%s) — best=%.3f  analyses=%d  cancel_rate=%.0f%%",
         outcome.exit_reason,
-        s.get("best_score") or 0.0,
+        s.get("best_completed_score") or 0.0,
         s.get("analyses_done") or 0,
         (s.get("cancel_rate") or 0.0) * 100,
     )
