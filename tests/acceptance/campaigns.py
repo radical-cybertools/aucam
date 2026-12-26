@@ -42,15 +42,37 @@ class Campaign:
     needs: tuple[str, ...] = ()
     #: it has no build_spec() of the usual shape
     no_build_spec: bool = False
+    #: policy names its own scheduler.make_policy() accepts.  Most campaigns
+    #: default to AuCaM's bandit in their spec, so a policy they wrote is
+    #: reached only through this factory -- and so is tested only through it.
+    policies: tuple[str, ...] = ()
+    #: extra keyword arguments make_policy() needs
+    policy_kwargs: dict = field(default_factory=dict)
+    #: its workflow type names, for a campaign whose spec cannot be built here.
+    #: A policy that treats its own types specially is only exercised when the
+    #: requests carry the names it looks for.
+    type_names: tuple[str, ...] = ()
     notes: str = ""
 
 
 ALL: tuple[Campaign, ...] = (
-    Campaign("demo_campaign", wants_ccfg=False, config="", run_args=("--goal-analyses", "3")),
-    Campaign("hpc_campaign", run_args=("--goal-analyses", "3")),
+    Campaign(
+        "demo_campaign",
+        wants_ccfg=False,
+        config="",
+        run_args=("--goal-analyses", "3"),
+        policies=("bandit", "science", "fifo", "bandit_tight", "custom", "learn"),
+    ),
+    Campaign("hpc_campaign", run_args=("--goal-analyses", "3"), policies=("bandit", "fifo")),
     Campaign("ddsim_aucam", run_args=("--goal-n", "3")),
     Campaign("rose_campaign", run_args=("--seed", "1"), needs=("numpy",)),
-    Campaign("impeccable_campaign", external="IMPECCABLE_DIR (workflow-mini-apps)"),
+    Campaign(
+        "impeccable_campaign",
+        external="IMPECCABLE_DIR (workflow-mini-apps)",
+        policies=("impeccable", "fifo"),
+        policy_kwargs={"capacity_cpus": 8.0},
+        type_names=("ml1", "dock", "cg", "fg"),
+    ),
     Campaign("impress_campaign", no_build_spec=True, external="the impress_a package"),
 )
 
@@ -107,17 +129,31 @@ def _exec(c: Campaign, filename: str):
     return module
 
 
-def build_spec(c: Campaign):
-    """The campaign's own CampaignSpec, built from its default config."""
+@contextlib.contextmanager
+def built_spec(c: Campaign):
+    """The campaign's CampaignSpec, while its own modules are still importable.
+
+    Anything that calls back into the campaign's code -- a controller's
+    decide(), a policy's size() -- has to run inside this block, because
+    campaign_context() removes those modules on the way out.
+    """
     with campaign_context(c):
         module = _exec(c, "run_campaign.py")
         if not c.wants_ccfg:
-            return module.build_spec(name=c.name)
+            yield module.build_spec(name=c.name)
+            return
         ccfg = _exec(c, "config.py").load_campaign(str(directory(c) / c.config))
         try:
-            return module.build_spec(name=c.name, ccfg=ccfg)
+            spec = module.build_spec(name=c.name, ccfg=ccfg)
         except TypeError:
-            return module.build_spec(c.name, ccfg)
+            spec = module.build_spec(c.name, ccfg)
+        yield spec
+
+
+def build_spec(c: Campaign):
+    """The campaign's own CampaignSpec, built from its default config."""
+    with built_spec(c) as spec:
+        return spec
 
 
 SUMMARY = re.compile(r"SUMMARY\s+[—-]\s+(.*)$", re.M)
