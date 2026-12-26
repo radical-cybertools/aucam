@@ -35,6 +35,11 @@ class Campaign:
     run_args: tuple[str, ...] = ()
     #: it needs a science package this checkout does not carry
     external: str | None = None
+    #: importable modules its own code needs before a spec can be built.  Not
+    #: the same as `external`: these are ordinary dependencies, declared in the
+    #: dev extra so CI covers the campaign, and named here so a leaner install
+    #: skips it rather than failing.
+    needs: tuple[str, ...] = ()
     #: it has no build_spec() of the usual shape
     no_build_spec: bool = False
     notes: str = ""
@@ -44,7 +49,7 @@ ALL: tuple[Campaign, ...] = (
     Campaign("demo_campaign", wants_ccfg=False, config="", run_args=("--goal-analyses", "3")),
     Campaign("hpc_campaign", run_args=("--goal-analyses", "3")),
     Campaign("ddsim_aucam", run_args=("--goal-n", "3")),
-    Campaign("rose_campaign", run_args=("--seed", "1")),
+    Campaign("rose_campaign", run_args=("--seed", "1"), needs=("numpy",)),
     Campaign("impeccable_campaign", external="IMPECCABLE_DIR (workflow-mini-apps)"),
     Campaign("impress_campaign", no_build_spec=True, external="the impress_a package"),
 )

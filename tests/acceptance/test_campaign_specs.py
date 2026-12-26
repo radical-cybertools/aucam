@@ -24,10 +24,23 @@ def _id(c: Campaign) -> str:
     return c.name
 
 
+def _require(c: Campaign) -> None:
+    """Skip when this checkout cannot build the campaign at all.
+
+    `external` is a package this checkout does not carry; `needs` are ordinary
+    dependencies, in the dev extra so CI covers the campaign and named here so a
+    leaner install skips it rather than reporting a failure that says nothing
+    about the campaign.
+    """
+    if c.external:
+        pytest.skip(f"{c.name} needs {c.external}")
+    for module in c.needs:
+        pytest.importorskip(module, reason=f"{c.name} imports {module}")
+
+
 @pytest.mark.parametrize("campaign", SPEC_BUILDERS, ids=_id)
 def test_campaign_builds_a_valid_spec(campaign: Campaign):
-    if campaign.external:
-        pytest.skip(f"{campaign.name} needs {campaign.external}")
+    _require(campaign)
     spec = build_spec(campaign)
     assert isinstance(spec, CampaignSpec)
     assert spec.workflows, "a campaign with no workflow types can do nothing"
@@ -39,8 +52,7 @@ def test_every_type_can_be_charged(campaign: Campaign):
     """A type with no cost_rate and no resources is charged only what it
     reports; if it reports nothing AuCaM sets it aside mid-campaign. Catching
     that here is worth more than discovering it an hour into a run."""
-    if campaign.external:
-        pytest.skip(f"{campaign.name} needs {campaign.external}")
+    _require(campaign)
     spec = build_spec(campaign)
     if not spec.budget.spending:
         pytest.skip("no spending limits, so nothing has to be chargeable")
@@ -55,8 +67,7 @@ def test_every_type_can_be_charged(campaign: Campaign):
 def test_spending_limits_are_not_larger_than_the_campaign_budget(campaign: Campaign):
     """One run that may spend the whole campaign budget is almost always a typo,
     and it only shows up as a campaign that launches once and stops."""
-    if campaign.external:
-        pytest.skip(f"{campaign.name} needs {campaign.external}")
+    _require(campaign)
     spec = build_spec(campaign)
     for wf in spec.workflows:
         for dim, limit in spec.budget.spending.items():
