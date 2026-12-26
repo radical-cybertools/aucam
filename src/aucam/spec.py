@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, field_validator, model_validator
 
-from .types import WorkflowResult
+from .types import CHARGEABLE_RESOURCES, WorkflowResult
 
 # The campaign modules all log as "<package>.campaign".
 logger = logging.getLogger(f"{__package__}.campaign")
@@ -117,6 +117,9 @@ class WorkflowConfig(BaseModel):
     #
     # It is also the rate AuCaM charges by when a workflow reports nothing:
     # cpus → cpu_hours and gpus → gpu_hours, one unit per hour of run time.
+    # Those two are the only amounts a rate comes from; any other key reaches the
+    # workflow but adds nothing to the bill, and AuCaM says so when the type is
+    # built.
     resources: dict[str, float] = {}
     # Optional override for that charge rate, in the campaign's own budget
     # dimensions, e.g. {"cpu_hours": 16.0} where a CPU-hour is weighted rather
@@ -248,6 +251,32 @@ class WorkflowConfig(BaseModel):
                     f"{name}: cost_rate[{key!r}] is the cost per hour of run time and "
                     f"must be a number >= 0; got {value!r}"
                 )
+
+    @field_validator("resources")
+    @classmethod
+    def _warn_about_resources_that_cannot_be_charged(cls, v):
+        """Say so when an amount here will never reach the bill.
+
+        A charge rate is derived from cpus and gpus only.  Any other key is
+        still handed to the workflow in ``context["resources"]``, which is a
+        legitimate way to tell it something, so this does not reject it -- but a
+        type that declares only such keys and reports no spending of its own
+        cannot be charged at all, and AuCaM sets it aside.  Reaching that by way
+        of a misspelling is worth a word.
+        """
+        unpriced = sorted(set(v) - set(CHARGEABLE_RESOURCES))
+        if unpriced:
+            it = "it" if len(unpriced) == 1 else "them"
+            logging.getLogger(__name__).warning(
+                "resources %s: no charge rate comes from %s, only from %s. The "
+                "workflow still receives %s; declare cost_rate to say what an hour "
+                "of this type costs.",
+                ", ".join(unpriced),
+                it,
+                " and ".join(sorted(CHARGEABLE_RESOURCES)),
+                it,
+            )
+        return v
 
     @field_validator("max_running")
     @classmethod

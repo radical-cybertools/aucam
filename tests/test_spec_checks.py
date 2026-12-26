@@ -181,3 +181,77 @@ def test_good_values_are_accepted() -> None:
         dependencies=[WorkflowDependency(source="a", target="b")],
     )
     assert spec.policy_interval_s == 0.01
+
+
+# ---------------------------------------------------------------------------
+# Resource amounts that no charge rate comes from
+# ---------------------------------------------------------------------------
+
+
+def _with_resources(resources: dict) -> WorkflowConfig:
+    """A config declaring exactly these resources (_wf fixes its own)."""
+    return WorkflowConfig(
+        name="sim",
+        workflow=_quick,
+        spending_limit={"cpu_hours": 1.0},
+        resources=resources,
+    )
+
+
+def test_a_resource_key_that_cannot_be_charged_is_named(caplog) -> None:
+    """A rate is derived from cpus and gpus; anything else is worth a word.
+
+    `resources={"llm_tokens": 2000}` reads as a budget declaration and is not
+    one -- the rate comes back empty, and a type that reports no spending of its
+    own is then set aside as unchargeable, with nothing pointing at the key.
+    """
+    with caplog.at_level("WARNING", logger="aucam.spec"):
+        _with_resources({"cpus": 2, "llm_tokens": 2000})
+    assert "llm_tokens" in caplog.text
+    assert "cost_rate" in caplog.text, "the warning should say how to price it"
+    assert "cpus" in caplog.text and "gpus" in caplog.text
+
+
+def test_several_unchargeable_keys_are_all_named(caplog) -> None:
+    with caplog.at_level("WARNING", logger="aucam.spec"):
+        _with_resources({"nodes": 1, "memory_gb": 8})
+    assert "memory_gb" in caplog.text and "nodes" in caplog.text
+
+
+def test_cpus_and_gpus_alone_say_nothing(caplog) -> None:
+    """The ordinary declaration must stay silent, or the warning is noise."""
+    with caplog.at_level("WARNING", logger="aucam.spec"):
+        _with_resources({"cpus": 4, "gpus": 1})
+        _with_resources({})
+    assert caplog.text == ""
+
+
+def test_an_unchargeable_key_is_accepted_and_reaches_the_workflow() -> None:
+    """It is a warning, not a refusal.
+
+    resources travels to the workflow in context["resources"], so a key AuCaM
+    cannot price can still be how a campaign tells its own code something.
+    """
+    wfc = _with_resources({"cpus": 2, "nodes": 1})
+    assert wfc.resources == {"cpus": 2, "nodes": 1}
+
+
+def test_the_rate_ignores_what_it_cannot_charge() -> None:
+    """The warning changes nothing about what is charged."""
+    from aucam._campaign_support import _charge_rate
+
+    assert _charge_rate({"cpus": 2, "llm_tokens": 2000}, {}) == {"cpu_hours": 2.0}
+    assert _charge_rate({"llm_tokens": 2000}, {}) == {}
+
+
+def test_the_validator_and_the_derivation_read_one_mapping() -> None:
+    """Whatever a rate is derived from is what the validator accepts.
+
+    The two drifting apart is the defect this pair of changes exists to stop, so
+    the test is on the mapping rather than on a repeated list of names.
+    """
+    from aucam._campaign_support import _charge_rate
+    from aucam.types import CHARGEABLE_RESOURCES
+
+    for res, dim in CHARGEABLE_RESOURCES.items():
+        assert _charge_rate({res: 3}, {}) == {dim: 3.0}, f"{res} should price as {dim}"
