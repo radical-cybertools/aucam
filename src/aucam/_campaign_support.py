@@ -18,6 +18,7 @@ from .checkpoint import (
 from .controller import Goal
 from .spec import accepts_keyword
 from .types import (
+    CHARGEABLE_RESOURCES,
     LaunchPriority,
     LaunchRequest,
 )
@@ -51,7 +52,7 @@ def _charge_rate(
     if cost_rate:
         return {k: float(v) for k, v in cost_rate.items() if float(v) > 0}
     rate = {}
-    for res, dim in (("cpus", "cpu_hours"), ("gpus", "gpu_hours")):
+    for res, dim in CHARGEABLE_RESOURCES.items():
         if float(resources.get(res, 0) or 0) > 0:
             rate[dim] = float(resources[res])
     return rate

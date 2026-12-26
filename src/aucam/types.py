@@ -7,6 +7,14 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+#: The resource amounts a charge rate can be derived from, and the budget
+#: dimension each converts to at one unit per hour of run time.  A key outside
+#: this mapping is an allocation AuCaM cannot price: the workflow still receives
+#: it, but it adds nothing to what the workflow is charged.  WorkflowConfig warns
+#: about such a key and reads this mapping to do it, so the pairs are written
+#: once here rather than in both places.
+CHARGEABLE_RESOURCES: dict[str, str] = {"cpus": "cpu_hours", "gpus": "gpu_hours"}
+
 
 class WorkflowStatus(StrEnum):
     PENDING = "PENDING"
