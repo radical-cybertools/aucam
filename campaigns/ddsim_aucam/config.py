@@ -21,12 +21,19 @@ Usage::
 from __future__ import annotations
 
 import logging
+import os
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
 # ── Global config ─────────────────────────────────────────────────────────────
+
+
+def expand(value: str) -> str:
+    """A configured path with ~ and $VARS resolved, so a config can be written
+    against the environment: `executable: "${MINIAPPS_PYTHON}"`."""
+    return os.path.expanduser(os.path.expandvars(value))
 
 
 @dataclass
@@ -62,7 +69,6 @@ class BudgetConfig:
     max_concurrent: int = 2  # parallel miniapps replicas per campaign
     max_concurrency_per_workflow: int = 1
     # The allocation's total resources (e.g. {"cpus": 16, "gpus": 4}); required.
-    capacity: dict[str, float] = field(default_factory=lambda: {"cpus": 2})
     spending: dict[str, float | None] = field(default_factory=dict)
 
 
@@ -98,10 +104,12 @@ class MiniAppsConfig:
             "clean_unregistered_sims": self.clean_unregistered_sims,
             "debug": self.debug,
         }
+        # Expanded here rather than where they are written, so a config can name
+        # an environment variable and the workflow receives a real path.
         if self.home_dir:
-            d["home_dir"] = self.home_dir
+            d["home_dir"] = expand(self.home_dir)
         if self.executable:
-            d["executable"] = self.executable
+            d["executable"] = expand(self.executable)
         return d
 
 
@@ -242,7 +250,6 @@ def load_campaign(path: str | Path) -> CampaignConfig:
         budget=BudgetConfig(
             max_concurrent=int(bud.get("max_concurrent", 2)),
             max_concurrency_per_workflow=int(bud.get("max_concurrency_per_workflow", 1)),
-            capacity=_spending_dict(bud.get("capacity")) or {"cpus": 2},
             spending={k: _optional_float(v) for k, v in sp.items()},
         ),
         workflows=WorkflowsConfig(

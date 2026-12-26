@@ -174,7 +174,7 @@ def _from_json(d: dict[str, Any]) -> CampaignCheckpoint:
     active = []
     for r in d.get("active", []):
         r = dict(r)
-        # Older checkpoints stored declared_spending; it is no longer used.
+        # A checkpoint may carry declared_spending, which nothing reads.
         r.pop("declared_spending", None)
         if isinstance(r.get("request"), dict):
             r["request"] = _request(r["request"])

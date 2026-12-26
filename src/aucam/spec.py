@@ -503,19 +503,25 @@ class CampaignSpec(BaseModel):
     def _warn_if_unchargeable(self) -> None:
         """Say up front which types AuCaM will only be able to charge if they report.
 
-        A type with neither cost_rate nor resources has no fallback: a run of it
+        A type no charge rate can be derived for has no fallback: a run of it
         that completes without reporting cannot be charged at all, and AuCaM
         sets the type aside when that happens.  That is much better said before
         the campaign starts than discovered an hour in.
+
+        Asked of _charge_rate rather than of the two fields, because a non-empty
+        resources is not the same as a chargeable one: {"llm_tokens": 2000} and
+        {"cpus": 0} both read as a declaration and yield no rate at all.
         """
         if not self.budget.spending:
             return
+        from ._campaign_support import _charge_rate  # noqa: PLC0415
+
         example = sorted(self.budget.spending)[0]
         for wfc in self.workflows:
-            if wfc.cost_rate or wfc.resources:
+            if _charge_rate(wfc.resources, wfc.cost_rate):
                 continue
             logger.warning(
-                "[CM] %s: workflow type %r declares neither cost_rate nor resources, so "
+                "[CM] %s: workflow type %r declares no amount a charge rate comes from, so "
                 "AuCaM can charge it only what its workflows report themselves.  A run "
                 "that completes without reporting %s cannot be charged, and the type is "
                 "then set aside.  Either have its workflows report their spending, or "

@@ -197,7 +197,33 @@ def test_a_bad_cost_rate_is_rejected():
 def test_a_type_with_no_way_to_be_charged_is_warned_about_up_front(caplog):
     with caplog.at_level(logging.WARNING, logger="aucam.campaign"):
         _spec([_wfc("w")], Once(["w"]))
-    assert any("declares neither cost_rate nor resources" in r.getMessage() for r in caplog.records)
+    assert any("no amount a charge rate comes from" in r.getMessage() for r in caplog.records)
+
+
+def test_resources_no_rate_comes_from_is_still_warned_about_up_front(caplog):
+    """A non-empty resources is not the same as a chargeable one.
+
+    {"llm_tokens": 2000} reads as a declaration and yields no rate, so the type
+    is as unchargeable as one declaring nothing -- and has to be said to be.
+    """
+    with caplog.at_level(logging.WARNING, logger="aucam.campaign"):
+        _spec([_wfc("w", resources={"llm_tokens": 2000})], Once(["w"]))
+    assert any("no amount a charge rate comes from" in r.getMessage() for r in caplog.records)
+
+
+def test_a_zero_amount_is_warned_about_up_front(caplog):
+    """resources={"cpus": 0} declares an allocation of nothing: no rate either."""
+    with caplog.at_level(logging.WARNING, logger="aucam.campaign"):
+        _spec([_wfc("w", resources={"cpus": 0})], Once(["w"]))
+    assert any("no amount a charge rate comes from" in r.getMessage() for r in caplog.records)
+
+
+def test_a_chargeable_type_is_not_warned_about(caplog):
+    """The warning must stay off for the ordinary declaration."""
+    with caplog.at_level(logging.WARNING, logger="aucam.campaign"):
+        _spec([_wfc("w", resources={"cpus": 2})], Once(["w"]))
+        _spec([_wfc("x", cost_rate={"cpu_hours": 4.0})], Once(["x"]))
+    assert not any("no amount a charge rate comes from" in r.getMessage() for r in caplog.records)
 
 
 # ----------------------------------------------------------- unchargeable

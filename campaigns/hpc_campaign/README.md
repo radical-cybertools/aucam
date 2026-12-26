@@ -50,7 +50,7 @@ separately — a campaign changes often, a machine's set-up rarely:
 
 | File | For |
 |---|---|
-| `campaign.yaml` | The campaign: goal, score floor, budget, capacity, per-workflow limits, `summary_path` |
+| `campaign.yaml` | The campaign: goal, score floor, budget, per-workflow limits, `summary_path` |
 | `campaign_hpc.yaml` | The same, sized for a Delta node |
 | `campaign_overuse.yaml` | One type overspends: watch AuCaM cancel it at its limit |
 | `campaign_overuse_cpus.yaml` | One type uses twice the CPUs it was given: AuCaM tolerates that and charges it as usual |
