@@ -100,6 +100,9 @@ dev = [
     "anyio>=4.0.0",
     # Redis tests (tests/test_aucam_client.py) run against an in-process fake
     "fakeredis>=2.20",
+    # rose_campaign's workflows import it, so the acceptance tests need it to
+    # build that campaign's spec
+    "numpy>=1.24",
     "ruff>=0.17",
     "pre-commit>=4.3.0",
 ]
