@@ -87,6 +87,28 @@ queue. It does not carry what a task consumed, so it takes no part in charging.
   workflow that waits longer. Without telemetry, send a report as soon as the work
   starts.
 
+### Who sets the rate
+
+A type's rate is fixed when the type enters the campaign, and nothing changes it
+afterwards. It comes from the type's `cost_rate`, or from its `resources` where
+that is empty. A controller that
+[adds a type mid-run](controller.md#adding-workflow-types) names the rate in the
+`WorkflowConfig` it passes, and a type already in the campaign keeps the rate it
+has.
+
+Neither a controller nor a scheduling policy can change it. `LaunchRequest` and
+`Allocation` carry a spending limit and resources, and no rate: a controller
+decides how much a workflow may spend and what hardware it holds, while what an
+hour costs stays where the campaign declared it. A controller able to lower the
+rate could keep a campaign inside its budget by charging it less, and the
+campaign's total would not match what the facility bills.
+
+| | Declared `cost_rate` | Derived from `resources` |
+|---|---|---|
+| Charged for each hour of run time | the figure as written | the CPUs and GPUs it holds |
+| When learning raises `resources` | unchanged | rises with them |
+| Fits | billing by the node, weighted cores, a dimension that is not hardware | billing by the core |
+
 ## How limits are enforced
 
 **Before a workflow starts.** AuCaM sets its whole spending limit aside, and

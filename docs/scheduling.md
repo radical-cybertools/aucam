@@ -110,7 +110,10 @@ So, per dimension, the first of these that applies:
 
 `cost_rate` is not part of this: it is not an amount a workflow is given, but the
 rate AuCaM charges a workflow that reports nothing (see
-[how spending is measured](budget.md#how-spending-is-measured)).
+[how spending is measured](budget.md#how-spending-is-measured)). Neither a
+controller nor a policy sets it — a `LaunchRequest` and an `Allocation` carry a
+spending limit and resources, and no rate (see
+[who sets the rate](budget.md#who-sets-the-rate)).
 
 Set `exact=True` on a launch request to use the spending limit it names as
 given, for a run that is deliberately larger or smaller than its type usually is

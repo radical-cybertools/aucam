@@ -51,7 +51,7 @@ Every setting and result field. Classes and methods are in the
 | `workflow` | — | Required: the [workflow itself](workflows.md#writing-a-workflow), an async function that takes `flow` |
 | `spending_limit` | — | Required: what one workflow may spend, at first |
 | `resources` | `{}` | The allocation one workflow is given: CPUs / GPUs it may use at once. Also the rate it is charged at, one unit per hour, when it reports nothing |
-| `cost_rate` | `{}` | Overrides that rate, for a dimension that is weighted or is not hardware, e.g. `{"cpu_hours": 32.0}` |
+| `cost_rate` | `{}` | Overrides that rate, for a dimension that is weighted or is not hardware, e.g. `{"cpu_hours": 32.0}`. Charged per hour of run time whatever the allocation, and never learned |
 | `learn` | `True` | `False` keeps `spending_limit` and `resources` fixed |
 | `budget_floor` | `{}` | Drop launches whose limit is below this |
 | `launch_on_start` | `True` | Queue one request when the campaign starts |

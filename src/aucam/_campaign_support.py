@@ -42,9 +42,11 @@ def _charge_rate(
     hardware; ``resources`` still says what the workflow may use.  Empty means
     the workflow cannot be charged this way at all.
 
-    Nothing here is learned or corrected: an inaccurate declaration stays
-    inaccurate, which is why a campaign that needs accurate spending has its
-    workflows report their own.
+    A declared ``cost_rate`` is a rate per hour of run time, whatever the
+    allocation, and is never learned or corrected; a rate derived from
+    ``resources`` rises with them as the type's peak use is learned.  Either way
+    it is a declaration, not a measurement, which is why a campaign that needs
+    accurate spending has its workflows report their own.
     """
     if cost_rate:
         return {k: float(v) for k, v in cost_rate.items() if float(v) > 0}

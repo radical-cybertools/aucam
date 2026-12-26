@@ -125,17 +125,26 @@ class WorkflowConfig(BaseModel):
     # still says what the workflow may use; left empty, the rate comes from
     # resources.
     #
-    # Either way it is a declaration, not a measurement: AuCaM never learns or
-    # corrects it, so a campaign that needs accurate spending has its workflows
-    # report their own (reporter.emit(metrics={"cpu_hours": ...})).  With
-    # neither resources nor cost_rate, a workflow that reports nothing cannot
-    # be charged at all, and AuCaM sets the type aside rather than run it
-    # against a budget it cannot track.
+    # It is a rate per hour of run time, not a rate per CPU: a type declaring
+    # {"cpu_hours": 1.0} is charged 1.0 an hour whether it holds one CPU or
+    # four, which is how a facility that bills whole nodes charges.  Leave it
+    # empty for the opposite, where the bill follows the hardware: the rate is
+    # then the CPUs and GPUs themselves, and it rises with them as AuCaM learns
+    # the type's peak use.
+    #
+    # This field is never learned or corrected -- a wrong figure stays wrong for
+    # the whole campaign -- so a campaign that needs accurate spending has its
+    # workflows report their own (reporter.emit(metrics={"cpu_hours": ...})).
+    # With neither resources nor cost_rate, a workflow that reports nothing
+    # cannot be charged at all, and AuCaM sets the type aside rather than run
+    # it against a budget it cannot track.
     cost_rate: dict[str, float] = {}
     # False: every workflow of this type gets exactly what is declared --
     # spending_limit and resources as written -- and AuCaM neither learns nor
     # raises them.  Set it where the declared figures are authoritative.  A
-    # LaunchRequest can still set an amount for one workflow.
+    # LaunchRequest can still set an amount for one workflow.  A type charged at
+    # a rate derived from resources has that rate raised with them, so declare
+    # cost_rate or set this False for a fallback rate that stays put.
     learn: bool = True
     # Graceful cancel: seconds this workflow gets to save its state and
     # exit after AuCaM sends it CANCEL (reporter.poll() returns
