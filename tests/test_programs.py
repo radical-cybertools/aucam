@@ -63,6 +63,9 @@ def test_cm_env_reaches_the_program(tmp_path) -> None:
         "CM_CAMPAIGN_ID": "prog camp's",
         "CM_SPENDING_LIMIT_CPU_HOURS": "1.5",
         "CM_RESOURCES_CPUS": "2.0",
+        # Derived from resources: a program that reports its own spending
+        # charges at the same rate AuCaM does.
+        "CM_COST_RATE_CPU_HOURS": "2.0",
     }
 
 

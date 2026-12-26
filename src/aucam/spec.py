@@ -108,31 +108,43 @@ class WorkflowConfig(BaseModel):
     # IMPRESS workflows this is populated automatically from the offer's per-cycle
     # cost floor; for other workflows set it to the smallest meaningful budget.
     budget_floor: dict[str, float] = {}
-    # Starting resources each workflow of this type may use at once, e.g.
-    # {"cpus": 8, "gpus": 1}: used until AuCaM has learned the type's peak use.
-    # A LaunchRequest can set them for one workflow.  The workflow receives them
-    # (context["resources"]) and must size its tasks to them; AuCaM cancels a workflow that uses more
-    # (measured from its running tasks, or reported as cpus_in_use / gpus_in_use).
-    # For charging, cost_rate below says it directly and in the campaign's own
-    # dimensions; resources is the older spelling and is used only when there is
-    # no cost_rate.
+    # The allocation a workflow of this type is given: the CPUs and GPUs it may
+    # use at once, e.g. {"cpus": 8, "gpus": 1}.  The workflow receives it
+    # (context["resources"]) and sizes its tasks to it; the engine's backend
+    # places those tasks and decides what its nodes hold.  A LaunchRequest can
+    # set it for one workflow, and AuCaM raises it as it learns the type's peak
+    # use (learn=False keeps it exactly as declared).
+    #
+    # It is also the rate AuCaM charges by when a workflow reports nothing:
+    # cpus → cpu_hours and gpus → gpu_hours, one unit per hour of run time.
     resources: dict[str, float] = {}
-    # What a workflow of this type costs per hour of run time, in the
-    # campaign's own budget dimensions, e.g. {"cpu_hours": 8.0, "gpu_hours": 1.0}.
-    # AuCaM's last resort for charging: used only when the workflow reported
-    # nothing and the engine's task telemetry gave nothing, and then the charge
-    # is this rate × the run time.  It is a declaration, not a measurement --
-    # AuCaM takes it as given and never learns or corrects it, so a campaign
-    # that needs accurate spending has its workflows report their own
-    # (reporter.emit(metrics={"cpu_hours": ...})).  Without it AuCaM falls back
-    # to resources (cpus → cpu_hours, gpus → gpu_hours), which covers only those
-    # two dimensions.  With neither, a workflow that reports nothing cannot be
-    # charged at all, and AuCaM sets the type aside rather than run it against a
-    # budget it cannot track.
+    # Optional override for that charge rate, in the campaign's own budget
+    # dimensions, e.g. {"cpu_hours": 16.0} where a CPU-hour is weighted rather
+    # than counted one for one, or {"llm_tokens": 2000.0} for a dimension that
+    # is not hardware at all.  Declared, it is used as given and resources
+    # still says what the workflow may use; left empty, the rate comes from
+    # resources.
+    #
+    # It is a rate per hour of run time, not a rate per CPU: a type declaring
+    # {"cpu_hours": 1.0} is charged 1.0 an hour whether it holds one CPU or
+    # four, which is how a facility that bills whole nodes charges.  Leave it
+    # empty for the opposite, where the bill follows the hardware: the rate is
+    # then the CPUs and GPUs themselves, and it rises with them as AuCaM learns
+    # the type's peak use.
+    #
+    # This field is never learned or corrected -- a wrong figure stays wrong for
+    # the whole campaign -- so a campaign that needs accurate spending has its
+    # workflows report their own (reporter.emit(metrics={"cpu_hours": ...})).
+    # With neither resources nor cost_rate, a workflow that reports nothing
+    # cannot be charged at all, and AuCaM sets the type aside rather than run
+    # it against a budget it cannot track.
     cost_rate: dict[str, float] = {}
-    # False: every workflow of this type gets the same amount — spending_limit /
-    # resources as given — and AuCaM does not learn or raise it.  A LaunchRequest can still set an
-    # amount for one workflow.
+    # False: every workflow of this type gets exactly what is declared --
+    # spending_limit and resources as written -- and AuCaM neither learns nor
+    # raises them.  Set it where the declared figures are authoritative.  A
+    # LaunchRequest can still set an amount for one workflow.  A type charged at
+    # a rate derived from resources has that rate raised with them, so declare
+    # cost_rate or set this False for a fallback rate that stays put.
     learn: bool = True
     # Graceful cancel: seconds this workflow gets to save its state and
     # exit after AuCaM sends it CANCEL (reporter.poll() returns

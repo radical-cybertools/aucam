@@ -147,7 +147,6 @@ def build_spec() -> CampaignSpec:
             launch_on_start=False,  # the controller launches everything
             spending_limit={"cpu_hours": cpu_hours},
             resources={"cpus": 1},
-            cost_rate={"cpu_hours": 1},
         )
 
     return CampaignSpec(

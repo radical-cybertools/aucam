@@ -63,7 +63,7 @@ spec = CampaignSpec(
             name="sim",
             workflow=my_sim,
             spending_limit={"cpu_hours": 0.01},
-            cost_rate={"cpu_hours": 1.0},
+            resources={"cpus": 1},
         )
     ],
     policy_interval_s=0.5,

@@ -158,7 +158,9 @@ def test_an_unestimable_dimension_never_reported_stays_absent() -> None:
     assert "llm_tokens" not in out  # nothing to hold, nothing to estimate
 
 
-def test_telemetry_wins_over_both(caplog) -> None:
+def test_a_report_beats_telemetry_while_it_runs() -> None:
+    """Same order as at completion: a workflow must not be cancelled on one
+    source and charged on another."""
     inst = _inst(spending_limit={"cpu_hours": 1.0})
     cm = _cm()
     inst.last_report = _report(cpu_hours=0.08)
@@ -167,7 +169,16 @@ def test_telemetry_wins_over_both(caplog) -> None:
     cm._task_level.add(inst.wf_id)
     cm._task_usage[inst.wf_id] = {"cpu_hours": 0.01}
     out = _CampaignInstance._spent_so_far(cm, inst, time.time())
-    assert out["cpu_hours"] == 0.01  # measured, reports not consulted
+    assert out["cpu_hours"] == 0.08  # what it reported, not what was measured
+
+
+def test_telemetry_is_used_when_it_reports_nothing() -> None:
+    inst = _inst(spending_limit={"cpu_hours": 1.0})
+    cm = _cm()
+    cm._task_level.add(inst.wf_id)
+    cm._task_usage[inst.wf_id] = {"cpu_hours": 0.01}
+    out = _CampaignInstance._spent_so_far(cm, inst, time.time())
+    assert out["cpu_hours"] == 0.01
 
 
 # ── cpus_in_use / gpus_in_use are cleaned like the other numeric metrics ────

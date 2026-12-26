@@ -35,14 +35,18 @@ def _charge_rate(
 ) -> dict[str, float]:
     """What a workflow costs per hour of run time, per budget dimension.
 
-    AuCaM's last resort for charging, used only when the workflow reported
-    nothing and task telemetry gave nothing.  A declared ``cost_rate`` is taken
-    as given; without one the rate is derived from ``resources`` (cpus →
-    cpu_hours, gpus → gpu_hours), the older spelling, which can only express
-    those two dimensions.  Empty means the workflow cannot be charged this way
-    at all.  Nothing here is learned or corrected: an inaccurate declaration
-    stays inaccurate, which is why a campaign that needs accurate spending has
-    its workflows report their own.
+    Used when the workflow reported nothing of its own.  The rate comes from
+    ``resources`` -- the allocation it was given -- at one unit per hour
+    (cpus → cpu_hours, gpus → gpu_hours).  A declared ``cost_rate`` overrides
+    that, for a rate that is not one for one or a dimension that is not
+    hardware; ``resources`` still says what the workflow may use.  Empty means
+    the workflow cannot be charged this way at all.
+
+    A declared ``cost_rate`` is a rate per hour of run time, whatever the
+    allocation, and is never learned or corrected; a rate derived from
+    ``resources`` rises with them as the type's peak use is learned.  Either way
+    it is a declaration, not a measurement, which is why a campaign that needs
+    accurate spending has its workflows report their own.
     """
     if cost_rate:
         return {k: float(v) for k, v in cost_rate.items() if float(v) > 0}
@@ -125,7 +129,7 @@ def _correlate_events(
     overlapped this workflow's window.
     TaskStarted events carry no node, so overlap is counted over all nodes:
     with tasks on other nodes this charges less than the workflow used, never
-    more (CPU used to be charged in full to every overlapping workflow).
+    more.
     """
     start_t = end_t = None
     resource_updates: list[dict] = []
@@ -402,14 +406,14 @@ class _WorkflowInstance:
         self.run_start_mono = time.monotonic() - ago
         if not known:
             return
-        # What the correction is worth: until now this was charged from the
-        # launch, which is all a queued workflow can be charged from.
+        # What the correction is worth: a workflow still queued can only be
+        # charged from its launch, so this is the wait that drops out.
         queued = waited - ago
         where = source or "its task"
         if queued >= 1.0:
             logger.info(
                 f"[WORKFLOW-{self.wf_id}] started {queued:.1f}s after it was launched"
-                f" ({where}) — that wait is no longer charged"
+                f" ({where}) — that wait is not charged"
             )
         else:
             logger.debug(

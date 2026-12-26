@@ -1174,13 +1174,16 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
     @property
     def _campaign_uses_gpus(self) -> bool:
-        """Whether any workflow type is priced in GPU hours.
+        """Whether any workflow type is charged in GPU hours.
 
         Only the utilization readout needs this, to decide whether a node's GPU
-        percent is worth reporting beside its CPU percent.  It used to come from
-        the declared capacity naming gpus.
+        percent is worth reporting beside its CPU percent.  It asks for the
+        effective rate, so a type that says ``resources={"gpus": N}`` counts as
+        much as one that declares ``cost_rate={"gpu_hours": N}``.
         """
-        return any("gpu_hours" in (w.cost_rate or {}) for w in self.spec.workflows)
+        return any(
+            "gpu_hours" in _charge_rate(w.resources, w.cost_rate) for w in self.spec.workflows
+        )
 
     def _update_load(self, telemetry: Any, tasks: dict | None) -> None:
         """Set how many workflows may run now from the backend's task backlog.

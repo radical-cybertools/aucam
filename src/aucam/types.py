@@ -63,8 +63,9 @@ class WorkflowResult:
     # AuCaM cancelled it for spending past that limit.
     spending_limit: dict = field(default_factory=dict)
     over_budget: bool = False
-    # The resources it was given at once (e.g. {"cpus": 8, "gpus": 1}), and
-    # whether AuCaM cancelled it for using more.
+    # The allocation it was given (e.g. {"cpus": 8, "gpus": 1}): what it was
+    # told it may use at once, and what it is charged by when it reports
+    # nothing.  The engine's backend places its tasks on the nodes.
     resources: dict = field(default_factory=dict)
     # How a cancelled workflow ended: "graceful" — it received CANCEL and
     # exited on its own within its grace period; "forced" — AuCaM cancelled it
@@ -138,8 +139,8 @@ class Allocation:
 class AllocationRecord:
     """One finished workflow, for learning how much each workflow should get.
 
-    outcome  — "completed", "cancelled_at_limit" (it spent past its own limit or
-               used more resources than given), "cancelled" or "failed".
+    outcome  — "completed", "cancelled_at_limit" (it spent past its own
+               limit), "cancelled" or "failed".
     source   — the workflow that led to this one (LaunchRequest.context
                ["source"]: a dependency trigger, or set by the controller).
     progress — how much it moved the campaign toward its goal itself

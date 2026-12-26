@@ -50,8 +50,8 @@ Every setting and result field. Classes and methods are in the
 | `name` | — | Required |
 | `workflow` | — | Required: the [workflow itself](workflows.md#writing-a-workflow), an async function that takes `flow` |
 | `spending_limit` | — | Required: what one workflow may spend, at first |
-| `resources` | `{}` | CPUs / GPUs one workflow holds, at first |
-| `cost_rate` | `{}` | Charged per hour of run time when the workflow reports nothing, e.g. `{"cpu_hours": 32.0}` |
+| `resources` | `{}` | The allocation one workflow is given: CPUs / GPUs it may use at once. Also the rate it is charged at, one unit per hour, when it reports nothing |
+| `cost_rate` | `{}` | Overrides that rate, for a dimension that is weighted or is not hardware, e.g. `{"cpu_hours": 32.0}`. Charged per hour of run time whatever the allocation, and never learned |
 | `learn` | `True` | `False` keeps `spending_limit` and `resources` fixed |
 | `budget_floor` | `{}` | Drop launches whose limit is below this |
 | `launch_on_start` | `True` | Queue one request when the campaign starts |
@@ -90,6 +90,9 @@ Every setting and result field. Classes and methods are in the
 | `summary`, `goals` | The controller's summary, and the goals at the end |
 | `budget_cancels` | How many workflows were cancelled for spending past their own limit |
 | `unfit_dropped` | How many requests were dropped because they did not fit the budget |
+| `quarantined` | Types [set aside](running.md#when-a-type-is-set-aside), each with the reason |
+| `quarantine_dropped` | Queued requests dropped with them |
+| `stranded` | Types that can never run: every source of their dependency was set aside |
 | `controller_errors` | How often `decide()` failed or timed out |
 | `report_issues` | Reported values that AuCaM had to ignore |
 | `goals_without_data` | Goal metrics that never had a number, and why |

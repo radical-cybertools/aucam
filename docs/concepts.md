@@ -7,7 +7,7 @@
 | **Controller** | The campaign's decision logic: what to launch, what to stop, when the goal is reached. |
 | **Policy cycle** | The controller's periodic step: observe, decide, act. It runs every `policy_interval_s` and whenever a workflow finishes. |
 | **Scheduling policy** | Chooses which queued request starts next, and how much it gets. |
-| **Budget** | The campaign's spending limits (CPU-hours, GPU-hours, LLM tokens, …) and how much work it may have in flight. How many CPUs or GPUs the nodes can take is the engine backend's business, not AuCaM's. |
+| **Budget** | The campaign's spending limits (CPU-hours, GPU-hours, LLM tokens, …) and how much work it may have in flight. |
 | **Outcome** | What `run()` returns: why the campaign ended, counts, spending and the controller's summary. |
 
 A workflow is any code that runs and, if it wants to be steered, reports a

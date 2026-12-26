@@ -53,7 +53,7 @@ separately — a campaign changes often, a machine's set-up rarely:
 | `campaign.yaml` | The campaign: goal, score floor, budget, capacity, per-workflow limits, `summary_path` |
 | `campaign_hpc.yaml` | The same, sized for a Delta node |
 | `campaign_overuse.yaml` | One type overspends: watch AuCaM cancel it at its limit |
-| `campaign_overuse_cpus.yaml` | One type uses twice the CPUs it was given: watch AuCaM cancel it for that |
+| `campaign_overuse_cpus.yaml` | One type uses twice the CPUs it was given: AuCaM tolerates that and charges it as usual |
 | `global.yaml` | The manager: engine, policy, telemetry, verbosity |
 | `global_hpc.yaml` | The same for Dragon / SLURM (`telemetry.dir` comes from the sbatch script, so `SLURM_JOB_ID` can be in the path) |
 | `global_redis.yaml` | Redis as the data backend instead of Dragon |
