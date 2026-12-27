@@ -31,8 +31,8 @@ a campaign bounds is how much work it has in flight, with
     counted from its start whether it was computing or waiting. **If you want
     accurate numbers, have your workflows report their spending.**
 
-    A type that declares neither `resources` nor `cost_rate`, and reports
-    nothing, cannot be charged at all, and AuCaM
+    A type no rate can be derived for, which reports nothing, cannot be charged
+    at all, and AuCaM
     [sets it aside](running.md#when-a-type-is-set-aside).
 
 To charge a workflow, AuCaM uses the first source it has, in this order:
@@ -173,7 +173,7 @@ After the campaign, spending is in `CampaignOutcome.spent` and
 
 | Line | Meaning |
 |---|---|
-| `[SPEND] wf_done … method=…` | What a finished workflow was charged, and how it was measured |
+| `[SPEND] wf_done … method=… source=…` | What a finished workflow was charged, and where the figure came from: `source=wf_reported` or `source=resources_x_time` |
 | `[SPEND] campaign=… budget_used=…%` | The campaign so far, every policy cycle |
 | `[SCHEDULER-…] WAIT <type>` | A request does not fit yet, and waits |
 | `[SCHEDULER-…] DROP <type>` | A request does not fit, or would get less than its `budget_floor` |

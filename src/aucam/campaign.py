@@ -171,7 +171,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._ckpt_written = 0
         self._ckpt_lock = threading.Lock()
         # How many workflows may run now (<= max_concurrent_workflows) and the
-        # smoothed node utilization, which is reported but no longer launched by.
+        # smoothed node utilization, which is an observation for the controller.
         self._allowed = spec.budget.max_concurrent_workflows
         self._util: float | None = None
         self._load: dict | None = None
@@ -1202,9 +1202,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         by their dependencies do not count, since more resources would not start
         them.  Without telemetry there are no task counts and nothing changes.
 
-        Node utilization is still reported to the controller in
-        ``obs["load"]["utilization"]`` when telemetry has it; AuCaM no longer
-        launches by it.
+        Node utilization reaches the controller in
+        ``obs["load"]["utilization"]`` when telemetry has it, as an observation
+        to decide on rather than something AuCaM launches by.
         """
         b = self.spec.budget
         cap = b.max_concurrent_workflows

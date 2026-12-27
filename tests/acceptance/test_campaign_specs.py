@@ -15,6 +15,7 @@ from __future__ import annotations
 import pytest
 
 from aucam import CampaignSpec
+from aucam._campaign_support import _charge_rate
 from tests.acceptance.campaigns import ALL, Campaign, build_spec, directory
 
 SPEC_BUILDERS = [c for c in ALL if not c.no_build_spec]
@@ -49,16 +50,21 @@ def test_campaign_builds_a_valid_spec(campaign: Campaign):
 
 @pytest.mark.parametrize("campaign", SPEC_BUILDERS, ids=_id)
 def test_every_type_can_be_charged(campaign: Campaign):
-    """A type with no cost_rate and no resources is charged only what it
-    reports; if it reports nothing AuCaM sets it aside mid-campaign. Catching
-    that here is worth more than discovering it an hour into a run."""
+    """A type no charge rate can be derived for is charged only what it reports;
+    if it reports nothing AuCaM sets it aside mid-campaign. Catching that here is
+    worth more than discovering it an hour into a run.
+
+    Asked of _charge_rate rather than of the two fields: a non-empty resources is
+    not the same as a chargeable one, since {"llm_tokens": 2000} and {"cpus": 0}
+    both read as a declaration and yield no rate at all.
+    """
     _require(campaign)
     spec = build_spec(campaign)
     if not spec.budget.spending:
         pytest.skip("no spending limits, so nothing has to be chargeable")
-    unchargeable = [w.name for w in spec.workflows if not w.cost_rate and not w.resources]
+    unchargeable = [w.name for w in spec.workflows if not _charge_rate(w.resources, w.cost_rate)]
     assert not unchargeable, (
-        f"{campaign.name}: {unchargeable} declare neither cost_rate nor resources, "
+        f"{campaign.name}: {unchargeable} declare no amount a charge rate comes from, "
         f"while the campaign limits {sorted(spec.budget.spending)}"
     )
 

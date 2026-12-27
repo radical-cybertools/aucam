@@ -78,7 +78,9 @@ rest, in two cases:
   ran, did real work, so a poor result counts as the science failing, not the
   type being broken.
 - **There is no way to charge it.** It completed, reported no spending, and
-  declares neither `resources` nor `cost_rate`. Its runs would go on against a
+  declares no amount a charge rate comes from -- `resources` naming only things
+  AuCaM cannot price, such as `{"llm_tokens": 2000}`, counts as none. Its runs
+  would go on against a
   limit that never moves, and the campaign would finish reporting a spend that
   left them out. See [how spending is measured](budget.md#how-spending-is-measured).
 

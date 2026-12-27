@@ -110,7 +110,12 @@ def test_next_run_after_a_finished_one_starts_from_scratch_by_default(tmp_path: 
     ctl = RunN(2)
     second = _run(_spec(ctl, tmp_path))
     assert second.completed == {"sim": 2}  # it ran again, counters from 0
-    assert abs(second.spent["cpu_hours"] - 4.0 / H) < 1e-9  # only this run's spending
+    # This run's two workflows report 2.0 CPU-seconds each.  The bound is a range
+    # rather than an equality because a third workflow can be launched in the
+    # moment before the controller's terminate lands, and is then settled at
+    # shutdown for the few milliseconds it held its 4 CPUs.  Carrying the first
+    # run's spending over would put the total at 8.0.
+    assert 4.0 / H <= second.spent["cpu_hours"] < 6.0 / H  # only this run's spending
     assert ctl.learned[0] == {}  # independent: nothing learned carried over
     assert len(list(tmp_path.glob("life.finished-*.json"))) == 1  # first run kept aside
 
@@ -120,7 +125,7 @@ def test_related_next_run_keeps_what_was_learned(tmp_path: Path) -> None:
     ctl = RunN(2)
     second = _run(_spec(ctl, tmp_path, learn_from_last_run=True))
     assert second.completed == {"sim": 2}  # still a new run, counters from 0
-    assert abs(second.spent["cpu_hours"] - 4.0 / H) < 1e-9
+    assert 4.0 / H <= second.spent["cpu_hours"] < 6.0 / H  # see the test above
     assert "sim" in ctl.learned[0]  # learned costs carried over
 
 
