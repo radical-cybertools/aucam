@@ -549,7 +549,7 @@ class FinishMixin:
             return
         why = (
             "it completed without reporting its spending, has no task telemetry, and "
-            "declares neither cost_rate nor resources, so AuCaM cannot charge it"
+            "declares no amount a charge rate comes from, so AuCaM cannot charge it"
         )
         others = [t for t in self._workflows if t != wf_type and t not in self._quarantined]
         if not others:

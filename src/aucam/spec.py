@@ -138,7 +138,7 @@ class WorkflowConfig(BaseModel):
     # This field is never learned or corrected -- a wrong figure stays wrong for
     # the whole campaign -- so a campaign that needs accurate spending has its
     # workflows report their own (reporter.emit(metrics={"cpu_hours": ...})).
-    # With neither resources nor cost_rate, a workflow that reports nothing
+    # With no amount a rate comes from, a workflow that reports nothing
     # cannot be charged at all, and AuCaM sets the type aside rather than run
     # it against a budget it cannot track.
     cost_rate: dict[str, float] = {}

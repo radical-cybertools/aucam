@@ -144,8 +144,9 @@ class CampaignManager:
                     "(no task counts), so max_concurrent_workflows alone bounds what "
                     "runs, and resources are learned only from workflows that report "
                     "cpus_in_use / gpus_in_use. Spending is charged from what workflows "
-                    "report, else cost_rate x run time. Start telemetry on the engine, "
-                    "or pass enable_telemetry=True, for the measured figures.",
+                    "report, else the rate from cost_rate or resources x run time. Start "
+                    "telemetry on the engine, or pass enable_telemetry=True, for the "
+                    "measured figures.",
                     spec.name,
                 )
 
