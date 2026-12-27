@@ -1,4 +1,11 @@
-"""What AuCaM needs from the AsyncFlow engine it is given, in one place.
+"""Everything AuCaM asks of the engine it is given, in one place.
+
+AuCaM does not import an engine package.  It needs an object that can register a
+callable as one unit of work (``block``) and declare a task on a named backend
+(``function_task``); telemetry, shutdown state and the event log are read when
+they are there and done without when they are not.  This module is that surface,
+so porting to another engine means reimplementing this file and nothing else.
+AsyncFlow is the engine AuCaM runs on, and the notes below are about it.
 
 Everything here goes through public API except reading the raw event log,
 for which radical.asyncflow and rhapsody offer no accessor: ``TelemetryReader``
@@ -25,6 +32,33 @@ _warned: set[str] = set()
 _EVENTS = ("TaskStarted", "TaskCompleted", "TaskFailed", "TaskCanceled")
 
 
+#: What an engine must provide for AuCaM to run anything on it at all.
+REQUIRED = ("block", "function_task")
+
+
+def as_block(flow: Any, fn: Any) -> Any:
+    """Register ``fn`` as one unit of work and return the callable that starts it.
+
+    The whole of a workflow is this one unit, which is what lets AuCaM follow,
+    cancel and charge it as a whole.
+    """
+    return flow.block(fn)
+
+
+async def start_telemetry(flow: Any, checkpoint_path: Any, poll_interval_s: float) -> Any:
+    """Start the engine's telemetry and return its manager, or None.
+
+    Returned rather than read back off the engine, so nothing here depends on
+    where the engine keeps it.  A failure to start is not fatal: the campaign
+    runs without task counts.
+    """
+    start = getattr(flow, "start_telemetry", None)
+    if start is None:
+        _missing("start_telemetry")
+        return None
+    return await start(checkpoint_path=checkpoint_path, resource_poll_interval=poll_interval_s)
+
+
 def _missing(what: str) -> None:
     if what not in _warned:
         _warned.add(what)
@@ -32,12 +66,13 @@ def _missing(what: str) -> None:
 
 
 def check_engine(flow: Any) -> None:
-    """Raise TypeError unless ``flow`` can run AuCaM's blocks."""
-    if not all(callable(getattr(flow, a, None)) for a in ("block", "function_task")):
+    """Raise TypeError unless ``flow`` offers what AuCaM runs workflows through."""
+    missing = [a for a in REQUIRED if not callable(getattr(flow, a, None))]
+    if missing:
         raise TypeError(
-            "CampaignManager needs an AsyncFlow engine, got "
-            f"{type(flow).__name__}: flow = await WorkflowEngine.create(backend=[...]); "
-            "CampaignManager(flow)"
+            f"CampaignManager needs an engine with {' and '.join(REQUIRED)}; "
+            f"{type(flow).__name__} has no {' or '.join(missing)}. With AsyncFlow: "
+            "flow = await WorkflowEngine.create(backend=[...]); CampaignManager(flow)"
         )
 
 

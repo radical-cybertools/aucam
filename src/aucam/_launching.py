@@ -167,7 +167,7 @@ class LaunchMixin:
 
         _block.__name__ = body.__name__
         _block.__qualname__ = body.__qualname__
-        registered = self._flow.block(_block)
+        registered = _asyncflow.as_block(self._flow, _block)
         _fut_box[0] = registered(workflow_id=wf_id, **call_kwargs)
         return _fut_box[0]
 

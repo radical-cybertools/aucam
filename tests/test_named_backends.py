@@ -166,9 +166,22 @@ def test_cancelling_a_decorated_block_stops_its_tasks() -> None:
 
 
 def test_only_an_engine_is_accepted() -> None:
+    """The refusal names what the object is missing, not a package.
+
+    AuCaM imports no engine: anything that can register a unit of work and
+    declare a task on a backend will do, so the check is on those two and the
+    message says which one is absent.
+    """
     for bad in (None, object(), [object()]):
-        with pytest.raises(TypeError, match="AsyncFlow engine"):
+        with pytest.raises(TypeError, match="block and function_task"):
             CampaignManager(bad)
+
+    class OnlyBlock:
+        def block(self, fn):
+            return fn
+
+    with pytest.raises(TypeError, match="no function_task"):
+        CampaignManager(OnlyBlock())
 
 
 async def _noop(flow) -> None: ...

@@ -130,14 +130,14 @@ class CampaignManager:
             if telemetry is not None:
                 logger.info("[CM] using the telemetry already started on the engine")
             elif self._enable_telemetry:
-                # start_telemetry returns the manager: keep it, rather than
-                # reading the engine's private attribute for it.
-                telemetry = await flow.start_telemetry(
+                telemetry = await _asyncflow.start_telemetry(
+                    flow,
                     checkpoint_path=self._telemetry_checkpoint_dir,
-                    resource_poll_interval=1.0,
+                    poll_interval_s=1.0,
                 )
-                started_here = True
-                logger.info("[CM] asyncflow telemetry started")
+                started_here = telemetry is not None
+                if started_here:
+                    logger.info("[CM] engine telemetry started")
             if telemetry is None:
                 logger.warning(
                     "[CM] %s: no engine telemetry. max_waiting_tasks is inactive "
