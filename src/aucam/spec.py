@@ -122,11 +122,11 @@ class WorkflowConfig(BaseModel):
     # built.
     resources: dict[str, float] = {}
     # Optional override for that charge rate, in the campaign's own budget
-    # dimensions, e.g. {"cpu_hours": 16.0} where a CPU-hour is weighted rather
-    # than counted one for one, or {"llm_tokens": 2000.0} for a dimension that
-    # is not hardware at all.  Declared, it is used as given and resources
-    # still says what the workflow may use; left empty, the rate comes from
-    # resources.
+    # dimensions, e.g. {"cpu_hours": 16.0} for a node charged as 16 CPU-hours an
+    # hour however many CPUs the allocation holds, or {"llm_tokens": 2000.0} for
+    # a dimension that is not hardware at all.  Declared, it is used as given
+    # and resources still says what the workflow may use; left empty, the rate
+    # comes from resources.
     #
     # It is a rate per hour of run time, not a rate per CPU: a type declaring
     # {"cpu_hours": 1.0} is charged 1.0 an hour whether it holds one CPU or
@@ -208,8 +208,8 @@ class WorkflowConfig(BaseModel):
         if isinstance(data, dict) and "declared_spending" in data:
             raise ValueError(
                 "declared_spending was removed: set spending_limit (the starting "
-                "limit per workflow) and resources; AuCaM charges unmeasured "
-                "workflows resources × run time.  See "
+                "limit per workflow) and resources; a workflow that reports no "
+                "spending is charged resources × run time.  See "
                 "https://radical-cybertools.github.io/aucam/budget/."
             )
         if isinstance(data, dict) and "block" in data:

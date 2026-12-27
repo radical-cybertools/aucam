@@ -58,6 +58,9 @@ class BestScore(CampaignController):
 
 ### What the controller sees
 
+`observe()` builds one dictionary per cycle. A key whose source is not running —
+telemetry, for instance — is present but `None`, so read it with `obs.get()`.
+
 | `obs` key | Content |
 |---|---|
 | `live_reports` | Latest report of each running workflow, by workflow id |
@@ -69,6 +72,9 @@ class BestScore(CampaignController):
 | `telemetry`, `tasks`, `load` | Node readings, task counts and [load](scheduling.md#keeping-the-backlog-in-hand) |
 
 ### What the controller returns
+
+`decide()` answers with a `PolicyResult`, which carries every kind of change a
+controller can make to a running campaign:
 
 ```python
 PolicyResult(
