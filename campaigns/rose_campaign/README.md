@@ -302,8 +302,8 @@ there; rerunning with the same `--name` resumes from it), `--telemetry-dir`
 and `-v`.
 
 `--engine dragon` is the Delta configuration: set `--account` in
-`delta_sbatch.sh` and `sbatch` it (`SCRIPT=run_rose_baseline.py` for the
-baseline); `delta_env_setup.sh` exports `ROSE_RUN_DIR`, which
+`delta_sbatch.sh` and `sbatch` it from this folder
+(`SCRIPT=run_rose_baseline.py` for the baseline); `delta_env_setup.sh` exports `ROSE_RUN_DIR`, which
 `campaign_hpc.yaml` expands. **Not yet tested**: the learners' tasks are
 in-process Python functions, which Dragon runs in its own processes, so they
 must be able to import this directory and reach `ROSE_RUN_DIR`.

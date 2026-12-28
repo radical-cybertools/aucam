@@ -29,7 +29,7 @@ echo "IMPECCABLE_DIR     = $IMPECCABLE_DIR"
 echo "IMPECCABLE_RUN_DIR = $IMPECCABLE_RUN_DIR"
 PYTHONPATH="$IMPECCABLE_DIR${PYTHONPATH:+:$PYTHONPATH}" python - <<'PY'
 import importlib
-for name in ("impeccable.state", "impeccable.workers", "radical.asyncflow", "rhapsody",
+for name in ("impeccable.state", "impeccable.workers", "radical.asyncflow", "rhapsody", "dragon",
              "wfMiniAPI.kernels", "numpy", "yaml"):
     try:
         importlib.import_module(name)

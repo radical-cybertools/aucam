@@ -2,21 +2,26 @@
 #
 # DDSim AuCaM Campaign — Delta HPC
 #
-# Usage:
+# Usage — submit from this folder: the log paths below are relative to the folder
+# you submit from, and Slurm needs logs/ to exist by then.
 #   export WORK_DIR=<your_work_dir>
-#   export SBATCH_ACCOUNT=<project>-delta-gpu   # or -delta-cpu for Dragon/CPU
-#   mkdir -p $WORK_DIR/aucam/campaigns/ddsim_aucam/logs
-#   sbatch campaigns/ddsim_aucam/delta_sbatch.sh
+#   export SBATCH_ACCOUNT=<project>-delta-gpu
+#   cd $WORK_DIR/aucam/campaigns/ddsim_aucam
+#   mkdir -p logs
+#   sbatch delta_sbatch.sh
 #
-# ENGINE=dragon (default) uses CPU partition; ENGINE=concurrent uses GPU.
-# Run parameters live in campaign_configs/global.yaml + campaign_hpc.yaml.
+# ENGINE=dragon (default) | concurrent.  Both train and predict on the GPU.
+# Run parameters live in campaign_configs/global.yaml + campaign_hpc.yaml.  Its
+# miniapps.gpus_per_node must be the --gpus-per-node below.
+# The job exits with run_campaign.py's exit code, so a failed campaign shows as
+# FAILED in sacct and in the end-of-job e-mail.
 #
 #SBATCH --partition=gpuA100x4
 #SBATCH --nodes=1
 #SBATCH --tasks-per-node=1
 #SBATCH --cpus-per-task=16
 #SBATCH --gpus-per-node=1
-#SBATCH --time=01:00:00
+#SBATCH --time=04:00:00
 #SBATCH --job-name=aucam_ddsim
 #SBATCH --mail-user=your@email.com
 #SBATCH --mail-type=ALL
@@ -110,18 +115,21 @@ COMMON_ARGS=(
     --global-config   "${GLOBAL_CONFIG}"
     --campaign-config "${CAMPAIGN_CONFIG}"
     --telemetry-dir   "${TELEMETRY_DIR}"
+    --engine          "${ENGINE}"
     --verbose
 )
 
+rc=0
 if [ "${ENGINE}" = "dragon" ]; then
     echo "Running: dragon -s run_campaign.py ..."
-    dragon -s run_campaign.py "${COMMON_ARGS[@]}" || true
+    dragon -s run_campaign.py "${COMMON_ARGS[@]}" || rc=$?
 else
-    echo "Running: python run_campaign.py --engine concurrent ..."
-    python run_campaign.py --engine concurrent "${COMMON_ARGS[@]}" || true
+    echo "Running: python run_campaign.py ..."
+    python run_campaign.py "${COMMON_ARGS[@]}" || rc=$?
 fi
 
 echo ""
-echo "=== DDSim campaign done (ENGINE=${ENGINE}): $(date) ==="
+echo "=== DDSim campaign done (ENGINE=${ENGINE}, exit code ${rc}): $(date) ==="
 echo "Telemetry : ${TELEMETRY_DIR}"
 ls -lh "${TELEMETRY_DIR}"/asyncflow.session*.telemetry.jsonl 2>/dev/null || echo "(no telemetry file found)"
+exit "${rc}"

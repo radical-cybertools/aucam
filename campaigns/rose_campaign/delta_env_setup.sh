@@ -27,7 +27,7 @@ mkdir -p "$ROSE_RUN_DIR"
 echo "ROSE_RUN_DIR = $ROSE_RUN_DIR"
 python - <<'PY'
 import importlib
-for name in ("rose", "radical.asyncflow", "rhapsody", "numpy"):
+for name in ("rose", "radical.asyncflow", "rhapsody", "dragon", "numpy"):
     try:
         importlib.import_module(name)
         print(f"  ok      {name}")

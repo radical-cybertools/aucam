@@ -2,11 +2,16 @@
 #
 # HPC Campaign — Delta HPC
 #
-# Usage:
-#   export WORK_DIR=$WORK_DIR
+# Usage — submit from this folder: the log paths below are relative to the folder
+# you submit from, and Slurm needs logs/ to exist by then.
+#   export WORK_DIR=<your_work_dir>
 #   export SBATCH_ACCOUNT=<project>-delta-cpu
-#   mkdir -p $WORK_DIR/aucam/campaigns/hpc_campaign/logs
-#   sbatch campaigns/hpc_campaign/delta_sbatch.sh
+#   cd $WORK_DIR/aucam/campaigns/hpc_campaign
+#   mkdir -p logs
+#   sbatch delta_sbatch.sh
+#
+# The job exits with run_campaign.py's exit code, so a failed campaign shows as
+# FAILED in sacct and in the end-of-job e-mail.
 #
 # Optional env overrides:
 #   ENGINE=dragon             (default) | concurrent
@@ -126,6 +131,7 @@ COMMON_ARGS=(
     --engine          "${ENGINE}"
 )
 
+rc=0
 if [ "${ENGINE}" = "dragon" ]; then
     # dragon -m fails on Delta: gethostname() returns FQDNs but SLURM NodeName is short
     # (e.g. gpub081.delta.internal vs gpub081) so srun --nodelist is unsatisfiable.
@@ -140,13 +146,14 @@ if [ "${ENGINE}" = "dragon" ]; then
         DRAGON_MODE="-s"
     fi
     echo "Running: dragon ${DRAGON_MODE} run_campaign.py ..."
-    dragon ${DRAGON_MODE} run_campaign.py "${COMMON_ARGS[@]}" || true
+    dragon ${DRAGON_MODE} run_campaign.py "${COMMON_ARGS[@]}" || rc=$?
 else
-    echo "Running: python run_campaign.py --engine concurrent ..."
-    python run_campaign.py --engine concurrent "${COMMON_ARGS[@]}" || true
+    echo "Running: python run_campaign.py ..."
+    python run_campaign.py "${COMMON_ARGS[@]}" || rc=$?
 fi
 
 echo ""
-echo "=== Demo campaign done (ENGINE=${ENGINE}): $(date) ==="
+echo "=== Demo campaign done (ENGINE=${ENGINE}, exit code ${rc}): $(date) ==="
 echo "Telemetry: ${TELEMETRY_DIR}"
 ls -lh "${TELEMETRY_DIR}"/asyncflow.session*.telemetry.jsonl 2>/dev/null || echo "(no telemetry file found)"
+exit "${rc}"

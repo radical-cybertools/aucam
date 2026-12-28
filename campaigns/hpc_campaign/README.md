@@ -83,7 +83,7 @@ against); to force a rebuild, remove `$WORK_DIR/radex/build` and
 Then submit:
 
 ```bash
-export SBATCH_ACCOUNT=<project>-delta-gpu
+export SBATCH_ACCOUNT=<project>-delta-cpu
 cd campaigns/hpc_campaign
 mkdir -p logs
 sbatch delta_sbatch.sh             # ENGINE=dragon by default; ENGINE=concurrent for CPU

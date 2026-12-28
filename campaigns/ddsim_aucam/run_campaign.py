@@ -187,11 +187,15 @@ def _make_policy(name: str, ccfg=None) -> SchedulingPolicy | None:
     return None
 
 
+# How a campaign ends when nothing went wrong; anything else is exit code 1.
+_EXPECTED_EXITS = ("goals_satisfied", "campaign_idle", "spending_limit")
+
+
 # ── Execution ──────────────────────────────────────────────────────────────────
 
 
-async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace) -> None:
-    """Create the engine and the CampaignManager, run the campaign, print results."""
+async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace) -> int:
+    """Run the campaign and print its results; return the exit code."""
     name = "miniapps-campaign"
     rw = None
     if gcfg.telemetry.dir:
@@ -244,6 +248,7 @@ async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace
     print(f"\n[POLICY] {name}:")
     _print_policy_summary(policy)
     print(f"\nTotal elapsed: {elapsed:.1f}s", flush=True)
+    return 0 if outcome.exit_reason in _EXPECTED_EXITS else 1
 
 
 # ── CLI ────────────────────────────────────────────────────────────────────────
@@ -307,7 +312,7 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     return p
 
 
-def main() -> None:
+def main() -> int:
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--global-config", default="campaign_configs/global.yaml")
     pre.add_argument("--campaign-config", default="campaign_configs/campaign.yaml")
@@ -350,8 +355,8 @@ def main() -> None:
     )
     logging.getLogger("aucam").setLevel(log_level)
 
-    asyncio.run(run(gcfg, ccfg, args))
+    return asyncio.run(run(gcfg, ccfg, args))
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

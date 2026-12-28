@@ -1,0 +1,116 @@
+"""The campaigns' Delta job scripts, run as Slurm runs them.
+
+Slurm copies a script to its own directory and runs the copy from the folder the
+job was submitted from.  `dragon` and `python` are stand-ins here, so this checks
+how a script starts its campaign and what the job ends with, not the campaign.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+CAMPAIGNS = REPO / "campaigns"
+JOBS = ["ddsim_aucam", "hpc_campaign", "impeccable_campaign", "rose_campaign"]
+
+pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+
+
+def _stub(path: Path, body: str) -> None:
+    path.write_text(f"#!/bin/bash\n{body}\n")
+    path.chmod(0o755)
+
+
+def _job(tmp_path: Path, name: str, submit_from: Path, dragon: str, **env: str):
+    """A Popen of the job script for campaign ``name``."""
+    ve = tmp_path / "ve"
+    stubs = ve / "bin"
+    stubs.mkdir(parents=True)
+    (stubs / "activate").write_text("")
+    _stub(stubs / "dragon", f'echo "$@" > "{tmp_path}/dragon.args"\n{dragon}')
+    for tool in ("dragon-config", "dragon-cleanup", "module"):
+        _stub(stubs / tool, "exit 0")
+    # `python run_campaign.py` is the concurrent engine; anything else only prints versions.
+    _stub(
+        stubs / "python",
+        f'case "$1" in *.py) echo "$@" > "{tmp_path}/python.args"; exit 7;; esac',
+    )
+    spool = tmp_path / "spool"
+    spool.mkdir()
+    script = shutil.copy(CAMPAIGNS / name / "delta_sbatch.sh", spool / "slurm_script")
+    return subprocess.Popen(
+        ["bash", script],
+        cwd=submit_from,
+        env={
+            "PATH": f"{stubs}:{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "SCRATCH": str(tmp_path / "scratch"),
+            "SLURM_JOB_ID": "1",
+            "SLURM_NNODES": "1",
+            "SLURM_SUBMIT_DIR": str(submit_from),
+            "WORK_DIR": str(tmp_path),
+            "CM_DIR": str(REPO),
+            "VE": str(ve),
+            "ROSE_VENV": str(ve),
+            "IMPECCABLE_VENV": str(ve),
+            "TELEMETRY_DIR": str(tmp_path / "tel"),
+            **env,
+        },
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+
+
+@pytest.mark.parametrize("name", JOBS)
+def test_job_starts_dragon_and_ends_with_the_campaigns_exit_code(tmp_path, name) -> None:
+    job = _job(tmp_path, name, CAMPAIGNS / name, "exit 7")
+    out, _ = job.communicate(timeout=30)
+    assert job.returncode == 7, out
+    args = (tmp_path / "dragon.args").read_text().split()
+    assert args[:2] == ["-s", "run_campaign.py"]
+    assert args[args.index("--engine") + 1] == "dragon"
+
+
+@pytest.mark.parametrize("name", ["ddsim_aucam", "hpc_campaign"])
+def test_job_with_the_concurrent_engine(tmp_path, name) -> None:
+    job = _job(tmp_path, name, CAMPAIGNS / name, "exit 0", ENGINE="concurrent")
+    out, _ = job.communicate(timeout=30)
+    assert job.returncode == 7, out
+    args = (tmp_path / "python.args").read_text().split()
+    assert args[args.index("--engine") + 1] == "concurrent"
+
+
+@pytest.mark.skipif(shutil.which("pkill") is None, reason="needs pkill")
+@pytest.mark.parametrize("name", ["impeccable_campaign", "rose_campaign"])
+def test_sigterm_reaches_the_campaign(tmp_path, name) -> None:
+    # As under Dragon: the campaign is a child of the launcher, which does not
+    # pass the signal on.
+    campaign = tmp_path / "campaign.sh"
+    campaign.write_text(
+        f'trap "echo stopped > {tmp_path}/stopped; exit 0" TERM\n'
+        f"touch {tmp_path}/up\nwhile :; do sleep 0.1; done\n"
+    )
+    job = _job(tmp_path, name, CAMPAIGNS / name, f'bash {campaign} "$2" & wait $!; exit $?')
+    deadline = time.time() + 20
+    while not (tmp_path / "up").exists() and time.time() < deadline:
+        time.sleep(0.05)
+    job.send_signal(signal.SIGTERM)
+    out, _ = job.communicate(timeout=20)
+    assert (tmp_path / "stopped").exists(), out
+    assert job.returncode == 0, out
+
+
+@pytest.mark.parametrize("name", ["impeccable_campaign", "rose_campaign"])
+def test_job_submitted_from_another_folder_says_so(tmp_path, name) -> None:
+    job = _job(tmp_path, name, REPO, "exit 0")
+    out, _ = job.communicate(timeout=30)
+    assert job.returncode == 1
+    assert f"submit this job from campaigns/{name}" in out
