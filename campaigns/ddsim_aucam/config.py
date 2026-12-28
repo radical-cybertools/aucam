@@ -129,8 +129,8 @@ class WorkflowsConfig:
     fast_spending_limit: dict[str, float] = field(default_factory=dict)
     slow_spending_limit: dict[str, float] = field(default_factory=dict)
     respect_limit: dict[str, bool] = field(default_factory=lambda: {"fast": True, "slow": True})
-    # CPUs / GPUs one run of each arm may use at once (WorkflowConfig.resources);
-    # AuCaM passes them to the run and cancels a run that reports more.  slow
+    # CPUs / GPUs one run of each arm uses at once (WorkflowConfig.resources): what
+    # it is given at first, and the CPUs it reports and is charged for.  slow
     # defaults to fast.
     fast_resources: dict[str, float] = field(default_factory=dict)
     slow_resources: dict[str, float] = field(default_factory=dict)

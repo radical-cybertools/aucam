@@ -47,7 +47,7 @@ workflows:
     cpu_hours:   0.6
   # slow_spending_limit omitted → fast × slow_step_multiplier
   respect_limit: {fast: true, slow: true}
-  # CPUs one run may use at once (it reports them as cpus_in_use, and its
+  # CPUs one run uses at once (it reports them as cpus_in_use, and its
   # cpu_hours as CPUs × run time).  slow_resources omitted → fast.
   fast_resources:
     cpus: 1

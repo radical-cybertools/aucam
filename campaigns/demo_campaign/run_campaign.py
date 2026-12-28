@@ -97,6 +97,9 @@ FAST_STEP_CPU_H = 0.0002  # CPU-hours per step
 PRECISE_STEP_CPU_H = 0.0003
 REFINE_STEPS = 12
 REFINE_STEP_CPU_H = 0.0002
+# CPUs one run of each sim is built to use.
+FAST_CPUS = 1
+PRECISE_CPUS = 2
 ANALYSIS_S = 0.08
 ANALYSIS_CPU_H = 0.0001
 
@@ -136,7 +139,7 @@ _BAD_REPORT_FIELDS = [
         None,
     ),
     (
-        "cpus_in_use not a number (warn: over-use no longer checked)",
+        "cpus_in_use not a number (warn, dropped)",
         lambda m: {**m, "cpus_in_use": "two"},
         None,
     ),
@@ -159,6 +162,7 @@ def make_sim(
     steps: int,
     step_cpu_h: float,
     p_converge: float,
+    cpus: float = 1,
     respect_limit: bool = True,
     overuse_cpus: bool = False,
     bad_reports: bool = False,
@@ -167,9 +171,11 @@ def make_sim(
 ):
     """A synthetic sim: ``steps`` steps of ``step_cpu_h`` each, ~``p_converge`` convergence.
 
-    It uses the CPUs AuCaM gives it (context["resources"]["cpus"]), or twice
-    that with ``overuse_cpus``, and reports them as cpus_in_use.  Its score
-    starts at ``start``.
+    It is built to use ``cpus`` CPUs, or twice that with ``overuse_cpus``, and
+    reports what it uses as cpus_in_use.  It takes no more than AuCaM gives it
+    (context["resources"]["cpus"]), and does not report that amount as its use:
+    AuCaM learns from the reports, plus 25 %, so the next runs would be given
+    more every time.  Its score starts at ``start``.
     """
     up, down = (0.06, -0.10) if arm == "fast" else (0.04, -0.08)
 
@@ -181,9 +187,8 @@ def make_sim(
             await asyncio.sleep(seconds)
 
         limit = _cpu_limit(context)
-        cpus = float(context.get("resources", {}).get("cpus", 1.0))
-        if overuse_cpus:
-            cpus *= 2
+        given = float(context.get("resources", {}).get("cpus", cpus))
+        in_use = 2 * cpus if overuse_cpus else min(cpus, given)
         score = start
         converging = random.random() < p_converge
         spent = 0.0
@@ -206,7 +211,7 @@ def make_sim(
                 "step": step,
                 "arm": arm,
                 "cpu_hours": spent,
-                "cpus_in_use": cpus,
+                "cpus_in_use": in_use,
                 "sim_score": score,
             }
             iteration = step
@@ -230,27 +235,46 @@ def make_sim(
 
 
 # Quick simulation — 6 steps, ~70 % convergence rate.
-fast_sim = make_sim("fast", steps=6, step_cpu_h=FAST_STEP_CPU_H, p_converge=0.70)
+fast_sim = make_sim("fast", steps=6, step_cpu_h=FAST_STEP_CPU_H, p_converge=0.70, cpus=FAST_CPUS)
 # Careful simulation — 10 steps, ~90 % convergence rate.  Bandit should prefer this arm.
-precise_sim = make_sim("precise", steps=10, step_cpu_h=PRECISE_STEP_CPU_H, p_converge=0.90)
+precise_sim = make_sim(
+    "precise", steps=10, step_cpu_h=PRECISE_STEP_CPU_H, p_converge=0.90, cpus=PRECISE_CPUS
+)
 # --overspend: a precise_sim that runs 3x longer and ignores its spending limit.
 runaway_sim = make_sim(
-    "precise", steps=30, step_cpu_h=PRECISE_STEP_CPU_H, p_converge=0.90, respect_limit=False
+    "precise",
+    steps=30,
+    step_cpu_h=PRECISE_STEP_CPU_H,
+    p_converge=0.90,
+    cpus=PRECISE_CPUS,
+    respect_limit=False,
 )
 # --bad-reports: a fast_sim whose reports have one wrong field per step.
 sloppy_sim = make_sim(
-    "fast", steps=8, step_cpu_h=FAST_STEP_CPU_H, p_converge=0.70, bad_reports=True
+    "fast", steps=8, step_cpu_h=FAST_STEP_CPU_H, p_converge=0.70, cpus=FAST_CPUS, bad_reports=True
 )
 # --bad-score: both arms report the goal metric as text every time, so no
 # workflow can ever satisfy the goal.  Breaking one arm would prove nothing:
 # the other still reports a number and the goal is reached.
-mute_sim = make_sim("fast", steps=6, step_cpu_h=FAST_STEP_CPU_H, p_converge=0.70, bad_score=True)
+mute_sim = make_sim(
+    "fast", steps=6, step_cpu_h=FAST_STEP_CPU_H, p_converge=0.70, cpus=FAST_CPUS, bad_score=True
+)
 mute_precise_sim = make_sim(
-    "precise", steps=10, step_cpu_h=PRECISE_STEP_CPU_H, p_converge=0.90, bad_score=True
+    "precise",
+    steps=10,
+    step_cpu_h=PRECISE_STEP_CPU_H,
+    p_converge=0.90,
+    cpus=PRECISE_CPUS,
+    bad_score=True,
 )
 # --overcpu: a precise_sim that uses twice the CPUs AuCaM gives it.
 greedy_sim = make_sim(
-    "precise", steps=10, step_cpu_h=PRECISE_STEP_CPU_H, p_converge=0.90, overuse_cpus=True
+    "precise",
+    steps=10,
+    step_cpu_h=PRECISE_STEP_CPU_H,
+    p_converge=0.90,
+    cpus=PRECISE_CPUS,
+    overuse_cpus=True,
 )
 
 
@@ -477,8 +501,8 @@ def build_spec(
             #   the campaign while the workflow runs, passes it to the workflow,
             #   and cancels the workflow if it spends more.
             # resources: the CPUs it may use at once, passed in
-            #   context["resources"]; AuCaM cancels a workflow that reports more
-            #   cpus_in_use.  The sims report cpu_hours; a workflow that reports
+            #   context["resources"]; AuCaM then learns them from the cpus_in_use
+            #   its runs report.  The sims report cpu_hours; a workflow that reports
             #   nothing is charged its CPUs × run time.
             WorkflowConfig(
                 name="fast_sim",
@@ -487,7 +511,7 @@ def build_spec(
                 stale_timeout_s=30.0,
                 cancel_grace_s=2.0,  # it stops on CANCEL; AuCaM waits up to 2 s
                 spending_limit={"cpu_hours": round(9 * FAST_STEP_CPU_H, 6)},
-                resources={"cpus": 1},
+                resources={"cpus": FAST_CPUS},
             ),
             WorkflowConfig(
                 name="precise_sim",
@@ -504,7 +528,7 @@ def build_spec(
                 stale_timeout_s=60.0,
                 cancel_grace_s=2.0,
                 spending_limit={"cpu_hours": round(12.5 * PRECISE_STEP_CPU_H, 6)},
-                resources={"cpus": 2},
+                resources={"cpus": PRECISE_CPUS},
             ),
             WorkflowConfig(
                 name="analysis",
