@@ -32,7 +32,7 @@ from ._campaign_support import (  # noqa: F401 — also re-exported
     _WorkflowInstance,
     logger,
 )
-from ._cancelling import CancelMixin
+from ._cancelling import CancelMixin, _finished_itself
 from ._checkpointing import CheckpointMixin
 from ._finishing import FinishMixin
 from ._launching import LaunchMixin
@@ -167,6 +167,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # Types that can never unlock because a dependency source is quarantined.
         self._stranded: dict[str, str] = {}
         self._slow_decide: asyncio.Future | None = None  # decide() still running past its timeout
+        # Workflows cancelled only because AuCaM or its engine stopped, by wf_id:
+        # the final checkpoint keeps them (see _keep_interrupted).
+        self._interrupted: dict[str, ActiveWorkflowRecord] = {}
         # Checkpoints: sequence of the latest one built and written (see _write_ckpt).
         self._ckpt_seq = 0
         self._ckpt_written = 0
@@ -1520,11 +1523,20 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             if task is not None and not task.done():
                 task.cancel()
 
-        # Purge the launch queue immediately — no new workflows should start
-        # after termination, and LaunchRules may have pre-filled it.
-        dropped = self._queue.clear()
-        if dropped:
-            logger.info(f"[CM] {self.name}: cleared {dropped} queued request(s) on shutdown")
+        # Nothing launches once _done is set.  A campaign that ended on its own
+        # has no use for its queue (LaunchRules may have pre-filled it); one that
+        # was interrupted keeps it, and what it was running, for the restart.
+        if reason in FINISHED_EXIT_REASONS:
+            dropped = self._queue.clear()
+            if dropped:
+                logger.info(f"[CM] {self.name}: cleared {dropped} queued request(s) on shutdown")
+        else:
+            now = time.time()
+            for inst in self._active.values():
+                # Not one the controller or a limit was already ending, nor one
+                # whose program has said it is done.
+                if inst.cancel_mode is None and not _finished_itself(inst):
+                    self._interrupted[inst.wf_id] = self._active_record(inst, now)
 
         timeout = self.spec.shutdown_timeout_s
 

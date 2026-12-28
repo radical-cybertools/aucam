@@ -256,6 +256,7 @@ def _request_record(req: LaunchRequest) -> QueuedRequestRecord:
         requester=req.requester,
         spending_limit=dict(req.spending_limit) if req.spending_limit is not None else None,
         resources=dict(req.resources) if req.resources is not None else None,
+        exact=req.exact,
     )
 
 
@@ -273,6 +274,7 @@ def _request_from_record(rec: QueuedRequestRecord) -> LaunchRequest:
         requester=rec.requester,
         spending_limit=rec.spending_limit,
         resources=rec.resources,
+        exact=rec.exact,
     )
 
 

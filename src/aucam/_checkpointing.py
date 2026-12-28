@@ -48,16 +48,7 @@ class CheckpointMixin:
             _request_record(r) for reqs in self._awaiting_config.values() for r in reqs
         ]
         active_records = [
-            ActiveWorkflowRecord(
-                wf_id=inst.wf_id,
-                workflow_type=inst.workflow_type,
-                started_at=inst.started_at,
-                request=_request_record(inst.request),
-                spending_limit=dict(inst.spending_limit),
-                resources=dict(inst.resources),
-                spent_so_far=self._spent_so_far(inst, now, self._spend_keys(inst)),
-            )
-            for inst in self._active.values()
+            self._active_record(inst, now) for inst in self._active.values()
         ] + self._awaiting_resume
         return CampaignCheckpoint(
             campaign_name=self.name,
@@ -99,6 +90,36 @@ class CheckpointMixin:
             ),
         )
 
+    def _active_record(self, inst: _WorkflowInstance, now: float) -> ActiveWorkflowRecord:
+        """A running workflow as a checkpoint record."""
+        return ActiveWorkflowRecord(
+            wf_id=inst.wf_id,
+            workflow_type=inst.workflow_type,
+            started_at=inst.started_at,
+            request=_request_record(inst.request),
+            spending_limit=dict(inst.spending_limit),
+            resources=dict(inst.resources),
+            spent_so_far=self._spent_so_far(inst, now, self._spend_keys(inst)),
+        )
+
+    def _keep_interrupted(self, ckpt: CampaignCheckpoint) -> None:
+        """Put the workflows that stopping the campaign cancelled back in ``active``.
+
+        They were cancelled because AuCaM stopped, not because anyone decided
+        against them, so the next run takes them up as it does after a crash.
+        They are charged already, and a restart charges an active workflow's
+        ``spent_so_far``: that amount moves out of ``spent`` so it counts once.
+        One that completed, failed or went over its limit meanwhile is over.
+        """
+        for wf_id, rec in self._interrupted.items():
+            ended = self._alloc_by_id.get(wf_id)
+            if wf_id in self._active or ended is None or ended.outcome != "cancelled":
+                continue
+            rec.spent_so_far = dict(ended.spent)
+            for key, amount in ended.spent.items():
+                ckpt.spent[key] = max(0.0, ckpt.spent.get(key, 0.0) - amount)
+            ckpt.active.append(rec)
+
     def _checkpoint_path(self):
         if self.spec.checkpoint_dir is None:
             return None
@@ -113,6 +134,8 @@ class CheckpointMixin:
         if finished:
             ckpt.finished = True
             ckpt.exit_reason = self._exit_reason
+        else:
+            self._keep_interrupted(ckpt)
         self._write_ckpt(self._ckpt_seq, path, ckpt)
 
     def _write_ckpt(self, seq: int, path: Any, ckpt: CampaignCheckpoint | str) -> None:
@@ -280,6 +303,7 @@ class CheckpointMixin:
                 requester="cm:recovery",
                 spending_limit=orig.spending_limit if orig is not None else None,
                 resources=orig.resources if orig is not None else None,
+                exact=orig.exact if orig is not None else False,
             )
         )
         return False
