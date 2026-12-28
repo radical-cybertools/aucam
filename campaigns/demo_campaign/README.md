@@ -32,7 +32,7 @@ least 0.7, and waits for that too.
 | `--missing-backend` | The engine has no `local` backend; AuCaM refuses the campaign before anything starts |
 | `--refine` | A sim with a good score makes the controller add a new workflow type, which continues from that score |
 | `--bad-reports` | `fast_sim` reports malformed fields; AuCaM drops them with a `[REPORT]` warning |
-| `--bad-score` | `fast_sim` reports the goal metric as text; AuCaM reports a goal without data |
+| `--bad-score` | Both sims report the goal metric as text; AuCaM reports a goal without data |
 | `--policy science` | The bandit's reward is the final score, not completion |
 | `--policy bandit_tight` | Less exploration |
 | `--policy custom` | A policy that prefers the type that last succeeded |
