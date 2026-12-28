@@ -189,10 +189,13 @@ steps.
   dragon -w ssh --network-config $NET_DIR/slurm.yaml -t tcp run_campaign.py ...
   ```
 - Python `logging` goes to stderr (`.err`), `print()` to stdout (`.out`); CM
-  budget and spending logs are INFO → `.err`.
+  budget and spending logs are INFO → `.err`. `hpc_campaign` sends its logging
+  to stdout, so there they are in `.out`.
 - Dragon re-hooks the root logger during `asyncio.run()`, removing any
   handlers added before `_make_backend()`. Fix: call `_reconfigure_logging()`
   after `_make_backend()` to re-add `StreamHandler(sys.stdout)` and
-  `FileHandler`. See `campaigns/ddsim_aucam/run_campaign.py` for the pattern.
+  `FileHandler`. See `campaigns/hpc_campaign/run_campaign.py` for the pattern.
+  `impress_campaign` writes AuCaM's log to its own file instead (`--aucam-log`);
+  `ddsim_aucam`, `rose_campaign` and `impeccable_campaign` do neither.
 - Stop `TelemetryManager` before `WorkflowEngine.shutdown()`, or its
   background thread hangs the process. See `run_campaign.py` `try/finally`.

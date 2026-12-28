@@ -23,7 +23,8 @@ these names**:
   [find out if it should pause or stop](#responding-to-signals);
 - `context` — the `context` of this launch request, plus `workflow_id` (this
   instance, e.g. to seed it), what AuCaM gave it (`spending_limit` and
-  `resources`), and `cm_env` (for [programs](#running-a-program)).
+  `resources`), what an hour of its run time is charged if it does not report
+  (`cost_rate`), and `cm_env` (for [programs](#running-a-program)).
 
 ```python
 async def my_worker(flow, reporter: WorkflowReporter, context: dict) -> None:
@@ -134,6 +135,7 @@ code there, pass it on:
 |---|---|
 | `CM_WORKFLOW_ID`, `CM_CAMPAIGN_ID` | This workflow and its campaign |
 | `CM_SPENDING_LIMIT_<DIM>`, `CM_RESOURCES_<KEY>` | What AuCaM gave this workflow |
+| `CM_COST_RATE_<DIM>` | What an hour of its run time is charged in each dimension it does not report |
 | `CM_DATA_ENDPOINT`, `CM_DATA_BACKEND` | How to reach the data backend |
 
 ## Reporting

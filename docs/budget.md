@@ -36,7 +36,7 @@ To charge a workflow, AuCaM uses the first source it has, in this order:
 | Source | What is charged | Needs |
 |---|---|---|
 | **Reports** | The totals in the workflow's last report | The workflow reports that dimension |
-| **Declared rate × time** | the rate × its run time | `resources`, or a `cost_rate` that overrides it |
+| **Declared rate × time** | the rate × its run time | `resources`, or a `cost_rate` that replaces it |
 | **Nothing** | nothing: the type is [set aside](running.md#when-a-type-is-set-aside) | — |
 
 Reports come first because the workflow knows what it spent. Where there is
@@ -52,7 +52,10 @@ workflow uses it or not, and the cost is knowable before the run.
   dimensions: `cost_rate={"cpu_hours": 32.0}` charges 32 CPU-hours for every hour
   a workflow of that type runs. It is a fallback and nothing more. AuCaM takes it
   as given and never learns, averages or corrects it, so a wrong figure stays
-  wrong for the whole campaign.
+  wrong for the whole campaign. It replaces the whole rate from `resources`, so
+  list every dimension to charge: with `resources={"cpus": 32}`, adding
+  `cost_rate={"llm_tokens": 2000.0}` stops the charge for CPU-hours, and
+  `cost_rate={"cpu_hours": 32.0, "llm_tokens": 2000.0}` keeps it.
 - **`resources`** charges in the same way when a type declares no `cost_rate`:
   `resources={"cpus": 32}` means 32 CPU-hours an hour. It reaches only CPU- and
   GPU-hours, so a campaign budgeted in anything else (node hours, `llm_tokens`)
