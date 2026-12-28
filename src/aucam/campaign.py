@@ -768,7 +768,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     def _collect_telemetry(self) -> TelemetrySnapshot:
         running_wall_s = {wf_id: inst.run_seconds() for wf_id, inst in self._active.items()}
         node_resources: dict[str, NodeResources] = {}
-        # wf_id → "{backend}/{node_id}" — built from Rhapsody TaskStarted events.
+        # wf_id → "{backend}/{node_id}", from the node_id a workflow reports.
         wf_node: dict[str, str] = {}
 
         telemetry = self._telemetry
@@ -794,20 +794,10 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                             net_sent_bytes=getattr(ev, "net_sent_bytes", 0.0),
                             net_recv_bytes=getattr(ev, "net_recv_bytes", 0.0),
                         )
-                # Map each active workflow to its node via TaskStarted events.
-                for ev in event_log:
-                    if ev.event_type != _asyncflow.TASK_STARTED:
-                        continue
-                    wf_id = getattr(ev, "workflow_id", None)
-                    node_id = getattr(ev, "node_id", None)
-                    backend = getattr(ev, "backend", None)
-                    if wf_id in self._active and node_id and backend:
-                        wf_node[wf_id] = f"{backend}/{node_id}"
             except Exception:
                 logger.debug("[CM] Failed to read Rhapsody resource events", exc_info=True)
 
         # Per-workflow live consumption — from reported metrics or wall_s fallback.
-        # Also overlay workflow-reported node_id (primary) over asyncflow-derived wf_node.
         running_consumption: dict[str, dict[str, float]] = {}
         for wf_id, inst in self._active.items():
             wall_s = running_wall_s[wf_id]
@@ -816,8 +806,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 cpu_s = _reported_amount(report.metrics.get("cpu_seconds"))
                 cpu_s = wall_s if cpu_s is None else cpu_s
                 gpu_s = report.metrics.get("gpu_seconds")
-                # Prefer workflow-reported node_id over asyncflow TaskStarted event.
-                # Normalize: workflow may report FQDN ("cn106.hpc.example.edu")
+                # Normalize the node: workflow may report FQDN ("cn106.hpc.example.edu")
                 # while node_resources keys use "{backend}/{short}" ("dragon/cn106").
                 # Match by short hostname so the formats align.
                 reported_node = report.metrics.get("node_id")
