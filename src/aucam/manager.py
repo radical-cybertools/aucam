@@ -182,7 +182,7 @@ class CampaignManager:
             try:
                 # Only what AuCaM started is AuCaM's to stop.
                 if started_here and telemetry is not None:
-                    await telemetry.stop()
+                    await _asyncflow.stop_telemetry(telemetry)
                     logger.info("[CM] asyncflow telemetry stopped")
             except Exception:
                 logger.warning("[CM] stopping asyncflow telemetry failed", exc_info=True)
@@ -210,7 +210,7 @@ class CampaignManager:
         """Refuse an engine that cannot run ``spec``, before anything starts."""
         if _asyncflow.is_shut_down(flow):
             raise RuntimeError("the AsyncFlow engine has been shut down; create a new one")
-        loop = getattr(flow, "loop", None)
+        loop = _asyncflow.event_loop(flow)
         if loop is not None and loop is not asyncio.get_running_loop():
             raise RuntimeError(
                 "the AsyncFlow engine belongs to another event loop: create it in the "

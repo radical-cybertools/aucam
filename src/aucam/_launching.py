@@ -146,10 +146,7 @@ class LaunchMixin:
     ) -> asyncio.Future:
         """Register ``body`` as an AsyncFlow block for workflow ``wf_id`` and start it."""
         # _fut_box lets _block read its own future after registration
-        # completes.  asyncflow sets block_fut.block["uid"] inside
-        # async_wrapper (asynchronously), but that attribute is guaranteed to
-        # be present by the time execute_block calls _block, because asyncflow's
-        # execute_block reads block_fut.block["uid"] itself before calling it.
+        # completes: by then the engine has given it its tag (unit_tag()).
         _fut_box: list = [None]
 
         async def _block(*a, **kw):
@@ -158,7 +155,7 @@ class LaunchMixin:
                 inst.mark_block_started()
             f = _fut_box[0]
             if f is not None:
-                block_uid = getattr(f, "block", {}).get("uid")
+                block_uid = _asyncflow.unit_tag(f)
                 if block_uid:
                     self._wf_tags[block_uid] = wf_id
                     logger.debug("[BLOCK-TAG] wf=%s block_uid=%s", wf_id, block_uid)
@@ -169,8 +166,7 @@ class LaunchMixin:
 
         _block.__name__ = body.__name__
         _block.__qualname__ = body.__qualname__
-        registered = _asyncflow.as_block(self._flow, _block)
-        _fut_box[0] = registered(workflow_id=wf_id, **call_kwargs)
+        _fut_box[0] = _asyncflow.start_unit(self._flow, _block, wf_id, call_kwargs)
         return _fut_box[0]
 
     @staticmethod
@@ -303,7 +299,7 @@ class LaunchMixin:
         _asyncflow.emit(
             self._flow,
             self._telemetry,
-            "TaskStarted",
+            _asyncflow.TASK_STARTED,
             task_id=wf_id,
             workflow_id=wf_id,
             attributes={"aucam.campaign": self.name, "aucam.wf_type": request.workflow_type},

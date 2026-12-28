@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import numbers
 from collections.abc import Iterable
-from pathlib import Path
 from typing import Any
 
 from . import _asyncflow
@@ -163,7 +162,7 @@ class AccountingMixin:
         if not ckpt_path or not session_id:
             return {}, {}
 
-        matches = list(Path(ckpt_path).glob(f"{session_id}.*.telemetry.jsonl"))
+        matches = _asyncflow.telemetry_files(ckpt_path, session_id)
         if not matches:
             return {}, {}
 
@@ -188,12 +187,12 @@ class AccountingMixin:
 
     def _track_task_state(self, etype: str, tag: Any, task_uid: Any) -> None:
         """Record a task's state for task_counts(); blocks are not tasks."""
-        if not task_uid or not tag or str(task_uid).startswith("block."):
+        if not task_uid or not tag or _asyncflow.is_unit(task_uid):
             return
-        if etype in self._TASK_END_EVENTS:
+        if etype in _asyncflow.TASK_END_EVENTS:
             self._task_states.pop(task_uid, None)
             return
-        state = self._TASK_STATE_OF.get(etype)
+        state = _asyncflow.TASK_STATE_OF.get(etype)
         if state is None:
             return
         wf_id = self._wf_tags.get(tag)
@@ -253,18 +252,18 @@ class AccountingMixin:
         etype = getattr(event, "event_type", "")
         attrs = getattr(event, "attributes", None) or {}
         res = attrs.get("resources")
-        tag = attrs.get("asyncflow.workflow_id")
+        tag = _asyncflow.event_tag(event)
         task_uid = getattr(event, "task_id", None)
         self._track_task_state(etype, tag, task_uid)
-        if tag and not res and etype in ("TaskStarted", *self._TASK_END_EVENTS):
+        if tag and not res and etype in (_asyncflow.TASK_STARTED, *_asyncflow.TASK_END_EVENTS):
             self._note_no_task_resources()
 
         # Inner-block registration: asyncflow emits TaskCreated (no resources)
         # for every block, tagged with its parent block/workflow.  If the parent
         # is already mapped, propagate the mapping to the child so tasks inside
         # nested blocks are charged to the same wf_id.
-        if not res and etype == "TaskCreated" and tag and task_uid:
-            if isinstance(task_uid, str) and task_uid.startswith("block."):
+        if not res and etype == _asyncflow.TASK_CREATED and tag and task_uid:
+            if _asyncflow.is_unit(task_uid):
                 parent_wf_id = self._wf_tags.get(tag)
                 if parent_wf_id is not None and task_uid not in self._wf_tags:
                     self._wf_tags[task_uid] = parent_wf_id
@@ -284,18 +283,22 @@ class AccountingMixin:
 
         # One of its tasks runs, so it does.  Not a block starting, nor AuCaM's
         # own event for the launch (task_id == wf_id): both come before the work.
-        if etype == "TaskStarted" and task_uid != wf_id and not str(task_uid).startswith("block."):
+        if (
+            etype == _asyncflow.TASK_STARTED
+            and task_uid != wf_id
+            and not _asyncflow.is_unit(task_uid)
+        ):
             started = self._active.get(wf_id)
             if started is not None:
                 started.mark_running(getattr(event, "event_time", None), source="a task event")
         if not res:
             return
 
-        if etype == "TaskCreated":
+        if etype == _asyncflow.TASK_CREATED:
             self._task_level.add(wf_id)
             return
 
-        if etype == "TaskStarted":
+        if etype == _asyncflow.TASK_STARTED:
             self._task_level.add(wf_id)
             if task_uid:
                 self._active_tasks[task_uid] = {
@@ -312,7 +315,7 @@ class AccountingMixin:
             )
             return
 
-        if etype not in self._TASK_END_EVENTS:
+        if etype not in _asyncflow.TASK_END_EVENTS:
             return
 
         # Remove from active-tasks window before computing burn rate.
