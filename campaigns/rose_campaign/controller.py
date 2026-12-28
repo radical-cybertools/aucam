@@ -345,10 +345,6 @@ class SliceController(CampaignController):
                                 cpus * n * self.cfg.controller.seconds_per_iteration / 3600, 4
                             )
                         },
-                        # The default requester, "policy_agent": AuCaM feeds a
-                        # finished workflow's reward to the bandit only for
-                        # requests from it, so any other name would leave the
-                        # bandit choosing blind.
                     )
                 )
                 self.events.append(

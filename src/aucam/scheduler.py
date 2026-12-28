@@ -51,6 +51,8 @@ logger = logging.getLogger(__name__)
 class SchedulingContext:
     """
     Snapshot passed to SchedulingPolicy.select() on each scheduling tick.
+    A policy can change it, for example to count down free slots: the limits
+    AuCaM enforces afterwards are its own.
 
     running_by_type       — {workflow_type: count} currently active in this campaign.
     max_concurrency       — campaign-level concurrent-workflow cap.

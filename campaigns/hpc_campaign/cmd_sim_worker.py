@@ -34,10 +34,12 @@ def main() -> int:
     # This run's spending limit from AuCaM; spending = its CPUs × wall time.
     limit = float(os.environ.get("CM_SPENDING_LIMIT_CPU_HOURS", "inf"))
     respect = os.environ.get("DEMO_RESPECT_LIMIT", "1") == "1"
-    # The CPUs AuCaM gave it (CM_RESOURCES_CPUS); twice that to overuse them.
-    cpus = float(os.environ.get("CM_RESOURCES_CPUS", "1"))
+    # The CPUs it is built to use, but no more than AuCaM gave it
+    # (CM_RESOURCES_CPUS); twice what it is built for to overuse them.
+    need = float(os.environ.get("DEMO_CPUS", "1"))
+    cpus = min(need, float(os.environ.get("CM_RESOURCES_CPUS", need)))
     if os.environ.get("DEMO_RESPECT_RESOURCES", "1") != "1":
-        cpus *= 2
+        cpus = 2 * need
     t0 = time.monotonic()
 
     def spent() -> float:

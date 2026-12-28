@@ -139,17 +139,22 @@ def make_miniapps_worker(
     engine: str = "concurrent",
     expected_wall_hours: float | None = None,
     respect_limit: bool = True,
+    cpus: float = 1.0,
 ):
     """Return an AuCaM block function bound to the given MiniApps config dict.
 
     AuCaM passes each run its spending limit (context["spending_limit"]).  A run
     that respects it runs only as many simulations as fit (fit_to_limit); every
-    report carries the run's cpu_hours so far (wall time × the CPUs AuCaM gave
-    it, context["resources"]) and the CPUs it uses (cpus_in_use), so AuCaM can
-    cancel a run that spends past its limit.  How many CPUs it uses at once is the
-    engine backend's business: it places the tasks and decides what its nodes
-    can hold.  The MiniApps pipeline sets its own
-    parallelism, so the run does not resize its tasks to the resources.
+    report carries the CPUs it uses (cpus_in_use) and its cpu_hours so far (wall
+    time × those CPUs), so AuCaM can cancel a run that spends past its limit.
+    Where they come from is the engine backend's business: it places the tasks
+    and decides what its nodes can hold.
+
+    ``cpus`` is what one run uses, from the config.  The MiniApps pipeline sets
+    its own parallelism and does not resize to what AuCaM gives it
+    (context["resources"]), so that is not what the run reports: AuCaM learns
+    the type's resources from the reports, plus 25 %, and would give the next
+    runs more each time, and charge them for it.
 
     Using a factory (instead of a module-level configure()) ensures that
     concurrent campaigns with different configs each get their own closure
@@ -162,7 +167,6 @@ def make_miniapps_worker(
     async def miniapps_worker(
         flow, reporter: WorkflowReporter, context: dict | None = None
     ) -> None:
-        cpus = float((context or {}).get("resources", {}).get("cpus", 1.0))
         root = _ddsim_root()
         adapted_cls = _get_adapted_class()
         t0 = time.monotonic()

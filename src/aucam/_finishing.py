@@ -426,11 +426,11 @@ class FinishMixin:
             if _inst.cancel_mode == "graceful":
                 self._write_in_background(self.spec.data_backend.clear_signal(_inst.wf_id))
 
-        # Update scheduler policy, controller counters, and history.
-        # DAG-triggered and init requests were not selected by the policy,
-        # so they must not feed back into the policy's arm statistics.
-        if _inst.request.requester == "policy_agent":
-            self._call_hook("policy.on_outcome", self._policy.on_outcome, _inst.request, result)
+        # Update scheduler policy, controller counters, and history.  The policy
+        # learns from every workflow, whoever requested it: one launched by a
+        # dependency, at the start or after a restart says as much about its
+        # type as one the controller asked for.
+        self._call_hook("policy.on_outcome", self._policy.on_outcome, _inst.request, result)
         self._call_hook("controller.on_complete", self.spec.controller.on_complete, result)
         self._record_type_totals(result, actual_spent)
         self._raise_after_limit_cancel(_inst)

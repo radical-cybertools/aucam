@@ -49,8 +49,8 @@ The controller can give each request a priority, for example
 `CRITICAL`, `HIGH`, `NORMAL` (the default) and `LOW`.
 
 - A request starts only when no request with a higher priority can use the free slot,
-  because its type is at its limit or its resources do not fit. So `LOW` work can wait
-  for as long as there is other work.
+  because its type is at its limit or what it is given does not fit the budget left. So
+  `LOW` work can wait for as long as there is other work.
 - Every built-in policy follows this. The bandit, `LLMSchedulingPolicy` and
   `ADRSchedulingPolicy` choose among the requests with the highest priority. Leave the
   priority at `NORMAL` to let them choose freely.
@@ -84,10 +84,10 @@ others.
 
 ## The bandit
 
-The default policy is a *bandit* (UCB1). It learns from each finished workflow
-which types do well. It mostly launches those, but keeps trying the types it
-knows little about, and does so less as the budget runs down. By default, a
-workflow that completes counts as 1 and any other as 0.
+The default policy is a *bandit* (UCB1). It learns from each finished workflow,
+whoever requested it, which types do well. It mostly launches those, but keeps
+trying the types it knows little about, and does so less as the budget runs down.
+By default, a workflow that completes counts as 1 and any other as 0.
 
 - `reward_fn=` changes what counts as doing well, for example the final score.
 - `cost_aware=True` prefers the cheaper of two types that do equally well.
@@ -200,6 +200,10 @@ Subclass `SchedulingPolicy` and override what you need:
 | `refresh(ctx, queued, obs)` | Do slow work, such as a model call, in the background |
 | `on_outcome(...)` | Learn from a finished workflow |
 | `state()` / `restore(state)` | Save what was learned, and load it after a restart |
+
+After `select()` and `size()`, AuCaM checks every request against the concurrency
+limits and the budget itself. A policy cannot start more than they allow, whatever
+it returns or changes in `ctx`.
 
 To learn how much a workflow should get, `size()` can use `ctx.allocations`. It
 lists what each finished workflow got and how much **progress** it made toward

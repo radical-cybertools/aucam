@@ -81,6 +81,58 @@ def test_each_type_keeps_its_own_cap(policy, priority):
     assert ctl.peak["small"] == 3
 
 
+class Rewrites(FIFOSchedulingPolicy):
+    """Asks for everything, and changes the caps it is shown to ``cap``."""
+
+    def __init__(self, cap: int) -> None:
+        self.cap = cap
+
+    def select(self, candidates, ctx):
+        for t in ("big", "small"):
+            ctx.max_running_by_type[t] = self.cap
+        return list(candidates)
+
+
+@pytest.mark.parametrize("cap", [0, 99])
+def test_a_policy_cannot_change_the_caps(cap):
+    running = {"big": 0, "small": 0}
+    peak = dict(running)
+
+    def counted(name: str):
+        async def run(flow, reporter: WorkflowReporter) -> None:
+            running[name] += 1
+            peak[name] = max(peak[name], running[name])
+            await asyncio.sleep(0.05)
+            await reporter.emit(score=1.0)
+            running[name] -= 1
+
+        return run
+
+    def _type(name: str, **kw) -> WorkflowConfig:
+        return WorkflowConfig(
+            spending_limit={"cpu_hours": 1000.0},
+            resources={"cpus": 1},
+            name=name,
+            workflow=counted(name),
+            launch_on_start=False,
+            **kw,
+        )
+
+    ctl = Fill()
+    spec = CampaignSpec(
+        name="caps",
+        budget=CampaignBudget(max_concurrent_workflows=5, max_concurrency_per_workflow=3),
+        controller=ctl,
+        workflows=[_type("big", max_running=1), _type("small")],
+        scheduling_policy=Rewrites(cap),
+        policy_interval_s=0.01,
+        shutdown_timeout_s=5.0,
+    )
+    asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
+    assert ctl.completed == {"big": 5, "small": 5}
+    assert peak == {"big": 1, "small": 3}
+
+
 def test_max_running_validation():
     with pytest.raises(ValueError):
         WorkflowConfig(

@@ -54,26 +54,33 @@ N_ITERS_B = max(3, N_ITERS // 3)  # sim_worker_b: faster, fewer iters (auto-deri
 # Whether each workflow type stays within the spending limit AuCaM gives it
 # (campaign_overuse.yaml turns this off for one type to show AuCaM cancelling it).
 RESPECT_LIMIT = {"sim_worker": True, "sim_worker_b": True, "analysis_worker": True}
-# False: the run uses twice the CPUs AuCaM gave it (the resource use case).
+# CPUs one run of each type is built to use, set from `resources` in the campaign
+# YAML.  It does not follow what AuCaM gives a run: AuCaM learns a type's
+# resources from the cpus_in_use its runs report, plus 25 %, so a run that
+# reported what it was given would be given more every time.
+CPUS_USED = {"sim_worker": 1.0, "sim_worker_b": 1.0, "analysis_worker": 1.0}
+# False: the run uses twice those CPUs (the resource use case).
 RESPECT_RESOURCES = {"sim_worker": True, "sim_worker_b": True, "analysis_worker": True}
 
 
 class RunBudget:
     """This run's spending limit and resources from AuCaM, and its spending so far.
 
-    The run uses the CPUs AuCaM gave it (context["resources"]["cpus"], 1 if
-    none), or twice that when configured to overuse them; spending is those
-    CPUs × the run's wall time.  Both go to AuCaM in every report
-    (``metrics()``: a running ``cpu_hours`` total and ``cpus_in_use``).  A run
-    that respects its limit stops before a step that would take it past it.
+    The run uses the CPUs it is built for (CPUS_USED), but no more than AuCaM
+    gave it (context["resources"]["cpus"]), or twice what it is built for when
+    configured to overuse them; spending is those CPUs × the run's wall time.
+    Both go to AuCaM in every report (``metrics()``: a running ``cpu_hours``
+    total and ``cpus_in_use``).  A run that respects its limit stops before a
+    step that would take it past it.
     """
 
     def __init__(self, context: dict | None, name: str) -> None:
         lim = (context or {}).get("spending_limit", {}).get("cpu_hours")
         self.limit = float(lim) if lim is not None else math.inf
         self.respect = RESPECT_LIMIT.get(name, True)
-        given = float((context or {}).get("resources", {}).get("cpus", 1.0))
-        cpus = given if RESPECT_RESOURCES.get(name, True) else 2 * given
+        need = CPUS_USED.get(name, 1.0)
+        given = float((context or {}).get("resources", {}).get("cpus", need))
+        cpus = min(need, given) if RESPECT_RESOURCES.get(name, True) else 2 * need
         self.name, self.cpus, self.t0 = name, cpus, time.monotonic()
         if cpus != given:
             logger.info("[%s] given %g CPUs, using %g", name, given, cpus)
@@ -121,6 +128,7 @@ def configure(
     analysis_steps: int | None = None,
     respect_limit: dict[str, bool] | None = None,
     respect_resources: dict[str, bool] | None = None,
+    cpus_used: dict[str, float] | None = None,
 ) -> None:
     """Override timing constants before the campaign starts.
 
@@ -139,6 +147,8 @@ def configure(
         RESPECT_LIMIT.update(respect_limit)
     if respect_resources:
         RESPECT_RESOURCES.update(respect_resources)
+    if cpus_used:
+        CPUS_USED.update(cpus_used)
 
 
 async def sim_worker(flow, reporter: WorkflowReporter, context: dict | None = None) -> None:
@@ -368,6 +378,7 @@ async def cmd_sim_worker(flow, context: dict) -> None:
         "DEMO_SLEEP_S": ITER_SLEEP_S,
         "DEMO_RESPECT_LIMIT": int(RESPECT_LIMIT["sim_worker"]),
         "DEMO_RESPECT_RESOURCES": int(RESPECT_RESOURCES["sim_worker"]),
+        "DEMO_CPUS": CPUS_USED["sim_worker"],
     }
     program = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cmd_sim_worker.py")
 

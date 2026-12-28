@@ -99,12 +99,15 @@ def build_spec(
     fast_cfg = ccfg.workflows.fast_config()
     slow_cfg = ccfg.workflows.slow_config()
     wcfg = ccfg.workflows
+    fast_resources = wcfg.fast_resources
+    slow_resources = wcfg.slow_resources or fast_resources
     fast_worker = _wf_mod.make_miniapps_worker(
         fast_cfg.to_dict(),
         arm_label="fast",
         engine=engine,
         expected_wall_hours=wcfg.fast_wall_hours,
         respect_limit=wcfg.respect_limit["fast"],
+        cpus=fast_resources.get("cpus", 1.0),
     )
     slow_worker = _wf_mod.make_miniapps_worker(
         slow_cfg.to_dict(),
@@ -112,6 +115,7 @@ def build_spec(
         engine=engine,
         expected_wall_hours=wcfg.slow_wall_hours(),
         respect_limit=wcfg.respect_limit["slow"],
+        cpus=slow_resources.get("cpus", 1.0),
     )
 
     stale = ccfg.workflows.miniapps.stale_timeout_s
@@ -132,7 +136,7 @@ def build_spec(
                 launch_on_start=True,
                 on_completion=_on_complete,
                 spending_limit=ccfg.workflows.fast_spending_limit,
-                resources=ccfg.workflows.fast_resources,
+                resources=fast_resources,
             ),
             WorkflowConfig(
                 name="miniapps_slow",
@@ -142,7 +146,7 @@ def build_spec(
                 launch_on_start=True,
                 on_completion=_on_complete,
                 spending_limit=ccfg.workflows.resolved_slow_spending_limit(),
-                resources=ccfg.workflows.slow_resources or ccfg.workflows.fast_resources,
+                resources=slow_resources,
             ),
         ],
         policy_interval_s=ccfg.policy_interval_s,

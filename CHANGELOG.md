@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   every `Goal` is met. The controller sees what is left in `obs["goals_unmet"]`.
   A controller that returns `terminate=True` still ends the campaign at once; with
   goals unmet, that is now reported as `controller_terminate`.
+- The scheduling policy learns from every finished workflow:
+  `SchedulingPolicy.on_outcome()` is called whoever requested it. Workflows
+  launched by a dependency, at the start of the campaign or after a restart, and
+  requests a controller made with its own `requester`, used to be left out, so the
+  bandit never learned a type launched only by a dependency.
 - **Breaking:** `CampaignManager` takes the AsyncFlow engine, instead of creating
   one from `backend=`: `CampaignManager(flow)`, with
   `flow = await WorkflowEngine.create(backend=[...])`. The engine is yours: AuCaM
@@ -177,6 +182,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A scheduling policy that changes `ctx.max_running_by_type` in `select()` no longer
+  changes the per-type limits AuCaM enforces.
 - `CampaignManager.run()` returns only when the campaign has really finished.
   - When `max_consecutive_failures` ended a campaign, it returned while the other
     workflows were still in their grace period, so they could lose the state they

@@ -457,6 +457,11 @@ def main() -> None:
             "sim_worker_b": ccfg.workflows.sim_worker_b.respect_resources,
             "analysis_worker": ccfg.workflows.analysis_worker.respect_resources,
         },
+        cpus_used={
+            "sim_worker": ccfg.workflows.sim_worker.resources.get("cpus", 1.0),
+            "sim_worker_b": ccfg.workflows.sim_worker_b.resources.get("cpus", 1.0),
+            "analysis_worker": ccfg.workflows.analysis_worker.resources.get("cpus", 1.0),
+        },
     )
 
     level = logging.DEBUG if gcfg.verbose else logging.INFO
