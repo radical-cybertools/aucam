@@ -161,8 +161,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._goals_unmet: list[str] | None = None  # None: not checked yet
         # Structural failures in a row, per type (reset by a completion).
         self._structural_failures: dict[str, int] = {}
-        # Completions AuCaM had no way to charge, per type.
-        self._unchargeable: dict[str, int] = {}
+        # What AuCaM had no way to charge a completed workflow for: type -> dimensions.
+        self._uncharged_types: dict[str, list[str]] = {}
         self._quarantine_dropped = 0  # requests dropped for a quarantined type
         # Types that can never unlock because a dependency source is quarantined.
         self._stranded: dict[str, str] = {}
@@ -351,6 +351,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._unknown_types.discard(name)
         logger.info("[CM] %s: workflow type %r added", self.name, name)
         self._warn_limits_over_budget([wfc])
+        self.spec._warn_if_unchargeable([wfc])
         if name in self._types_to_add_again:
             # Added before the restart: its requests were restored.
             self._types_to_add_again.discard(name)
@@ -1775,6 +1776,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     def quarantined(self) -> dict[str, str]:
         """Workflow types set aside after failing without producing anything."""
         return dict(self._quarantined)
+
+    @property
+    def uncharged(self) -> dict[str, list[str]]:
+        """What AuCaM could not charge completed workflows for: type -> dimensions."""
+        return {t: list(keys) for t, keys in self._uncharged_types.items()}
 
     @property
     def stranded(self) -> dict[str, str]:

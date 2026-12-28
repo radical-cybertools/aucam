@@ -92,6 +92,7 @@ Every setting and result field. Classes and methods are in the
 | `unfit_dropped` | How many requests were dropped because they did not fit the budget |
 | `quarantined` | Types [set aside](running.md#when-a-type-is-set-aside), each with the reason |
 | `quarantine_dropped` | Queued requests dropped with them |
+| `uncharged` | Per type, what AuCaM could not charge it for: limited by the campaign, not reported and with no rate |
 | `stranded` | Types that can never run: every source of their dependency was set aside |
 | `controller_errors` | How often `decide()` failed or timed out |
 | `report_issues` | Reported values that AuCaM had to ignore |

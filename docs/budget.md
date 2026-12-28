@@ -57,7 +57,9 @@ workflow uses it or not, and the cost is knowable before the run.
   `resources={"cpus": 32}` means 32 CPU-hours an hour. It reaches only CPU- and
   GPU-hours, so a campaign budgeted in anything else (node hours, `llm_tokens`)
   is charged for it only from reports, or from a `cost_rate` naming that
-  dimension:
+  dimension. A type whose `spending_limit` names a dimension that is neither
+  reported nor covered by a rate is
+  [set aside](running.md#when-a-type-is-set-aside):
 
     ```python
     await reporter.emit(

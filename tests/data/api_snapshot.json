@@ -1117,7 +1117,8 @@
    "finished",
    "quarantined",
    "stranded",
-   "quarantine_dropped"
+   "quarantine_dropped",
+   "uncharged"
   ],
   "fields": {
    "budget_cancels": "0",
@@ -1140,6 +1141,7 @@
    "spent": "<factory>",
    "stranded": "<factory>",
    "summary": "<factory>",
+   "uncharged": "<factory>",
    "unfit_dropped": "0"
   },
   "kind": "class",

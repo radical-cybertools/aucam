@@ -292,3 +292,7 @@ class CampaignOutcome:
     stranded: dict[str, str] = field(default_factory=dict)
     # Launch requests dropped because their workflow type was set aside.
     quarantine_dropped: int = 0
+    # Workflow type -> dimensions the campaign limits that AuCaM could not charge
+    # it for: a completed workflow did not report them and no charge rate covers
+    # them.  `spent` leaves them out, so the campaign may have spent more.
+    uncharged: dict[str, list[str]] = field(default_factory=dict)

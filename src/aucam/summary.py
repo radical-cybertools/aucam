@@ -122,6 +122,14 @@ def format_campaign_summary(outcome: CampaignOutcome) -> str:
     _section(
         lines, "spent:", [f"    {k:<20}: {v:.6f}" for k, v in sorted((outcome.spent or {}).items())]
     )
+    _section(
+        lines,
+        "not charged (missing from spent):",
+        [
+            f"    {t:<20}: {', '.join(keys)}"
+            for t, keys in sorted((outcome.uncharged or {}).items())
+        ],
+    )
     _section(lines, "goals:", [f"    {_goal(g)}" for g in (outcome.goals or [])])
     _section(
         lines,

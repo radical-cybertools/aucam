@@ -500,11 +500,11 @@ class CampaignSpec(BaseModel):
             return max(5.0, self.policy_interval_s)
         return float(self.idle_exit_s)
 
-    def _warn_if_unchargeable(self) -> None:
-        """Say up front which types AuCaM will only be able to charge if they report.
+    def _warn_if_unchargeable(self, workflows: list[WorkflowConfig]) -> None:
+        """Say up front what AuCaM will only be able to charge if it is reported.
 
-        A type no charge rate can be derived for has no fallback: a run of it
-        that completes without reporting cannot be charged at all, and AuCaM
+        A dimension no charge rate can be derived for has no fallback: a run
+        that completes without reporting it cannot be charged for it, and AuCaM
         sets the type aside when that happens.  That is much better said before
         the campaign starts than discovered an hour in.
 
@@ -517,24 +517,38 @@ class CampaignSpec(BaseModel):
         from ._campaign_support import _charge_rate  # noqa: PLC0415
 
         example = sorted(self.budget.spending)[0]
-        for wfc in self.workflows:
-            if _charge_rate(wfc.resources, wfc.cost_rate):
+        for wfc in workflows:
+            rate = _charge_rate(wfc.resources, wfc.cost_rate)
+            if not rate:
+                logger.warning(
+                    "[CM] %s: workflow type %r declares no amount a charge rate comes from, so "
+                    "AuCaM can charge it only what its workflows report themselves.  A run "
+                    "that completes without reporting %s cannot be charged, and the type is "
+                    "then set aside.  Either have its workflows report their spending, or "
+                    "give it a fallback, e.g. cost_rate={%r: <cost per hour>}.",
+                    self.name,
+                    wfc.name,
+                    " / ".join(sorted(self.budget.spending)),
+                    example,
+                )
                 continue
-            logger.warning(
-                "[CM] %s: workflow type %r declares no amount a charge rate comes from, so "
-                "AuCaM can charge it only what its workflows report themselves.  A run "
-                "that completes without reporting %s cannot be charged, and the type is "
-                "then set aside.  Either have its workflows report their spending, or "
-                "give it a fallback, e.g. cost_rate={%r: <cost per hour>}.",
-                self.name,
-                wfc.name,
-                " / ".join(sorted(self.budget.spending)),
-                example,
-            )
+            # Its own limit names what it is expected to spend.
+            missing = sorted((set(wfc.spending_limit) & set(self.budget.spending)) - set(rate))
+            if missing:
+                logger.warning(
+                    "[CM] %s: the campaign limits %s and workflow type %r has a "
+                    "spending_limit for it, but no charge rate covers it%s.  Its workflows "
+                    "must report it under exactly that name, 0 included: a run that "
+                    "completes without it cannot be charged, and the type is then set aside.",
+                    self.name,
+                    " / ".join(missing),
+                    wfc.name,
+                    " (cost_rate replaces the rate from resources)" if wfc.cost_rate else "",
+                )
 
     def model_post_init(self, __context: Any) -> None:
         self._check_values()
-        self._warn_if_unchargeable()
+        self._warn_if_unchargeable(self.workflows)
         if self.data_backend is None:
             from .data_backend import LocalDictBackend  # noqa: PLC0415
 

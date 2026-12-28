@@ -98,12 +98,14 @@ rest, in two cases:
   name, a wrong signature, a missing import. A run that reported, or whose tasks
   ran, did real work, so a poor result counts as the science failing, not the
   type being broken.
-- **There is no way to charge it.** It completed, reported no spending, and
-  declares no amount a charge rate comes from -- `resources` naming only things
-  AuCaM cannot price, such as `{"llm_tokens": 2000}`, counts as none. Its runs
-  would go on against a
-  limit that never moves, and the campaign would finish reporting a spend that
-  left them out. See [how spending is measured](budget.md#how-spending-is-measured).
+- **There is no way to charge it.** It completed a run that AuCaM cannot charge for
+  something the campaign limits. The type's own `spending_limit` says what it is
+  expected to spend: each dimension it names, and the campaign limits, must be
+  reported by its workflows or covered by a [charge rate](budget.md#how-spending-is-measured).
+  An agent with a limit in `llm_tokens` that reports no `llm_tokens`, or reports them
+  under another name, is set aside. A workflow that used none reports 0. A type with
+  no rate at all that reports no spending is set aside too. Its runs would go on
+  against a limit that never moves.
 
 The log says so at `ERROR`, with how many queued requests were dropped with it:
 
@@ -116,7 +118,8 @@ without it.
 Afterwards `outcome.quarantined` maps each type that was set aside to the reason,
 `outcome.quarantine_dropped` counts the requests dropped with them, and
 `outcome.stranded` names the types that can never run because every source of
-their dependency was set aside.
+their dependency was set aside. `outcome.uncharged` names, for each type, what AuCaM
+could not charge it for. `outcome.spent` leaves that out.
 
 Two cases end differently. If the goal needs that type, nothing can reach the
 goal, so the campaign ends with `goal_type_quarantined`. If it is the only type
