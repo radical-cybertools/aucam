@@ -176,6 +176,8 @@ class FinishMixin:
             _inst.cancel_handle.cancel()
         if fut.cancelled() and _inst.cancel_mode is None:
             _inst.cancel_mode = "forced"  # cancelled outside _cancel (e.g. the engine)
+            if _asyncflow.is_shut_down(self._flow):
+                self._interrupted[_inst.wf_id] = self._active_record(_inst, time.time())
         if _inst.finish:
             # Ended with FINISH: the controller judged it done, so it counts as
             # a completion however it was stopped, and no cancel counter moves.

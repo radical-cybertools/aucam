@@ -182,6 +182,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A campaign stopped by a signal, by `CampaignManager.stop()` or by its engine
+  shutting down continues after a restart, as it does after a crash. Its last
+  checkpoint used to be written after the queue was emptied and the running
+  workflows were cancelled, so a restart had neither.
+- `LaunchRequest.exact` survives a restart.
+- A workflow always has a spending limit. When a policy's `size()` returns an
+  `Allocation` that leaves out a dimension, the default sizing fills it in; the run
+  used to have no limit there, and nothing was held against the campaign for it.
 - A scheduling policy that changes `ctx.max_running_by_type` in `select()` no longer
   changes the per-type limits AuCaM enforces.
 - `CampaignManager.run()` returns only when the campaign has really finished.

@@ -86,7 +86,8 @@ def test_signal_shuts_campaign_down_gracefully(tmp_path) -> None:
     assert out["o"].exit_reason == "signal"
     ckpt = json.loads((tmp_path / "sig.json").read_text())
     assert ckpt["cancelled"] == 1  # final checkpoint written after cancel
-    assert ckpt["active"] == []
+    # The workflow the signal ended is kept, to start again after a restart.
+    assert [r["workflow_type"] for r in ckpt["active"]] == ["s"]
 
 
 # ── 2. per-type cap enforced by the scheduler ────────────────────────────────

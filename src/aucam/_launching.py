@@ -7,6 +7,7 @@ methods use the instance state that _CampaignInstance.__init__ sets up.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import time
 import uuid
 from typing import Any
@@ -21,6 +22,7 @@ from ._campaign_support import (
 )
 from .reporter import clean_report
 from .scheduler import (
+    SchedulingPolicy,
     SizingContext,
 )
 from .spec import WorkflowConfig, env_name_part
@@ -229,9 +231,15 @@ class LaunchMixin:
         if alloc is None:
             return None
         # Keep positive amounts only; run time is limited by max_wall_time_s.
+        # Where the policy named none, the default sizing decides: without a
+        # limit nothing would be held against the campaign for the run, and
+        # nothing would stop it.  ``remaining`` is left out so that it always
+        # answers; whether the result fits is checked by the caller.
+        default = SchedulingPolicy().size(request, dataclasses.replace(ctx, remaining={}))
         alloc.spending_limit = {
             k: float(v)
-            for k, v in alloc.spending_limit.items()
+            for limits in (default.spending_limit if default else {}, alloc.spending_limit)
+            for k, v in limits.items()
             if k != "wall_hours" and v is not None and float(v) > 0
         }
         alloc.resources = {

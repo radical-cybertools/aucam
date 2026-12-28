@@ -75,6 +75,7 @@ class QueuedRequestRecord:
     # The request's own amounts (None: the scheduler decides).
     spending_limit: dict | None = None
     resources: dict | None = None
+    exact: bool = False  # LaunchRequest.exact
 
 
 @dataclass
