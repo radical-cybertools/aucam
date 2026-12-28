@@ -44,14 +44,17 @@ No GPU required; runs on CPU.
 ```bash
 export WORK_DIR=<your_work_dir>
 export SBATCH_ACCOUNT=<project>-delta-gpu
-mkdir -p campaigns/ddsim_aucam/logs
+cd campaigns/ddsim_aucam           # submit from here: the log paths are relative
+mkdir -p logs                      # before sbatch: Slurm opens the log files first
 
-# Concurrent engine (GPU node):
-ENGINE=concurrent sbatch campaigns/ddsim_aucam/delta_sbatch.sh
-
-# Dragon engine (CPU, single-node):
-ENGINE=dragon sbatch campaigns/ddsim_aucam/delta_sbatch.sh
+sbatch delta_sbatch.sh                      # Dragon engine, the default
+ENGINE=concurrent sbatch delta_sbatch.sh    # concurrent engine
 ```
+
+Both engines train and predict on the GPU. The job asks for one; to use more,
+change `--gpus-per-node` in the script and `miniapps.gpus_per_node` together.
+The job fails in Slurm if the campaign does: it ends with exit code 0 only for
+`goals_satisfied`, `campaign_idle` or `spending_limit`.
 
 Uses `campaign_hpc.yaml` (`total_num_sim=20`, `num_step=1000`).
 Logs land in `campaigns/ddsim_aucam/logs/ddsim_<jobid>.out`.

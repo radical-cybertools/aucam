@@ -228,8 +228,12 @@ def _log_outcome(outcome: CampaignOutcome) -> None:
         logging.info("[CM] %s: spent: %s", outcome.campaign_name, spent_str)
 
 
-async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace) -> None:
-    """Create the engine and the CampaignManager, run the campaign, print results."""
+# How a campaign ends when nothing went wrong; anything else is exit code 1.
+_EXPECTED_EXITS = ("goals_satisfied", "campaign_idle", "spending_limit")
+
+
+async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace) -> int:
+    """Run the campaign and print its results; return the exit code."""
     backend = await _make_backend(gcfg.engine)
 
     # Dragon's runtime init re-hooks the root logger — re-apply after it returns.
@@ -293,6 +297,7 @@ async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace
         for t in pending:
             t.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
+    return 0 if outcome.exit_reason in _EXPECTED_EXITS else 1
 
 
 # ── Infrastructure ─────────────────────────────────────────────────────────────

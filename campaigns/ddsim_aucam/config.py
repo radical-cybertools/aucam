@@ -90,6 +90,9 @@ class MiniAppsConfig:
     # Python executable for sim/train/predict/selection tasks.
     # Empty string → MiniAppsWorkflow uses sys.executable (the launcher Python).
     executable: str = ""
+    # GPUs in the job (read on Dragon only).  Training and prediction run on the
+    # first and simulations on the others, or on whatever is free if there is one.
+    gpus_per_node: int = 1
 
     def to_dict(self) -> dict:
         """Return a dict suitable for MiniAppsWorkflow(config=...)."""
@@ -103,6 +106,7 @@ class MiniAppsConfig:
             "free_resources_for_train": self.free_resources_for_train,
             "clean_unregistered_sims": self.clean_unregistered_sims,
             "debug": self.debug,
+            "gpus_per_node": self.gpus_per_node,
         }
         # Expanded here rather than where they are written, so a config can name
         # an environment variable and the workflow receives a real path.
@@ -276,6 +280,7 @@ def load_campaign(path: str | Path) -> CampaignConfig:
                 free_resources_for_train=bool(ma.get("free_resources_for_train", True)),
                 clean_unregistered_sims=bool(ma.get("clean_unregistered_sims", False)),
                 executable=str(ma.get("executable") or ""),
+                gpus_per_node=int(ma.get("gpus_per_node", 1)),
             ),
         ),
         policy_interval_s=float(d.get("policy_interval_s", 2.0)),

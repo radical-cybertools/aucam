@@ -1,4 +1,4 @@
-# Campaign template — HPC (Delta SLURM, GPU node, concurrent engine).
+# Campaign template — HPC (Delta SLURM, GPU node).
 #
 # Each campaign runs two arms simultaneously:
 #   miniapps_fast — num_step as given below
@@ -19,7 +19,7 @@ budget:
   max_concurrent: 1
   max_concurrency_per_workflow: 1
   spending:
-    cpu_hours: 6.25       # ~6 completions at ~120–220 s each; 0 or remove to disable
+    cpu_hours: 6.25       # ~6 completions at ~120–220 s each; remove to disable
 
 miniapps:
   total_num_sim:          20
@@ -30,6 +30,7 @@ miniapps:
   num_epochs:            200
   stale_timeout_s:      1800.0
   home_dir: ""                  # empty → ~/MiniApps
+  gpus_per_node:           1    # GPUs in the job; Dragon trains on the first, runs sims on the others
   debug: false
   free_resources_for_train: true
   clean_unregistered_sims: true

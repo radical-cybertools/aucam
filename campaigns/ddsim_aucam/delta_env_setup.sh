@@ -21,7 +21,7 @@ MINIAPPS_PYTHON="${MINIAPPS_PYTHON:-${VE}/bin/python}"
 export VE DDSIM_DIR MINIAPPS_PYTHON
 
 # mpi4py needs libmpi.so at runtime; Cray MPICH sets MPICH_DIR but not LD_LIBRARY_PATH.
-if [ -n "${MPICH_DIR}" ]; then
+if [ -n "${MPICH_DIR:-}" ]; then
     export LD_LIBRARY_PATH="${MPICH_DIR}/lib:${LD_LIBRARY_PATH:-}"
 fi
 
