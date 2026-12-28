@@ -144,6 +144,12 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # Set when a stop is decided outside the loop (a done callback), so
         # nothing more launches before _shutdown() runs.
         self._stopping = False
+        # Workflows that have finished, and how many of them a policy cycle has
+        # taken into account since: the campaign may not end for its budget, or
+        # for being idle, before its goals were checked against all of them.
+        self._finished_n = 0
+        self._finished_seen = 0
+        self._budget_end_due = False  # ends for its budget after the next cycle
         self._stale_cancels = 0
         self._walltime_cancels = 0
         self._budget_cancels = 0  # runs cancelled for exceeding their own spending limit
@@ -155,6 +161,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._finish_errors = 0  # workflows whose finish raised and were settled
         self._unknown_dropped = 0  # launch requests for unknown workflow types
         self._unknown_types: set[str] = set()
+        self._limit_warned: set[str] = set()  # types with a request limit of 0 or less
         # Workflow types set aside because they failed structurally: type -> why.
         # Not checkpointed, so a restart gives every type another chance.
         self._quarantined: dict[str, str] = {}
@@ -297,6 +304,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             # would keep the campaign from going idle.
             self._quarantine_dropped += 1
             return
+        self._warn_unusable_limit(request)
         if wf_type in self._dep_satisfied:
             self._queue.push(request)
             self._slot_event.set()
@@ -459,6 +467,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 not self._queue
                 and not self._active
                 and self._spending_limit_reached()
+                and self._goals_up_to_date()
                 and not self._done
             ):
                 await self._shutdown(reason="spending_limit")
@@ -475,6 +484,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 and not self._active
                 and no_pending
                 and self._policy_cycles > 0
+                and self._goals_up_to_date()
             ):
                 if _idle_since is None:
                     _idle_since = time.monotonic()
@@ -487,6 +497,21 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 await asyncio.wait_for(self._slot_event.wait(), timeout=2.0)
             except TimeoutError:
                 pass
+
+    def _goals_up_to_date(self) -> bool:
+        """A policy cycle has checked the goals since the last workflow finished.
+
+        A cycle can take long (decide() may await a model).  Ending the campaign
+        meanwhile would report a goal that the last workflow reached as missed.
+        """
+        return self._finished_seen >= self._finished_n
+
+    def _end_for_budget(self) -> None:
+        """End with "spending_limit", once the goals have been checked."""
+        if self._goals_up_to_date():
+            self._start_shutdown("spending_limit")
+        else:
+            self._budget_end_due = True
 
     def _spending_limit_reached(self) -> bool:
         """Return True when actual + in-flight spending meets any campaign limit.
@@ -550,7 +575,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             return
         if self._spending_limit_reached():
             if not self._active:
-                self._start_shutdown("spending_limit")
+                self._end_for_budget()
             return
 
         max_concurrent = min(self.spec.budget.max_concurrent_workflows, self._allowed)
@@ -706,15 +731,16 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         if not self._active and not launched and not self._done:
             queued = self._queue.candidates()
             if (queued and all(id(r) in unfit for r in queued)) or (not queued and dropped):
-                self._start_shutdown("spending_limit")
+                self._end_for_budget()
 
     # ── Policy loop ──────────────────────────────────────────────────────────
 
     async def _policy_loop(self) -> None:
         while not self._done:
             # Wake either after policy_interval_s or immediately when any
-            # workflow completes — whichever comes first.
-            self._completion_event.clear()
+            # workflow completes — whichever comes first.  The event is cleared
+            # after the wait: one that completed during the last cycle must wake
+            # this one, not wait for the next interval.
             try:
                 await asyncio.wait_for(
                     self._completion_event.wait(),
@@ -722,8 +748,10 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 )
             except TimeoutError:
                 pass
+            self._completion_event.clear()
             if self._done:
                 break
+            finished = self._finished_n
             try:
                 await self._run_policy_cycle()
             except asyncio.CancelledError:
@@ -737,6 +765,15 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                     self._cycle_errors,
                     exc_info=self._cycle_errors <= 3,  # traceback for the first few
                 )
+            # Also after a cycle that failed, or the campaign could never end.
+            if finished != self._finished_seen:
+                self._finished_seen = finished
+                self._slot_event.set()  # the scheduler may be waiting for this to end
+            if self._budget_end_due and self._goals_up_to_date():
+                self._budget_end_due = False
+                # With requests queued, the scheduler decides whether they fit.
+                if not self._active and not self._queue:
+                    self._start_shutdown("spending_limit")
 
     async def _collect_live_reports(self) -> dict:
         reports = {}
@@ -1021,7 +1058,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._last_obs = obs
         self._apply_auto_cancels(result, live_reports, now)
         if self._campaign_limit_hit(now):
-            await self._shutdown(reason="spending_limit")
+            reached = self._declared_goals_met(obs)
+            await self._shutdown(reason="goals_satisfied" if reached else "spending_limit")
             return
 
         active_count = len(self._active)
@@ -1138,17 +1176,21 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # Build the snapshot in the event loop (thread-safe), then write to
         # disk in a thread so the I/O doesn't stall the policy cycle.
         if self.spec.checkpoint_dir is not None:
-            self._ckpt_seq += 1
-            asyncio.ensure_future(
-                asyncio.get_event_loop().run_in_executor(
-                    None,
-                    self._write_ckpt,
-                    self._ckpt_seq,
-                    self._checkpoint_path(),
-                    # Serialized here, in the loop: the thread gets only text.
-                    serialize_checkpoint(self._build_checkpoint()),
+            try:
+                # Serialized here, in the loop: the thread gets only text.
+                text = serialize_checkpoint(self._build_checkpoint())
+            except Exception:
+                # The goals below must be checked whatever a checkpoint holds.
+                logger.warning(
+                    "[CKPT] %s: no checkpoint in this policy cycle", self.name, exc_info=True
                 )
-            )
+            else:
+                self._ckpt_seq += 1
+                asyncio.ensure_future(
+                    asyncio.get_event_loop().run_in_executor(
+                        None, self._write_ckpt, self._ckpt_seq, self._checkpoint_path(), text
+                    )
+                )
 
         if result.terminate:
             # The controller's own goal (goal_type / goal_n, or a custom
@@ -1456,6 +1498,16 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             return False
         return not ctrl.is_goal_reached()
 
+    def _declared_goals_met(self, obs: dict) -> bool:
+        """The campaign has goals (Goals, goal_type / goal_n) and all are met."""
+        own = vars(self.spec.controller)
+        counts = own.get("_goal_type") is not None and own.get("_goal_n") is not None
+        return (
+            bool(self._goals or counts)
+            and self._check_goals(obs)
+            and not self._count_goal_pending()
+        )
+
     def _check_goals(self, obs: dict) -> bool:
         """All goals are met (see _unmet_goals); True when there are none."""
         return not self._unmet_goals(obs)
@@ -1510,6 +1562,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._done = True
         self._exit_reason = reason
         self._slot_event.set()  # wake scheduler so it exits promptly
+        self._completion_event.set()  # and the policy loop, for the same reason
 
         for task in (self._refresh_task, self._slow_decide):
             if task is not None and not task.done():

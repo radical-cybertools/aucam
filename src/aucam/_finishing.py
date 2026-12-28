@@ -20,6 +20,7 @@ from ._campaign_support import (
 from .reporter import clean_report
 from .types import (
     AllocationRecord,
+    CampaignDecision,
     LaunchPriority,
     LaunchRequest,
     WorkflowResult,
@@ -113,6 +114,7 @@ class FinishMixin:
         workflow is settled so it never stays active or holds its limit.
         """
         progress: dict[str, Any] = {}
+        self._finished_n += 1
         try:
             self._finish_workflow(fut, _inst, progress)
         except Exception:
@@ -424,7 +426,7 @@ class FinishMixin:
             self._record_metrics(_inst)
 
         if self.spec.data_backend is not None:
-            self._write_in_background(self.spec.data_backend.delete_report(_inst.wf_id))
+            self._write_in_background(self._retire_report(_inst, cancelled=rc == -1))
             if _inst.cancel_mode == "graceful":
                 self._write_in_background(self.spec.data_backend.clear_signal(_inst.wf_id))
 
@@ -449,6 +451,19 @@ class FinishMixin:
         self._check_quarantine(result, status)
         self._check_unchargeable(result, status, spend_source)
         self._count_failure(status)
+
+    async def _retire_report(self, inst: _WorkflowInstance, cancelled: bool) -> None:
+        """Remove a finished workflow's report from the data backend.
+
+        A program followed after a restart has no task to cancel, so CANCEL is
+        all that can stop it.  It is sent last, because removing the report
+        removes the signal too.  Not when AuCaM itself is stopping: the next
+        run follows the program again.
+        """
+        backend = self.spec.data_backend
+        await backend.delete_report(inst.wf_id)
+        if cancelled and inst.adopted_at is not None and inst.wf_id not in self._interrupted:
+            await backend.write_signal(inst.wf_id, CampaignDecision.CANCEL)
 
     # Structural failure: the workflow failed having produced nothing — a bad
     # backend name, a wrong signature, a missing import.  A run that reported,
@@ -728,6 +743,9 @@ class FinishMixin:
 
             if ok:
                 self._dep_triggered.add(trigger_key)
+                if dep.target in self._quarantined:
+                    self._quarantine_dropped += 1  # set aside: never launched again
+                    continue
                 first_unlock = dep.target not in self._dep_satisfied
                 if first_unlock:
                     # Unlock the target type so future enqueue() calls go through.

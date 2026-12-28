@@ -20,6 +20,8 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
+from .data_backend import _json_default
+
 logger = logging.getLogger(__name__)
 
 CHECKPOINT_VERSION = 1
@@ -236,7 +238,7 @@ def serialize_checkpoint(ckpt: CampaignCheckpoint) -> str:
     another thread: serializing there would walk dicts the loop keeps
     changing.
     """
-    return json.dumps(_to_json(ckpt), indent=2)
+    return json.dumps(_to_json(ckpt), indent=2, default=_json_default)
 
 
 def archive_checkpoint(path: Path | str, label: str) -> Path | None:

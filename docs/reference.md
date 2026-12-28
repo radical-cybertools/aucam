@@ -49,7 +49,7 @@ Every setting and result field. Classes and methods are in the
 |---|---|---|
 | `name` | — | Required |
 | `workflow` | — | Required: the [workflow itself](workflows.md#writing-a-workflow), an async function that takes `flow` |
-| `spending_limit` | — | Required: what one workflow may spend, at first |
+| `spending_limit` | — | Required: what one workflow may spend, at first. Each amount must be above 0; leave out a dimension the type does not spend |
 | `resources` | `{}` | The allocation one workflow is given: CPUs / GPUs it may use at once. Also the rate it is charged at, one unit per hour, when it reports nothing |
 | `cost_rate` | `{}` | Overrides that rate — a node billed as a whole, a dimension that is not hardware — e.g. `{"cpu_hours": 32.0}`. Charged per hour of run time whatever the allocation, and never learned |
 | `learn` | `True` | `False` keeps `spending_limit` and `resources` fixed |
