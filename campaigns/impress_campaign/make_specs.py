@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Write the experiments' six IMPRESS specs from IMPRESS's own mock spec.
+"""Write the experiments' three IMPRESS specs from IMPRESS's own mock spec.
 
 The experiments need three workflow types that differ in how hard the target
-is -- tractable, borderline, refractory -- and, for experiment 2, three more
-that keep improving a design instead of stopping at the first one that clears
-every bar.
+is: tractable, borderline and refractory.
 
 They are not kept in this repository.  IMPRESS owns the spec format, its
 thresholds and its chain, and a copy here would go stale the moment IMPRESS
@@ -14,7 +12,7 @@ of three lines, which keeps that file's own comments in every arm:
 
     campaign_id                            the arm's name, for provenance
     params.mock_rfd3_design.difficulty     how hard the target is
-    target_front / max_cycles              (quality arms) keep improving
+    target_front / max_cycles              when a run stops
 
 `difficulty` is the one knob in the mock spec with no counterpart on the real
 tools, and the base spec says what its values mean: 0.25 "passes everything";
@@ -92,10 +90,6 @@ STAGNATION_LIMIT = 4
 #: the arm marginal by construction rather than by bisection.  None leaves the
 #: base spec's value (50); --marginal-steps moves it.
 BORDERLINE_STEPS = 110
-# Experiment 2 asks for N good designs, so a run must be allowed to keep
-# improving: the controller, not the spec, decides when it has had enough.
-QUALITY_TARGET_FRONT = 8
-QUALITY_MAX_CYCLES = 40
 
 
 def _base_spec(given: str | None) -> Path:

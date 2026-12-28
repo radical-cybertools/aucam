@@ -392,3 +392,9 @@ def test_backend_endpoint_parsing(descriptor, host, port, endpoint) -> None:
 def test_backend_rejects_bad_endpoints(descriptor) -> None:
     with pytest.raises(ValueError, match="host:port"):
         RhapsodyRedisBackend(descriptor)
+
+
+@pytest.mark.parametrize("text", ['["ab"]', '[["a", 1]]', "[]", "5", '"a"'])
+def test_metrics_must_be_a_json_object(cm_env, capsys, text) -> None:
+    assert cli_main(["emit", "--metrics", text]) == 2
+    assert "--metrics must be a JSON object" in capsys.readouterr().err

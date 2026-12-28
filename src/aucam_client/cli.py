@@ -70,10 +70,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         rep = Reporter()
         if args.cmd == "emit":
-            metrics = dict(args.metrics or {})
+            metrics = {} if args.metrics is None else args.metrics
             if not isinstance(metrics, dict):
                 raise TypeError("--metrics must be a JSON object")
-            metrics.update(dict(args.metric))
+            metrics = {**metrics, **dict(args.metric)}
             rep.emit(score=args.score, metrics=metrics, iteration=args.iteration)
         elif args.cmd == "done":
             rep.done(args.rc)

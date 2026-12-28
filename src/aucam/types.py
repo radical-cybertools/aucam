@@ -217,9 +217,8 @@ class TelemetrySnapshot:
                            uses workflow-reported cpu_seconds/gpu_seconds from
                            reporter.emit() when available, falls back to wall_s.
     wf_node              — maps each active wf_id to its node key
-                           ("{backend}/{node_id}"); built from workflow-reported
-                           node_id (primary) and asyncflow TaskStarted events
-                           (fallback). Used by controllers to correlate
+                           ("{backend}/{node_id}"), for workflows that report a
+                           node_id metric. Used by controllers to correlate
                            node_resources with running workflows.
     """
 

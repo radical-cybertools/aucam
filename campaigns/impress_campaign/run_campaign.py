@@ -52,7 +52,6 @@ from aucam import (
     CampaignBudget,
     CampaignManager,
     CampaignSpec,
-    WorkflowConfig,
     format_campaign_summary,
 )
 
@@ -224,38 +223,15 @@ def build_spec(
     limit and resource numbers come from the IMPRESS offer (the same numbers the
     IMPRESS campaign enforces internally), keeping them consistent.
     """
-    try:
-        from impress_a.integrations.aucam import reward_fn as impress_reward_fn
-        from impress_a.integrations.aucam import workflow_config as impress_workflow_config
+    from impress_a.integrations.aucam import reward_fn, workflow_config
 
-        wf_config_kwargs = impress_workflow_config(
-            spec_path,
-            name="impress",
-            model=model,
-            report_interval_s=report_interval_s,
-            guard=guard,
-        )
-        wf_config = wf_config_kwargs  # already a WorkflowConfig
-        reward_fn = impress_reward_fn
-    except ImportError:
-        # IMPRESS not installed: fall back to manual config (useful for testing)
-        logger.warning(
-            "impress_a not importable — falling back to manually configured WorkflowConfig. "
-            "Install IMPRESS-A (`pip install -e /path/to/IMPRESS/agent`) for full integration."
-        )
-        from impress_a.integrations.aucam import make_impress_worker  # will also raise if absent
-
-        wf_config = WorkflowConfig(
-            name="impress",
-            workflow=make_impress_worker(
-                spec_path, model=model, guard=guard, report_interval_s=report_interval_s
-            ),
-            stale_timeout_s=ccfg.workflows.impress.stale_timeout_s,
-            launch_on_start=True,
-            spending_limit=ccfg.workflows.impress.spending_limit,
-            resources=ccfg.workflows.impress.resources,
-        )
-        reward_fn = None
+    wf_config = workflow_config(
+        spec_path,
+        name="impress",
+        model=model,
+        report_interval_s=report_interval_s,
+        guard=guard,
+    )
 
     ctrl = ImpressController(
         goal_n=ccfg.controller.goal_n,
@@ -263,13 +239,9 @@ def build_spec(
         budget_warn_fraction=ccfg.controller.budget_warn_fraction,
     )
 
-    # Bandit with IMPRESS-aware reward (progress fraction) when available,
-    # else default throughput reward.
+    # Bandit with IMPRESS's own reward (progress fraction).
     if scheduling_policy is None:
-        policy_kwargs = {}
-        if reward_fn is not None:
-            policy_kwargs["reward_fn"] = reward_fn
-        scheduling_policy = BanditSchedulingPolicy(**policy_kwargs)
+        scheduling_policy = BanditSchedulingPolicy(reward_fn=reward_fn)
 
     spending: dict[str, float] = {}
     for dim in ("cpu_hours", "gpu_hours"):
@@ -339,7 +311,6 @@ _WF_SPECS = {
     "marginal": "mock-yield-marginal.yaml",
     "dead_end": "mock-yield-dead.yaml",
 }
-_QUALITY_SPECS = _WF_SPECS
 
 
 def build_multi_arm_spec(
@@ -387,9 +358,8 @@ def build_multi_arm_spec(
     # refuse to start it at all.
     campaign_spending = _spending_for(ccfg.budget)
     specs_path = Path(specs_dir)
-    wf_specs = _QUALITY_SPECS if quality_bar else _WF_SPECS
     wf_configs = []
-    for wf_type, spec_file in wf_specs.items():
+    for wf_type, spec_file in _WF_SPECS.items():
         type_cfg = getattr(ccfg.workflows, wf_type, None)
         overrides: dict = {}
         if not per_wf_budget:
@@ -423,9 +393,9 @@ def build_multi_arm_spec(
         )
 
     if quality_bar:
-        bars = objective_bars(specs_path / next(iter(wf_specs.values())))
+        bars = objective_bars(specs_path / next(iter(_WF_SPECS.values())))
         ctrl = QualityController(
-            workflow_types=list(wf_specs),
+            workflow_types=list(_WF_SPECS),
             bars=bars,
             quality_bar=quality_bar,
             goal_n=ccfg.controller.goal_n,
@@ -444,7 +414,7 @@ def build_multi_arm_spec(
         cost_aware = True if cost_aware is None else cost_aware
     else:
         ctrl = MultiArmController(
-            workflow_types=list(wf_specs),
+            workflow_types=list(_WF_SPECS),
             goal_n=ccfg.controller.goal_n,
             budget_warn_fraction=ccfg.controller.budget_warn_fraction,
             telemetry_path=telemetry_path,
@@ -632,13 +602,12 @@ async def run(
                 # to `goal`.
                 ccfg.controller.goal_n = NO_GOAL
                 args.goal_n = NO_GOAL
-        wf_specs = _QUALITY_SPECS if (rung or args.quality_bar) else _WF_SPECS
-        _check_specs(specs_dir, wf_specs)
+        _check_specs(specs_dir, _WF_SPECS)
         if args.seed is not None:
-            specs_dir = _seeded_specs(specs_dir, wf_specs, args.seed)
+            specs_dir = _seeded_specs(specs_dir, _WF_SPECS, args.seed)
             logger.info("[SEED] %d: specs in %s", args.seed, specs_dir)
         # All three types use the same backend; build routes from any spec.
-        spec_path = str(Path(specs_dir) / next(iter(wf_specs.values())))
+        spec_path = str(Path(specs_dir) / next(iter(_WF_SPECS.values())))
         name = "impress-multi-arm"
         spec = build_multi_arm_spec(
             name=name,

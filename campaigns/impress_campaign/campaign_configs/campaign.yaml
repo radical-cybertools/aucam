@@ -48,7 +48,6 @@ workflows:
       cpus: 4
       gpus: 1
     stale_timeout_s: 3600.0    # cancel workflow if no report received in this window
-    respect_limit: true
     score_floor: 0.0           # cancel this workflow mid-run if progress drops below this (0 = off)
 
 policy_interval_s: 5.0

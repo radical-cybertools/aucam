@@ -81,8 +81,8 @@ of its own.
 
 A workflow reports to the controller after every tool call that comes back:
 its estimate and SE for each compound, and its `cpus_in_use`; an `fg`
-workflow also sends how many results are in. Between calls it polls for
-CANCEL, and it runs at most as many calls at once as the CPUs it was given
+workflow also sends how many results are in. It runs at most as many calls at
+once as the CPUs it was given
 (`context["resources"]["cpus"]`).
 
 What AuCaM adds is every decision about where the 480 units go — and since
@@ -339,7 +339,7 @@ stage's duration × this instead of burning a kernel).
 | `funnel.py` | the workload: targets, stages, what a compound has been measured at, what it costs, `P(lead)` and `posterior()`. No AuCaM in it. | the state every decision reads |
 | `controller.py` | **the experiment's two sides.** `--mode split` is the mini-app's policy, `--mode steer` AuCaM's: what to launch, what to cancel, when the goal is met. One file so the arms are read side by side. | launch, cancel, stop |
 | `scheduler.py` | `ImpeccablePolicy`, an AuCaM `SchedulingPolicy`: `select()` orders the queue, `size()` sets each run's CPUs. Only the `full` arm uses it. | order, resources |
-| `workflows.py` | `make_stage_block(stage, …)` — the block AuCaM launches for one stage, and the reporting and CANCEL polling inside it. | the workflow boundary |
+| `workflows.py` | `make_stage_block(stage, …)` — the block AuCaM launches for one stage, and the reporting inside it. | the workflow boundary |
 | `config.py` | the dataclasses behind `campaign_configs/*.yaml`, and where the mini-app is imported from (`IMPECCABLE_DIR`). | knobs |
 | `run_campaign.py` | one campaign: builds the spec, runs it, writes `results/<arm>-c<cpus>-s<seed>.json`. | one run |
 | `run_experiments.sh` | the sweep: every arm × CPU count × seed, then `summarize.py` and `plot_results.py`. | the experiment |
