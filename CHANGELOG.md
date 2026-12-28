@@ -182,6 +182,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A goal that the last workflow the budget allows has met is no longer reported as
+  missed. While a slow `decide()` was still running, the campaign could end with
+  `exit_reason="spending_limit"` and `goal_reached=False`. The goals are now checked
+  against every finished workflow before the budget, or being idle, ends a campaign.
+- `run()` returns as soon as the campaign has ended. It could wait for the rest of
+  `policy_interval_s`, 60 s by default. A workflow that finishes during a policy cycle
+  now starts the next cycle at once, as documented, instead of at the next interval.
+- A workflow type that was set aside is no longer launched by its dependencies.
+- A value that a checkpoint cannot hold no longer keeps a campaign from ending. With
+  something other than JSON in a `LaunchRequest.context`, or a `state()` that raises,
+  every policy cycle failed before the goals were checked. That context entry or state
+  is now left out, with a warning, and the rest is saved. NumPy values are converted.
+- `WorkflowConfig.spending_limit` must be above 0. An amount of 0, below 0 or NaN used to
+  mean no limit at all, and now raises `ValueError`: leave out a dimension that the type
+  does not spend. In a `LaunchRequest`, the limit AuCaM gives the type applies instead,
+  with a warning. A type that has learned a cost of 0 keeps its starting limit.
+- An error in the controller's `get_summary()` or `is_goal_reached()` at the end of a
+  campaign no longer loses its outcome. It is logged, and the outcome has an empty summary.
+- CANCEL reaches a program that AuCaM follows after a restart. The signal was removed
+  together with the program's report, so without a grace period the program ran on. It is
+  sent as well to a program that is given up as lost and started again. Stopping AuCaM
+  itself does not stop such a program unless its type has a grace period.
 - A limit in something a workflow does not report is no longer ignored. AuCaM took a
   workflow as charged when it could charge it for anything, so in a campaign limited
   in `llm_tokens` a few CPU-seconds from `resources` were enough: the tokens counted

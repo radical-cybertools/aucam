@@ -162,6 +162,17 @@ def test_a_dependent_type_is_reported_as_stranded():
     assert outcome.completed.get("after", 0) == 0
 
 
+def test_a_dependency_does_not_launch_a_type_that_was_set_aside():
+    outcome = _run(
+        Asker(["good"], rounds=8),
+        [_wfc("good", good), _wfc("broken", broken)],
+        dependencies=[WorkflowDependency(source="good", target="broken")],
+    )
+    assert outcome.completed == {"good": 8}
+    assert outcome.failed == {"broken": 2}
+    assert outcome.quarantine_dropped >= 5
+
+
 def test_the_only_type_is_never_set_aside():
     """Setting it aside would leave nothing to run, and AuCaM does not end a
     campaign for failures unless max_consecutive_failures asks it to."""

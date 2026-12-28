@@ -92,14 +92,12 @@ class CancelMixin:
                 f"[WORKFLOW-{inst.wf_id}] did not exit within its grace period — cancelling"
             )
         inst.cancel_mode = "forced"
-        if inst.adopted_at is not None and self.spec.data_backend is not None:
-            # No task handle: ask the program to stop; it may keep running.
+        if inst.adopted_at is not None and inst.wf_id not in self._interrupted:
+            # No task handle: _retire_report() asks the program to stop; it may
+            # keep running.
             logger.warning(
                 f"[WORKFLOW-{inst.wf_id}] adopted after a restart — AuCaM cannot stop its "
-                f"program; sent CANCEL"
-            )
-            self._write_in_background(
-                self.spec.data_backend.write_signal(inst.wf_id, CampaignDecision.CANCEL)
+                f"program; sending CANCEL"
             )
         inst.future.cancel()
 

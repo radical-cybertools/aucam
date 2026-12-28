@@ -240,6 +240,20 @@ class CampaignManager:
             goal_check = bool(ctrl.is_goal_reached())
         except AttributeError:  # same: no goal_type / goal_n attributes
             goal_check = False
+        except Exception:
+            # The campaign's work is done: an error here must not lose its outcome.
+            logger.warning("[CM] %s: is_goal_reached() raised", spec.name, exc_info=True)
+            goal_check = False
+        summary: dict = {}
+        try:
+            if hasattr(ctrl, "get_summary"):
+                summary = ctrl.get_summary()
+        except Exception:
+            logger.warning(
+                "[CM] %s: get_summary() raised — the outcome has no summary",
+                spec.name,
+                exc_info=True,
+            )
         # The goal is reached when all declared goals were satisfied, or when the
         # controller's own goal check (e.g. goal_type / goal_n) is met with no
         # declared goal left unmet.
@@ -254,7 +268,7 @@ class CampaignManager:
             goal_reached=inst.exit_reason == "goals_satisfied" or goal_check,
             exit_reason=inst.exit_reason,
             spent=spent,
-            summary=ctrl.get_summary() if hasattr(ctrl, "get_summary") else {},
+            summary=summary,
             budget_cancels=getattr(inst, "budget_cancels", 0),
             unfit_dropped=getattr(inst, "unfit_dropped", 0),
             controller_errors=getattr(inst, "controller_errors", 0),

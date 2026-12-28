@@ -17,6 +17,7 @@ from .checkpoint import (
     QueuedRequestRecord,
 )
 from .controller import Goal
+from .data_backend import _json_default
 from .spec import accepts_keyword
 from .types import (
     CHARGEABLE_RESOURCES,
@@ -247,13 +248,54 @@ def _jsonable(value: Any, what: str) -> Any:
     return value
 
 
+_context_warned: set[tuple[str, str, str]] = set()
+
+
+def _saved_context(req: LaunchRequest) -> dict:
+    """The request's context as a checkpoint can hold it.
+
+    NumPy values are converted, as in a report.  An entry that is not JSON (a
+    Path, a function) is left out, with one warning per workflow type and entry:
+    it must not cost the campaign its checkpoint.
+    """
+    saved = {}
+    for key, value in (req.context or {}).items():
+        try:
+            saved.update(json.loads(json.dumps({key: value}, default=_json_default)))
+        except (TypeError, ValueError, RecursionError) as exc:
+            seen = (req.campaign_name, req.workflow_type, str(key))
+            if seen not in _context_warned:
+                _context_warned.add(seen)
+                logger.warning(
+                    "[CKPT] context[%r] of a request for %r is not JSON-serializable (%s); it is "
+                    "not in the checkpoint, so a restarted workflow does not get it",
+                    key,
+                    req.workflow_type,
+                    exc,
+                )
+    return saved
+
+
+def _saved_state(obj: Any, what: str) -> Any:
+    """What ``obj.state()`` returns, or None if it raises or is not JSON."""
+    state = getattr(obj, "state", None)
+    if state is None:
+        return None
+    try:
+        value = state()
+    except Exception:
+        logger.warning("[CKPT] state() of the %s raised; not saved", what, exc_info=True)
+        return None
+    return _jsonable(value, what)
+
+
 def _request_record(req: LaunchRequest) -> QueuedRequestRecord:
     """A LaunchRequest as a checkpoint record."""
     return QueuedRequestRecord(
         workflow_type=req.workflow_type,
         priority=req.priority.value,
         enqueued_at=req.enqueued_at,
-        context=req.context,
+        context=_saved_context(req),
         requester=req.requester,
         spending_limit=dict(req.spending_limit) if req.spending_limit is not None else None,
         resources=dict(req.resources) if req.resources is not None else None,

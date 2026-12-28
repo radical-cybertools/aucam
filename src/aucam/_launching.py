@@ -170,16 +170,38 @@ class LaunchMixin:
         return _fut_box[0]
 
     @staticmethod
-    def _run_limit(wfc: WorkflowConfig, request: LaunchRequest) -> dict[str, float]:
+    def _usable_limit(raw: dict[str, float] | None) -> dict[str, float]:
+        """The amounts in ``raw`` that can limit a run: those above 0.
+
+        Run time (wall_hours) is limited by max_wall_time_s.
+        """
+        return {
+            k: float(v)
+            for k, v in (raw or {}).items()
+            if k != "wall_hours" and v is not None and float(v) > 0
+        }
+
+    def _run_limit(self, wfc: WorkflowConfig, request: LaunchRequest) -> dict[str, float]:
         """The run's spending limit: the request's, else the workflow type's."""
-        raw = request.spending_limit if request.spending_limit is not None else wfc.spending_limit
-        limit: dict[str, float] = {}
-        for k, v in (raw or {}).items():
-            if k == "wall_hours" or v is None:  # run time is limited by max_wall_time_s
-                continue
-            if float(v) > 0:
-                limit[k] = float(v)
-        return limit
+        return self._usable_limit(request.spending_limit) or self._usable_limit(wfc.spending_limit)
+
+    def _warn_unusable_limit(self, request: LaunchRequest) -> None:
+        """Say once per type that an amount in a request cannot limit a run."""
+        usable = self._usable_limit(request.spending_limit)
+        bad = {
+            k: v
+            for k, v in (request.spending_limit or {}).items()
+            if k != "wall_hours" and v is not None and k not in usable
+        }
+        if bad and request.workflow_type not in self._limit_warned:
+            self._limit_warned.add(request.workflow_type)
+            logger.warning(
+                "[CM] %s: a launch request for %r has spending_limit %s; an amount must be "
+                "above 0, so what AuCaM gives this type applies instead",
+                self.name,
+                request.workflow_type,
+                bad,
+            )
 
     def _proposal(self, wfc: WorkflowConfig, request: LaunchRequest) -> Allocation:
         """The request's own amounts, else the workflow type's defaults."""
@@ -208,9 +230,7 @@ class LaunchMixin:
             learned_resources={k: s["mean"] for k, s in rstats.items() if s["n"] >= n_min},
             by_type=self._by_type(),
             requested=Allocation(
-                spending_limit={
-                    k: float(v) for k, v in (request.spending_limit or {}).items() if v is not None
-                },
+                spending_limit=self._usable_limit(request.spending_limit),
                 resources={k: float(v) for k, v in own_res.items() if v is not None},
             ),
             start=Allocation(
@@ -229,14 +249,18 @@ class LaunchMixin:
         # Keep positive amounts only; run time is limited by max_wall_time_s.
         # Where the policy named none, the default sizing decides: without a
         # limit nothing would be held against the campaign for the run, and
-        # nothing would stop it.  ``remaining`` is left out so that it always
+        # nothing would stop it.  Below that, the type's starting value, for a
+        # type that has learned a cost of 0.  ``remaining`` is left out so that it always
         # answers; whether the result fits is checked by the caller.
         default = SchedulingPolicy().size(request, dataclasses.replace(ctx, remaining={}))
         alloc.spending_limit = {
-            k: float(v)
-            for limits in (default.spending_limit if default else {}, alloc.spending_limit)
-            for k, v in limits.items()
-            if k != "wall_hours" and v is not None and float(v) > 0
+            k: v
+            for limits in (
+                wfc.spending_limit,
+                default.spending_limit if default else {},
+                alloc.spending_limit,
+            )
+            for k, v in self._usable_limit(limits).items()
         }
         alloc.resources = {
             k: float(v) for k, v in alloc.resources.items() if v is not None and float(v) > 0

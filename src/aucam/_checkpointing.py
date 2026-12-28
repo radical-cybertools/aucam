@@ -14,9 +14,9 @@ from typing import Any
 
 from ._campaign_support import (
     _as_finite_float,
-    _jsonable,
     _request_from_record,
     _request_record,
+    _saved_state,
     _WorkflowInstance,
     logger,
 )
@@ -84,10 +84,8 @@ class CheckpointMixin:
                 for t, ranges in self._metric_range_by_type.items()
             },
             goal_hits=dict(self._goal_hits),
-            policy_state=_jsonable(self._policy.state(), "scheduling policy"),
-            controller_state=_jsonable(
-                getattr(self.spec.controller, "state", lambda: None)(), "controller"
-            ),
+            policy_state=_saved_state(self._policy, "scheduling policy"),
+            controller_state=_saved_state(self.spec.controller, "controller"),
         )
 
     def _active_record(self, inst: _WorkflowInstance, now: float) -> ActiveWorkflowRecord:
@@ -130,7 +128,12 @@ class CheckpointMixin:
         if path is None:
             return
         self._ckpt_seq += 1
-        ckpt = self._build_checkpoint()
+        try:
+            ckpt = self._build_checkpoint()
+        except Exception:
+            # At the very end of a campaign: its outcome matters more.
+            logger.warning("[CKPT] %s: no final checkpoint", self.name, exc_info=True)
+            return
         if finished:
             ckpt.finished = True
             ckpt.exit_reason = self._exit_reason

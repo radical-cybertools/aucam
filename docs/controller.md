@@ -54,7 +54,7 @@ class BestScore(CampaignController):
 | `goals()` → `list[Goal]` | At the start |
 | `progress(result)` → `float` | For each finished workflow: how far it moved the campaign toward its goal |
 | `get_summary()` → `dict` | At the end; returned in `CampaignOutcome.summary` |
-| `state()` / `restore(state)` | Every checkpoint / on restart; must be JSON-serializable |
+| `state()` / `restore(state)` | Every checkpoint / on restart; must be JSON-serializable, or it is not saved |
 
 ### What the controller sees
 

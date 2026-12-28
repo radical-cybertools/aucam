@@ -243,6 +243,12 @@ class WorkflowConfig(BaseModel):
             )
         if "wall_hours" in self.spending_limit:
             raise ValueError(f"{name}: spending_limit has no wall_hours; use max_wall_time_s")
+        for key, value in self.spending_limit.items():
+            if not value > 0:  # NaN too: every comparison with it is false
+                raise ValueError(
+                    f"{name}: spending_limit[{key!r}] must be above 0, got {value!r}; leave out "
+                    "a dimension that workflows of this type do not spend"
+                )
         if "wall_hours" in self.cost_rate:
             raise ValueError(f"{name}: cost_rate has no wall_hours; use max_wall_time_s")
         for key, value in self.cost_rate.items():
