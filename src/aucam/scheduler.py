@@ -9,10 +9,9 @@ Built-in policies
 FIFOSchedulingPolicy    — FIFO respecting concurrency caps
 BanditSchedulingPolicy  — UCB1 bandit; learns per-workflow-type arm scores
                           from WorkflowResult rewards (default)
-ADRSchedulingPolicy     — RADICAL Autonomous Decision Runtime; rule-override hook +
-                          ADR engine integration (STUB — falls back to FIFO)
-LLMSchedulingPolicy     — LLM-guided ranking (model-agnostic)
-                          (STUB — falls back to FIFO)
+LLMSchedulingPolicy     — ranks the queued types with a language model
+ADRSchedulingPolicy     — the same with a radical.adr policy, plus an optional
+                          rule_fn that can decide first (in adr.py)
 
 A policy instance keeps what it learned: passing the same instance to the
 next campaign's spec carries that knowledge over; pass a new instance to start

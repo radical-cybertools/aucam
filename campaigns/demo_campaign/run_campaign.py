@@ -667,7 +667,7 @@ def main() -> None:
     p.add_argument(
         "--bad-score",
         action="store_true",
-        help="fast_sim reports the goal metric as text, so the goal can never be "
+        help="both sims report the goal metric as text, so the goal can never be "
         "reached; AuCaM reports it as a goal without data instead of running on silently",
     )
     p.add_argument(
