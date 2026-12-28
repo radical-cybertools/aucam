@@ -6,8 +6,8 @@ not in the CM or the driver script.
 
 The ADR variant wires in a backpressure rule: when the recent sim
 cancellation rate exceeds 60%, concurrent sim launches are capped at 1
-to stop wasting slots on diverging runs.  DAG-triggered analysis workers
-arrive as CRITICAL priority and bypass this rule entirely.
+to stop wasting slots on diverging runs.  Analysis workers, which a
+dependency launches at NORMAL priority, are never held back by it.
 """
 
 from __future__ import annotations
@@ -36,9 +36,8 @@ def _adr_rule(candidates, ctx):
     sims at 1 until the cancellation rate drops, freeing slots for analysis
     workers and reducing queue buildup.
 
-    DAG-triggered analysis workers arrive as CRITICAL priority and are
-    drained by the scheduler before this rule is consulted — no slot
-    reservation is needed here.
+    Analysis workers, which a dependency launches at NORMAL priority, are
+    among the candidates: while sims are held back, the rule launches only them.
 
     Returns a filtered launch list when the rule fires, or None to defer
     to the bandit.

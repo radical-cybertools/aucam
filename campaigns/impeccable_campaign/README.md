@@ -107,8 +107,8 @@ run, and for how long.
   got its lead.
 - **when to stop.** At a lead for every target.
 
-AuCaM's default scheduling policy decides what runs when the CPUs are short.
-This directory also ships one of its own (`scheduler.py`, `ImpeccablePolicy`,
+In the arms below the queue runs in order (AuCaM's `FIFOSchedulingPolicy`).
+This directory also ships a policy of its own (`scheduler.py`, `ImpeccablePolicy`,
 the `full` arm), which orders the queue by `P(lead)` and gives each `fg` run
 a single CPU so its results arrive one at a time. It is measured and not
 shown: it ties the arm below on targets, campaigns and units at every CPU
@@ -134,10 +134,24 @@ is the effect of that one change.
 ## Results
 
 10 seeds (each a different set of 4 targets), 40 targets in all per row. The
-CPU count is the campaign's whole allocation (`capacity` in its own YAML), which
-AuCaM divides among the workflows running at once; a stage asks for up to 4
-CPUs (`dock`), 2 (`cg`, `fg`) or 1 (`ml1`), capped at what is left. So 2 CPUs
-queues almost everything and 8 rarely makes a workflow wait.
+CPU count is the campaign's whole allocation (`capacity` in its own YAML). A
+stage asks for up to 4 CPUs (`dock`), 2 (`cg`, `fg`) or 1 (`ml1`), and never
+more than the campaign has.
+
+**These numbers are from 18 December 2026, before AuCaM stopped tracking
+capacity.** AuCaM then divided the CPUs among the workflows running at once, so
+at 2 CPUs almost everything queued. Now it tracks only the budget and leaves
+placing tasks to the engine, so in these arms the CPU count limits what one
+workflow asks for, not how many run together. A rerun on 28 December
+gives the same order at 4 CPUs, and the same counts for `split` and `rank0` at
+2, 4 and 8:
+
+| rerun | `split` | `pool` | `flood` | `steer` | `rank0` |
+|---|---|---|---|---|---|
+| campaigns finished | 3/10 | 7/10 | 0/10 | 8/10 | 9/10 |
+| targets with a lead | 31/40 | 36/40 | 20/40 | 38/40 | 39/40 |
+
+The figures and the rest of this section use the 18 December numbers.
 
 Everything below is at 4 CPUs, and nothing in it turns on that. Across 2, 4
 and 8 the mini-app finishes 4 or 5 campaigns and misses exactly 7 targets,
@@ -174,7 +188,7 @@ A campaign counts only when all 4 of its targets have a lead. The mini-app's
 target and finishes 9. The one it misses is never found by any `P(lead)` arm,
 at any capacity; `steer`, on the fixed threshold, does find it.
 
-Both spend about the same: 306 units of 480 against 311. The difference is
+Both spend about the same: 304 units of 480 against 311. The difference is
 where the units go. The mini-app spends the full 120 on each target it
 fails — 840 units, 27% of its budget, for no lead — because a target's share
 cannot be given to another target.
@@ -195,9 +209,9 @@ only one counts towards the goal:
 The mini-app spends 96 `fg` runs to find a first lead for 33 targets; AuCaM
 spends 74 to find one for 39. The 15 duplicates are the clearest case of a
 unit that could not move: the target is solved, the run adds nothing, and the
-budget is locked there anyway. Every steering arm has none, because the
-controller cancels an `fg` run on a target that has just got its lead. The
-empty runs fall too, 48 to 40, but less sharply — backing a compound that
+budget is locked there anyway. `steer` and `rank0` have none, because a target
+gets one `fg` run at a time and no more once it has its lead. The
+empty runs fall too, 48 to 35, but less sharply — backing a compound that
 fails is the cost of searching at all, and no scheduler removes it.
 
 ![fg runs by outcome, duplicate leads, units spent](figures/02_units.png)

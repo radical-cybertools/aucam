@@ -202,13 +202,15 @@ giving up the near-free later ones, and cost 2.1 designs under the even split;
 
 ```bash
 python make_specs.py                  # into specs/, from your IMPRESS checkout ($IMPRESS_DIR)
-SPECS_DIR=specs REPEATS=15 BUDGET=2.0 ./run_experiments.sh   # all six arms
+SPECS_DIR=specs REPEATS=15 BUDGET=2.0 POLICY_INTERVAL=0.05 ./run_experiments.sh   # all six arms
 python plot_results.py                                        # redraw only
 ```
 
 `ARMS="cancel both_cancel"` runs a subset; add `KEEP_RESULTS=1` to append to an
-existing sweep. The sweep prints its configuration first — check `mock spread
-6` and `policy every 0.2 s`, and that no arm warns `issued ZERO FINISH/CANCEL
+existing sweep. The results above are at `POLICY_INTERVAL=0.05`; without it the
+sweep polls every 0.2 s, which gives the other column of the comparison. The
+sweep prints its configuration first — check `mock spread 6` and `policy every
+0.05 s`, and that no arm warns `issued ZERO FINISH/CANCEL
 decisions`, which means the controller never saw a run in flight.
 
 Running one campaign directly bypasses that banner, and two settings the sweep
@@ -220,7 +222,7 @@ with a sweep.
 
 Settings that decide whether this measures anything: `target_front` 3 (finite,
 or every type costs the same), `stagnation_limit` 4 (IMPRESS-A's own default,
-left alone), `policy_interval_s` 0.2 (must be well under a workflow's ~1.4 s;
+left alone), `policy_interval_s` 0.05 (must be well under a workflow's ~1.4 s;
 `run_campaign.py` warns otherwise), `IMPRESS_A_MOCK_SPREAD` 6 (at 3 `marginal`
 always yields, at 10 `dead_end` starts to).
 

@@ -7,7 +7,6 @@
 # not cancel the run for that: the engine's backend places tasks and decides
 # what its nodes can hold.  The campaign runs to its goal, and sim_worker_b is
 # charged for what it spends like any other workflow.
-# and "resources=N" in the campaign SUMMARY line.
 #
 # Run:
 #   python run_campaign.py --campaign-config campaign_configs/campaign_overuse_cpus.yaml

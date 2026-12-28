@@ -250,7 +250,8 @@ class AllocationLearner(BanditSchedulingPolicy):
 def make_policy(name: str) -> SchedulingPolicy:
     """Return a fresh policy instance for the given name.
 
-    Each campaign needs its own instance — AuCaM rejects one already in use.
+    Each campaign gets its own: a policy keeps what it learned, so passing one
+    to a second campaign would carry that over.
     """
     if name == "bandit":
         return BanditSchedulingPolicy()

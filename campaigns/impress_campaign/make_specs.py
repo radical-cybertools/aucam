@@ -41,8 +41,8 @@ from pathlib import Path
 # never cleared a bar at all (0 of 34 runs on 2026-12-03), which makes it
 # indistinguishable from refractory and leaves the scheduler only one live arm
 # to find.  What the experiment wants is an arm that pays *sometimes*, so the
-# default sits between "passes everything" (0.25) and that, and --borderline
-# moves it: see "Calibrating the arms" in README.md.
+# default sits between "passes everything" (0.25) and that, and --marginal
+# moves it; calibrate.py measures how often each arm pays.
 #: MEASURED at IMPRESS_A_MOCK_SPREAD=6, target_front 3, stagnation_limit 4,
 #: 8 seeds per arm -- how often a run of each type clears every bounded
 #: objective. These rates are the point of the three arms, and a value that
@@ -82,7 +82,7 @@ TARGET_FRONT = 3
 MAX_CYCLES = 12
 STAGNATION_LIMIT = 4
 
-#: The borderline arm's second knob, and the reason it has one.  `difficulty`
+#: The marginal arm's second knob, and the reason it has one.  `difficulty`
 #: turned out to be close to a step: 0.4 cleared every bar, 0.45 and 0.5 cleared
 #: none, over 29 runs each (2026-12-03).  The base spec names the knob that
 #: works against it -- `diffusion_steps`, 20 to 200, moves `ss_fraction` by 0.30
@@ -90,7 +90,7 @@ STAGNATION_LIMIT = 4
 #: under" -- so this arm is a hard target whose chain is given more sampling to
 #: compensate, which is also what a scientist would do.  The two together make
 #: the arm marginal by construction rather than by bisection.  None leaves the
-#: base spec's value (50); --borderline-steps moves it.
+#: base spec's value (50); --marginal-steps moves it.
 BORDERLINE_STEPS = 110
 # Experiment 2 asks for N good designs, so a run must be allowed to keep
 # improving: the controller, not the spec, decides when it has had enough.
