@@ -26,8 +26,8 @@ another AuCaM campaign.
   policy or a language model. *Why:* what counts as a poor result depends on
   the science. On its own, AuCaM cancels a workflow only when it stops
   reporting, runs too long, or goes past its limits.
-- **Queue and scheduler** — a request starts when a slot, its CPUs / GPUs and
-  its share of the budget are all free. *Why:* work held in AuCaM's queue can
+- **Queue and scheduler** — a request starts when a slot is free and the
+  budget left covers its spending limit. *Why:* work held in AuCaM's queue can
   still be re-ranked, re-sized or dropped; work handed to the backend can only
   be cancelled. See [Scheduling](scheduling.md).
 - **Budget ledger** — what the campaign may spend, what it has spent, and what is

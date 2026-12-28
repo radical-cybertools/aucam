@@ -682,7 +682,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 running_by_type=self._running_by_type(),
                 max_concurrency=max_concurrent,
                 max_concurrency_per_type=self.spec.budget.max_concurrency_per_workflow,
-                max_running_by_type=caps,
+                max_running_by_type=dict(caps),  # a copy: caps is what _try() checks
                 telemetry=self._last_telemetry,
                 history=list(self._history),
                 policy_cycles=self._policy_cycles,

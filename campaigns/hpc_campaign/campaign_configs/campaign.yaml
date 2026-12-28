@@ -20,8 +20,8 @@ workflows:
     spending_limit:           # most one run may spend; AuCaM passes it to the run
       cpu_hours:  0.0003      # and cancels a run that spends more
     respect_limit: true       # the run stops before it would pass its limit
-    resources:                # CPUs one workflow may use at once; AuCaM passes them
-      cpus: 1                 # to it and cancels a workflow that uses more
+    resources:                # CPUs one run is built to use and is given at first;
+      cpus: 1                 # AuCaM then learns from what its runs report
   sim_worker_b:
     # n_iters_b is auto-derived as max(3, n_iters // 3) — not set here
     stale_timeout_s: 60.0
