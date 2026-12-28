@@ -35,7 +35,6 @@ workflows:
       cpus: 16
       gpus: 4
     stale_timeout_s: 3600.0
-    respect_limit: true
     score_floor: 0.0
 
 policy_interval_s: 10.0

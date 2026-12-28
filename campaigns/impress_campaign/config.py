@@ -30,7 +30,6 @@ class GlobalConfig:
     verbose: bool = False
     telemetry: TelemetryCfg = field(default_factory=TelemetryCfg)
     scheduling: SchedulingCfg = field(default_factory=SchedulingCfg)
-    redis_server_path: str | None = None
 
 
 # ── Campaign ──────────────────────────────────────────────────────────────────
@@ -66,17 +65,9 @@ class WorkflowCfg:
         default_factory=lambda: {"cpu_hours": 2.0, "gpu_hours": 0.5}
     )
     resources: dict[str, Any] = field(default_factory=lambda: {"cpus": 4, "gpus": 1})
-    respect_limit: bool = True
     score_floor: float = 0.0  # cancel mid-run if progress drops below this (0 = off)
     #: Below this a launch of the type is not made at all.
     budget_floor: dict[str, float] = field(default_factory=dict)
-    #: Seconds a workflow gets to stop itself after CANCEL before AuCaM cancels
-    #: the block (None: the campaign's default).
-    cancel_grace_s: float | None = None
-    #: AuCaM cancels a workflow still running after this long (None: no bound).
-    max_wall_time_s: float | None = None
-    #: Instances of this type that may run at once (None: the budget's cap).
-    max_running: int | None = None
 
 
 @dataclass
