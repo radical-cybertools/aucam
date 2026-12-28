@@ -38,6 +38,8 @@ least 0.7, and waits for that too.
 | `--policy custom` | A policy that prefers the type that last succeeded |
 | `--policy fifo` | Queue order, no learning |
 | `--policy learn` | Also learns how much each sim should get |
+| `--policy adr` | A rule on top of the bandit: while most recent sims are cancelled, one sim runs at a time |
+| `--policy llm` | A language model at `$AUCAM_LLM_ENDPOINT` ranks the types; without one, the bandit decides |
 | `--goal-analyses`, `--max-concurrent` | The goal, and how many workflows run at once |
 | `--summary PATH` | Where to write the summary (default: here; `""` writes nothing) |
 | `-v` | Every launch and policy cycle |

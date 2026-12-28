@@ -632,7 +632,7 @@ def main() -> None:
     p.add_argument("--max-concurrent", type=int, default=4, help="max concurrent workflows")
     p.add_argument(
         "--policy",
-        choices=["bandit", "science", "fifo", "bandit_tight", "custom", "learn"],
+        choices=["bandit", "science", "fifo", "bandit_tight", "custom", "learn", "adr", "llm"],
         default="bandit",
         help="scheduling policy (see scheduler.py)",
     )
