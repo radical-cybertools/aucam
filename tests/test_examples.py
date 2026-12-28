@@ -192,7 +192,7 @@ def test_demo_goal_is_met_by_the_sims_metric(monkeypatch):
     campaign's metric range and ends the run.  The threshold is lowered so the
     outcome does not depend on the random walk reaching 0.99."""
     mod = _demo_module()
-    # Only the Goal ends this run, not the controller's own is_goal_reached().
+    # The Goal and the analysis count, not the demo's own perfect-score stop.
     monkeypatch.setattr(
         mod.ShowcaseController, "is_goal_reached", CampaignController.is_goal_reached
     )
@@ -204,7 +204,7 @@ def test_demo_goal_is_met_by_the_sims_metric(monkeypatch):
 
 
 def test_demo_with_its_own_goal_ends_cleanly():
-    """The demo exactly as shipped, with its real 0.99 goal: whether the random
+    """The demo exactly as shipped, with its real 0.7 goal: whether the random
     walk gets there is luck, so this only asserts the goal does not break the
     run — the failure it guards against is an exception in the goal path."""
     mod = _demo_module()

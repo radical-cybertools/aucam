@@ -204,7 +204,8 @@ class CampaignController:
     goal_type : str | None
         Count successful completions of this workflow type toward the goal.
     goal_n : int | None
-        Stop when `goal_n` completions of `goal_type` have been recorded.
+        Stop when `goal_n` completions of `goal_type` have been recorded, and
+        every Goal from `goals()` is met too, if there are any.
     rules : list[CancelRule | LaunchRule] | None
         Declarative rule set applied by `decide()`.  `launch` is a shorthand
         that appends a `LaunchRule` for each named workflow type.
@@ -355,6 +356,10 @@ class CampaignController:
         live_reports: dict = obs.get("live_reports", {})
         wf_types: dict = obs.get("wf_types", {})
         q: QueueSnapshot = obs["queue_snapshot"]
+        # The campaign ends when all of its goals are met: goal_n here, and the
+        # Goals, which AuCaM checks.  Until then keep launching, or the Goals
+        # would wait for runs nobody asks for.
+        done = self.is_goal_reached() and not obs.get("goals_unmet")
 
         decisions: dict[str, CampaignDecision] = {}
         requests: list[LaunchRequest] = []
@@ -389,20 +394,19 @@ class CampaignController:
                         )
                         decisions[wf_id] = CampaignDecision.CANCEL
 
-            elif isinstance(rule, LaunchRule) and not self.is_goal_reached():
+            elif isinstance(rule, LaunchRule) and not done:
                 # Only enqueue when nothing is already queued for this type.
                 # This prevents queue runaway when active=1 but completions stall:
                 # each policy cycle would otherwise add another request indefinitely.
                 if q.by_type.get(rule.workflow_type, 0) == 0:
                     requests.append(LaunchRequest.make(rule.workflow_type))
 
-        # Terminate as soon as the goal is reached.  Active instances are
+        # Terminate as soon as the goals are reached.  Active instances are
         # cancelled gracefully by _shutdown(); the remaining queue is cleared.
-        terminate = self.is_goal_reached()
         return PolicyResult(
             decisions=decisions,
             launch_requests=requests,
-            terminate=terminate,
+            terminate=done,
         )
 
     # ── CM integration (unchanged) ────────────────────────────────────────────

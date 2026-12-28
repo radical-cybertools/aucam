@@ -158,6 +158,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # Workflow types set aside because they failed structurally: type -> why.
         # Not checkpointed, so a restart gives every type another chance.
         self._quarantined: dict[str, str] = {}
+        self._goals_unmet: list[str] | None = None  # None: not checked yet
         # Structural failures in a row, per type (reset by a completion).
         self._structural_failures: dict[str, int] = {}
         # Completions AuCaM had no way to charge, per type.
@@ -1014,6 +1015,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             # these are dropped, so a controller should stop asking for them.
             quarantined=dict(self._quarantined),
         )
+        # goals_unmet: names of the Goals not met yet.  Set after observe(),
+        # because a goal's value may come from what observe() returns.
+        obs["goals_unmet"] = self._unmet_goals(obs)
         try:
             result, decided_by = await self._decide(obs)
         finally:
@@ -1154,11 +1158,18 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         if result.terminate:
             # The controller's own goal (goal_type / goal_n, or a custom
             # is_goal_reached()) counts as a goal: one reason for "goal reached".
+            # A controller that stops with Goals still unmet has stopped the
+            # campaign, not reached its goal.
             try:
                 reached = bool(self.spec.controller.is_goal_reached())
             except Exception:  # e.g. no CampaignController.__init__()
                 reached = False
-            if reached:
+            met = self._check_goals(obs)
+            if reached and result.goals and not met:
+                # Its goal was reached in the very cycle that it set new ones:
+                # those are part of the goal now, so carry on until they are met.
+                return
+            if reached and met:
                 logger.info(f"[CM] {self.name}: controller's goal reached")
                 await self._shutdown(reason="goals_satisfied")
             else:
@@ -1166,7 +1177,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 await self._shutdown(reason="controller_terminate")
             return
 
-        if self._goals and self._check_goals(obs):
+        if self._goals and self._check_goals(obs) and not self._count_goal_pending():
             logger.info(f"[CM] {self.name}: all goals satisfied")
             await self._shutdown(reason="goals_satisfied")
 
@@ -1432,13 +1443,35 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             return self._completed
         return sum(self._type_totals.get(t, {}).get("completed", 0) for t in goal.workflows)
 
+    @property
+    def goals_unmet(self) -> list[str]:
+        """Names of the goals not met when they were last checked."""
+        if self._goals_unmet is None:  # never checked
+            return [g.name for g in self._goals]
+        return list(self._goals_unmet)
+
+    def _count_goal_pending(self) -> bool:
+        """The controller has a goal_type / goal_n and has not reached it.
+
+        It is one more goal beside the Goals: the campaign waits for all.
+        """
+        ctrl = self.spec.controller
+        own = vars(ctrl)
+        if own.get("_goal_type") is None or own.get("_goal_n") is None:
+            return False
+        return not ctrl.is_goal_reached()
+
     def _check_goals(self, obs: dict) -> bool:
-        """All goals are met, each read as its `source` says (see Goal).
+        """All goals are met (see _unmet_goals); True when there are none."""
+        return not self._unmet_goals(obs)
+
+    def _unmet_goals(self, obs: dict) -> list[str]:
+        """Names of the goals not met, each read as its `source` says (see Goal).
 
         Looks at every goal even once one is unmet, so that each goal whose
         metric has no usable value is reported, not only the first.
         """
-        all_met = True
+        unmet: list[str] = []
         no_data: dict[str, str] = {}
         for goal in self._goals:
             value = None
@@ -1457,7 +1490,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 met = value is not None and goal.satisfied(value)
             if met:
                 continue
-            all_met = False
+            unmet.append(goal.name)
 
             # The goal cannot be met while nothing usable arrives.  Wait for a
             # few completions first, of the types the goal counts: the first
@@ -1471,7 +1504,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                     logger.warning("[GOALS] %s: %s — this goal cannot be reached", goal.metric, why)
                 no_data.setdefault(goal.metric, why or "")
         self._goals_without_data = no_data
-        return all_met
+        self._goals_unmet = unmet
+        return list(unmet)
 
     # ── Shutdown ─────────────────────────────────────────────────────────────
 

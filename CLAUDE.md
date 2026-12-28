@@ -50,9 +50,10 @@ Guidance for Claude Code in this repository.
   wrapper passes them `context["cm_env"]`.
 - `WorkflowEngine.create()` takes over SIGHUP / SIGTERM / SIGINT: a host's own
   handlers must be set after it.
-- `terminate=True` ends a campaign with `goals_satisfied` if the controller's
-  `is_goal_reached()` is true (as with the built-in `goal_type`/`goal_n`), else
-  with `controller_terminate`.
+- A campaign waits for all of its goals: every `Goal`, and `goal_type`/`goal_n`.
+  `terminate=True` ends it at once, with `goals_satisfied` if the controller's
+  `is_goal_reached()` is true and no `Goal` is unmet, else with
+  `controller_terminate`.
 - `max_queue_depth` only warns.
 
 ## Commands

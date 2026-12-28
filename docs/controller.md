@@ -66,6 +66,7 @@ class BestScore(CampaignController):
 | `budget` | Limits, spending, burn rate and per-type results ([Budgets](budget.md#what-the-controller-sees)) |
 | `wf_spend` | Each running workflow's spending so far |
 | `learned_cost`, `allocations` | What AuCaM has learned per type, and what each finished workflow got and achieved |
+| `goals_unmet` | Names of the goals not met yet |
 | `telemetry`, `tasks`, `load` | Node readings, task counts and [load](scheduling.md#keeping-the-backlog-in-hand) |
 
 ### What the controller returns
@@ -164,8 +165,13 @@ the time is up.
 
 ## Goals
 
-A `Goal` is met when a metric crosses a threshold. The campaign ends when all of
-its goals are met.
+A `Goal` is met when a metric crosses a threshold. A campaign can have several,
+and it ends when all of them are met. `goal_type` and `goal_n` count as one more
+goal: a controller that sets them and also returns goals from `goals()` keeps
+launching until the count is reached and every `Goal` is met.
+
+To end a campaign with goals still unmet, return `terminate=True`, without adding
+goals in the same result.
 
 ```python
 Goal(

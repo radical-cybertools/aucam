@@ -241,7 +241,9 @@ class CampaignManager:
         except AttributeError:  # same: no goal_type / goal_n attributes
             goal_check = False
         # The goal is reached when all declared goals were satisfied, or when the
-        # controller's own goal check (e.g. goal_type / goal_n) is met.
+        # controller's own goal check (e.g. goal_type / goal_n) is met with no
+        # declared goal left unmet.
+        goal_check = goal_check and not getattr(inst, "goals_unmet", [])
         return CampaignOutcome(
             campaign_name=spec.name,
             completed=counts("completed"),
