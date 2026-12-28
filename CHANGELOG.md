@@ -182,6 +182,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- An error in a scheduling policy no longer ends the campaign. When `select()` or
+  `size()` raises, or returns something that cannot be used, requests start in queue
+  order or get the default size. The error is logged and counted in `hook_errors`.
+- `CancelRule` works with a score that is a dict. It raised instead of cancelling, and
+  the launches of that cycle were lost.
+- A PAUSE or RESUME that the data backend does not take is sent again in the next
+  policy cycle, unless the controller has decided something else for that workflow. It
+  used to be lost, together with that cycle's launch requests, new types and goals.
+- A paused workflow is no longer cancelled by `stale_timeout_s`, which starts again
+  with RESUME.
+- A workflow that the controller ends with `FINISH` counts as completed also when it
+  passes one of its limits in the same policy cycle. It counted as cancelled.
+- A data backend that stops answering is logged as a warning, once a minute, and so is
+  its return. It looked as if the workflows had stopped reporting.
 - A goal that the last workflow the budget allows has met is no longer reported as
   missed. While a slow `decide()` was still running, the campaign could end with
   `exit_reason="spending_limit"` and `goal_reached=False`. The goals are now checked

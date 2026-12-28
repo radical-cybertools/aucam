@@ -58,7 +58,7 @@ Every setting and result field. Classes and methods are in the
 | `max_running` | `None` | Most workflows of this type at once. `None`: `max_concurrency_per_workflow` |
 | `max_wall_time_s` | `None` | Cancel a workflow that runs longer |
 | `max_start_wait_s` | `None` | Cancel a workflow whose first task has not started in time. Needs telemetry or an early report: without either, AuCaM cannot tell that it started |
-| `stale_timeout_s` | `None` | Cancel a workflow that stops reporting, after its first report |
+| `stale_timeout_s` | `None` | Cancel a workflow that stops reporting, after its first report. A pause does not count |
 | `cancel_grace_s` | spec's | Seconds to save and exit after CANCEL |
 | `supports_pause` | `False` | The workflow handles PAUSE and RESUME |
 | `pause_timeout_s` | `None` | Cancel a workflow that does not react to PAUSE in time |

@@ -205,6 +205,10 @@ After `select()` and `size()`, AuCaM checks every request against the concurrenc
 limits and the budget itself. A policy cannot start more than they allow, whatever
 it returns or changes in `ctx`.
 
+If `select()` or `size()` raises an error, the campaign keeps going: requests start in
+queue order, or get the default size. The error is in the log, and is counted in
+`hook_errors` in its summary line.
+
 To learn how much a workflow should get, `size()` can use `ctx.allocations`. It
 lists what each finished workflow got and how much **progress** it made toward
 the goal, as your controller's `progress()` reports it. See `AllocationLearner` in
