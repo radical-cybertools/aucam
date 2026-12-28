@@ -245,6 +245,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   included)" but never applied aging, so a NORMAL request past
   `age_threshold_s` was still reported as NORMAL -- unlike `pop()`, `peek()` and
   `candidates()`, which all age first.
+- `aucam-report emit --metrics` refuses anything but a JSON object. A list such as
+  `["ab"]` was sent as the metric `a` with the value `b`.
 
 ## [0.2.0] 2026-12-16
 
