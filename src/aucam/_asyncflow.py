@@ -3,8 +3,9 @@
 AuCaM does not import an engine package.  It needs an object that can register a
 callable as one unit of work (``block``) and declare a task on a named backend
 (``function_task``); telemetry, shutdown state and the event log are read when
-they are there and done without when they are not.  This module is that surface,
-so porting to another engine means reimplementing this file and nothing else.
+they are there and done without when they are not.  This module is that surface:
+the calls, and the names the engine gives its events, tags and files.  Porting to
+another engine means reimplementing this file and nothing else.
 AsyncFlow is the engine AuCaM runs on, and the notes below are about it.
 
 Everything here goes through public API except reading the raw event log,
@@ -23,26 +24,74 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
 _warned: set[str] = set()
 
-# The AuCaM workflow lifecycle, as rhapsody's own event types.
-_EVENTS = ("TaskStarted", "TaskCompleted", "TaskFailed", "TaskCanceled")
+# The engine's telemetry events, by ``event_type``.  AuCaM reads them, and emits
+# the started and end events for its own workflows.
+TASK_CREATED = "TaskCreated"
+TASK_STARTED = "TaskStarted"
+TASK_COMPLETED = "TaskCompleted"
+TASK_FAILED = "TaskFailed"
+TASK_CANCELED = "TaskCanceled"
+TASK_END_EVENTS = (TASK_COMPLETED, TASK_FAILED, TASK_CANCELED, "TaskCancelled")
+RESOURCE_UPDATE = "ResourceUpdate"
 
+# AuCaM's state of a task (_CampaignInstance._TASK_STATES) after each event.
+# AsyncFlow emits TaskResolved at once for a task without dependencies.
+TASK_STATE_OF = {
+    TASK_CREATED: "blocked",
+    "TaskQueued": "waiting",
+    "asyncflow.TaskResolved": "waiting",
+    "TaskSubmitted": "submitted",
+    TASK_STARTED: "running",
+}
+
+# The event attribute naming the workflow, or the block, a task belongs to.
+_WORKFLOW_TAG = "asyncflow.workflow_id"
 
 #: What an engine must provide for AuCaM to run anything on it at all.
 REQUIRED = ("block", "function_task")
 
 
-def as_block(flow: Any, fn: Any) -> Any:
-    """Register ``fn`` as one unit of work and return the callable that starts it.
+def start_unit(
+    flow: Any, fn: Callable[..., Awaitable[Any]], workflow_id: str, kwargs: dict[str, Any]
+) -> Any:
+    """Start ``fn(**kwargs)`` as one unit of work and return its asyncio future.
 
     The whole of a workflow is this one unit, which is what lets AuCaM follow,
-    cancel and charge it as a whole.
+    cancel and charge it as a whole.  ``workflow_id`` is the tag the engine puts
+    on the unit's events.
     """
-    return flow.block(fn)
+    return flow.block(fn)(workflow_id=workflow_id, **kwargs)
+
+
+def unit_tag(future: Any) -> str | None:
+    """The engine's own id of a unit, which tags the tasks started inside it.
+
+    AsyncFlow sets it before it runs the unit, so it is there once the unit's
+    function has been called.  None: the engine has no such id.
+    """
+    return (getattr(future, "block", None) or {}).get("uid")
+
+
+def is_unit(task_id: Any) -> bool:
+    """True if an event's ``task_id`` is a unit (a block), not a task."""
+    return str(task_id).startswith("block.")
+
+
+def event_tag(event: Any) -> str | None:
+    """The workflow, or the unit, an event belongs to; None if it names none."""
+    return (getattr(event, "attributes", None) or {}).get(_WORKFLOW_TAG)
+
+
+def event_loop(flow: Any) -> Any:
+    """The event loop the engine belongs to, or None if it does not say."""
+    return getattr(flow, "loop", None)
 
 
 async def start_telemetry(flow: Any, checkpoint_path: Any, poll_interval_s: float) -> Any:
@@ -109,6 +158,24 @@ def telemetry(flow: Any) -> Any:
     return getattr(flow, "telemetry", None)
 
 
+def subscribe(tel: Any, callback: Callable[[Any], None]) -> bool:
+    """Have ``callback`` called with every telemetry event; False if it cannot be."""
+    if tel is None or not hasattr(tel, "subscribe"):
+        return False
+    tel.subscribe(callback)
+    return True
+
+
+async def stop_telemetry(tel: Any) -> None:
+    """Stop the telemetry that start_telemetry() returned."""
+    await tel.stop()
+
+
+def telemetry_files(directory: Any, session: str) -> list[Path]:
+    """The event files a telemetry session wrote to ``directory``."""
+    return list(Path(directory).glob(f"{session}.*.telemetry.jsonl"))
+
+
 def session_id(tel: Any) -> str | None:
     """The telemetry session's id, or None."""
     if tel is None:
@@ -155,7 +222,7 @@ def emit(
     if tel is None:
         return
     if workflow_id is not None:
-        fields.setdefault("attributes", {})["asyncflow.workflow_id"] = workflow_id
+        fields.setdefault("attributes", {})[_WORKFLOW_TAG] = workflow_id
     sid = session_id(tel)
     if sid is None:
         return

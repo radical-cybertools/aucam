@@ -12,6 +12,7 @@ import time
 from contextlib import suppress
 from typing import Any
 
+from . import _asyncflow
 from .checkpoint import (
     QueuedRequestRecord,
 )
@@ -142,19 +143,19 @@ def _correlate_events(
         et = ev.get("event_time")
         if et is None:
             continue
-        if etype == "TaskStarted":
+        if etype == _asyncflow.TASK_STARTED:
             tid = ev.get("task_id")
             if tid:
                 task_timings.setdefault(tid, {}).update({"start": et})
             if tid == wf_id:
                 start_t = et
-        elif etype in ("TaskCompleted", "TaskFailed", "TaskCanceled", "TaskCancelled"):
+        elif etype in _asyncflow.TASK_END_EVENTS:
             tid = ev.get("task_id")
             if tid and tid in task_timings:
                 task_timings[tid]["end"] = et
             if tid == wf_id:
                 end_t = et
-        elif etype == "ResourceUpdate":
+        elif etype == _asyncflow.RESOURCE_UPDATE:
             resource_updates.append(ev)
 
     if start_t is None:

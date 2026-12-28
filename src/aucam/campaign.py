@@ -371,21 +371,12 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
     # ── Task-level accounting ───────────────────────────────────────────────
 
-    _TASK_END_EVENTS = ("TaskCompleted", "TaskFailed", "TaskCanceled", "TaskCancelled")
-    # Task state after each AsyncFlow event:
+    # Task states, which the engine module derives from its events:
     #   blocked   — created, its dependencies have not finished yet
     #   waiting   — ready, not yet handed to the backend
     #   submitted — handed to the backend, not yet running (backend backlog)
     #   running   — the backend reports it running
-    # AsyncFlow emits TaskResolved at once for a task without dependencies.
     _TASK_STATES = ("blocked", "waiting", "submitted", "running")
-    _TASK_STATE_OF = {
-        "TaskCreated": "blocked",
-        "TaskQueued": "waiting",
-        "asyncflow.TaskResolved": "waiting",
-        "TaskSubmitted": "submitted",
-        "TaskStarted": "running",
-    }
 
     # ── Workflow launch ──────────────────────────────────────────────────────
 
@@ -786,7 +777,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 # Latest ResourceUpdate per node.
                 seen: set[str] = set()
                 for ev in reversed(event_log):
-                    if ev.event_type != "ResourceUpdate":
+                    if ev.event_type != _asyncflow.RESOURCE_UPDATE:
                         continue
                     key = f"{ev.backend}/{ev.node_id}"
                     if key not in seen:
@@ -804,7 +795,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                         )
                 # Map each active workflow to its node via TaskStarted events.
                 for ev in event_log:
-                    if ev.event_type != "TaskStarted":
+                    if ev.event_type != _asyncflow.TASK_STARTED:
                         continue
                     wf_id = getattr(ev, "workflow_id", None)
                     node_id = getattr(ev, "node_id", None)
@@ -1654,9 +1645,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._warn_limits_over_budget(self.spec.workflows)
 
         # Task-level accounting needs AsyncFlow telemetry (enable_telemetry=True).
-        telemetry = self._telemetry
-        if telemetry is not None and hasattr(telemetry, "subscribe"):
-            telemetry.subscribe(self._on_task_event)
+        if _asyncflow.subscribe(self._telemetry, self._on_task_event):
             self._tracking_tasks = True
 
         # Attempt checkpoint recovery before any workflows are launched.

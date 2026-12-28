@@ -259,9 +259,9 @@ class FinishMixin:
         )
 
         _status_to_event = {
-            WorkflowStatus.COMPLETED: "TaskCompleted",
-            WorkflowStatus.CANCELLED: "TaskCanceled",
-            WorkflowStatus.FAILED: "TaskFailed",
+            WorkflowStatus.COMPLETED: _asyncflow.TASK_COMPLETED,
+            WorkflowStatus.CANCELLED: _asyncflow.TASK_CANCELED,
+            WorkflowStatus.FAILED: _asyncflow.TASK_FAILED,
         }
         _tel_kw: dict = {
             "task_id": _inst.wf_id,
