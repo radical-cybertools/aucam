@@ -517,12 +517,23 @@ class FinishMixin:
             return
         self._quarantine(wf_type, f"{n} runs failed without producing anything")
 
-    # One completion is proof enough: the run finished on its own and AuCaM
-    # still had nothing to charge it -- no report, no task telemetry, and no
-    # declared rate to fall back on.  A cancelled or failed run proves nothing,
-    # since it may simply have ended before it could report, so only
-    # completions count.
-    UNCHARGEABLE_AFTER = 1
+    def _uncharged(self, result: WorkflowResult, spend_source: str) -> list[str]:
+        """The campaign's dimensions AuCaM could not charge this workflow for.
+
+        All of them, if nothing about its spending is known.  Otherwise those its
+        own spending limit names -- what it was expected to spend -- that it did
+        not report and no charge rate covers.  A type whose limit does not name a
+        dimension is not expected to spend it: a simulation in a campaign that
+        also limits llm_tokens.
+        """
+        limits = set(self.spec.budget.spending)
+        if spend_source == "not_measured":
+            return sorted(limits)
+        missing = (limits & set(result.spending_limit)) - set(result.spent)
+        if result.workflow_id in self._task_level:
+            # Measured task by task: none on record means none used.
+            missing -= {"cpu_hours", "gpu_hours"}
+        return sorted(missing)
 
     def _check_unchargeable(
         self, result: WorkflowResult, status: WorkflowStatus, spend_source: str
@@ -535,24 +546,40 @@ class FinishMixin:
         reporting a spend that leaves them out.  So AuCaM says plainly what is
         wrong and stops launching that type, rather than ending a campaign whose
         other types are being charged correctly.
+
+        One completion is proof enough: the run finished on its own and AuCaM
+        still had nothing to charge.  A cancelled or failed run proves nothing,
+        since it may simply have ended before it could report, so only
+        completions count.
         """
         wf_type = result.workflow_type
         if (
             status != WorkflowStatus.COMPLETED
-            or spend_source != "not_measured"
             or result.finished  # cut short by FINISH: it may not have reached its report
             or wf_type in self._quarantined
             or not self.spec.budget.spending
         ):
             return
-        n = self._unchargeable.get(wf_type, 0) + 1
-        self._unchargeable[wf_type] = n
-        if n < self.UNCHARGEABLE_AFTER:
+        missing = self._uncharged(result, spend_source)
+        known = self._uncharged_types.setdefault(wf_type, [])
+        new = [key for key in missing if key not in known]
+        if not new:
+            if not known:
+                del self._uncharged_types[wf_type]
             return
-        why = (
-            "it completed without reporting its spending, has no task telemetry, and "
-            "declares no amount a charge rate comes from, so AuCaM cannot charge it"
-        )
+        known.extend(new)
+        if spend_source == "not_measured":
+            why = (
+                "it completed without reporting its spending, has no task telemetry, and "
+                "declares no amount a charge rate comes from, so AuCaM cannot charge it"
+            )
+        else:
+            names = " / ".join(missing)
+            reported = ", ".join(sorted(map(str, result.final_metrics))[:8]) or "no metrics"
+            why = (
+                f"it completed without reporting {names}, which the campaign limits and no "
+                f"charge rate covers, so AuCaM cannot charge it (it reported: {reported})"
+            )
         others = [t for t in self._workflows if t != wf_type and t not in self._quarantined]
         if not others:
             # Setting it aside would leave nothing to run.  Say so loudly: the

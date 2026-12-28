@@ -182,6 +182,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A limit in something a workflow does not report is no longer ignored. AuCaM took a
+  workflow as charged when it could charge it for anything, so in a campaign limited
+  in `llm_tokens` a few CPU-seconds from `resources` were enough: the tokens counted
+  as zero, and the campaign ran on past its limit with nothing in the log. Each
+  dimension that a type's `spending_limit` names and the campaign limits must now be
+  reported, 0 included, or have a charge rate. If not, the type is set aside after
+  its first completed run, as a type that could not be charged at all already was.
+  AuCaM warns about it when the spec is built and when a controller adds a type, and
+  `CampaignOutcome.uncharged` names what is missing from `spent`.
 - A campaign stopped by a signal, by `CampaignManager.stop()` or by its engine
   shutting down continues after a restart, as it does after a crash. Its last
   checkpoint used to be written after the queue was emptied and the running
