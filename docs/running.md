@@ -24,25 +24,46 @@ the next campaign should do. A manager runs one campaign at a time.
 
 ## The engine and its backends
 
-Workflows run on an
-[AsyncFlow](https://radical-cybertools.github.io/radical.asyncflow/) engine that
-you create and pass to `CampaignManager`. It decides where tasks run: on this
-machine with `ConcurrentExecutionBackend`, on a cluster with
-`DragonExecutionBackend`, or on several backends at once. Create it in the same
-coroutine that calls `run()`. AuCaM leaves it running when the campaign ends, so
-you can use it again; shut it down yourself.
+AuCaM does not run anything itself. You create an engine, pass it to
+`CampaignManager`, and the engine decides where tasks run. AuCaM is agnostic
+about which engine that is: it imports no engine package, and asks only for two
+methods — one to register a callable as a unit of work, and one to declare a task
+on a named backend. An engine missing either is refused before the campaign
+starts:
+
+```
+CampaignManager needs an engine with block and function_task;
+MyEngine has no function_task
+```
+
+Telemetry, shutdown state and the task event log are used when the engine offers
+them and done without when it does not — a campaign on an engine with no
+telemetry runs without task counts rather than failing. Every call AuCaM makes on
+an engine is in one module, `aucam/_asyncflow.py`.
+
+[AsyncFlow](https://radical-cybertools.github.io/radical.asyncflow/) is the engine
+AuCaM runs on, and the rest of this page is about it. Its unit of work is a
+*block*, which is what AuCaM wraps each workflow in, and its backends decide where
+tasks run: on this machine with `ConcurrentExecutionBackend`, on a cluster with
+`DragonExecutionBackend`, or on several at once. Create it in the same coroutine
+that calls `run()`. AuCaM leaves it running when the campaign ends, so you can use
+it again; shut it down yourself.
 
 With [several backends](https://radical-cybertools.github.io/radical.asyncflow/multi_backend/),
-give each one a unique `name` when you create it, such as `"compute"` and `"local"`
-above. AsyncFlow does not check this: of two backends with the same name, it keeps
-only the last. **The first in the list is the default**: it gets every task whose
-decorator has no `backend=`. A workflow type that names backends
-[lists them](workflows.md#choosing-a-backend) in `WorkflowConfig.backends`. If the engine lacks one, `run()` raises `ValueError`
-before anything starts:
+give each a unique `name` when you create it, such as `"compute"` and `"local"`
+above. Three things follow from that:
 
-```
-workflow 'train': Unknown backend 'compute': the engine's backends are 'local'
-```
+- **The names are not checked.** Of two backends with the same name, AsyncFlow
+  keeps only the last.
+- **The first in the list is the default.** It gets every task whose decorator has
+  no `backend=`.
+- **A type names the backends it needs**, in
+  [`WorkflowConfig.backends`](workflows.md#choosing-a-backend). If the engine
+  lacks one, `run()` raises `ValueError` before anything starts:
+
+    ```
+    workflow 'train': Unknown backend 'compute': the engine's backends are 'local'
+    ```
 
 ## How a campaign ends
 
@@ -163,13 +184,15 @@ its README goes through the steps on NCSA Delta.
 
 ## Troubleshooting
 
+What goes wrong most often, and the fix:
+
 | Problem | What to do |
 |---|---|
 | The workflow does not get a reporter | Name the function's parameter exactly `reporter` |
 | Reports of a program do not arrive | Use the Redis or Dragon [data backend](workflows.md#data-backends), and pass `context["cm_env"]` to the [program](workflows.md#running-a-program) |
 | `Unknown backend` | Create the engine with a backend of that name; see [The engine and its backends](#the-engine-and-its-backends) |
 | A task runs on the wrong backend | Without `backend=` in its decorator, it runs on the first backend in the engine's list |
-| The campaign freezes while a workflow computes | Move the work into a task; see [What to know about AsyncFlow](workflows.md#what-to-know-about-asyncflow) |
+| The campaign freezes while a workflow computes | Move the work into a task; see [Writing a workflow](workflows.md#writing-a-workflow) |
 | A dependent workflow starts too early | Set `launch_on_start=False` on it |
 | The campaign ends with `campaign_idle` too early | Raise `idle_exit_s`, or set it to `None` to never end for this reason |
 | The campaign ends with `spending_limit` right away | Lower the workflows' `spending_limit`, or raise the campaign's: one workflow may not be allowed more than the whole campaign |

@@ -6,9 +6,11 @@ A `WorkflowConfig` describes one workflow type. It needs a `name`, a
 
 ## Writing a workflow
 
-Every workflow is one
-[AsyncFlow](https://radical-cybertools.github.io/radical.asyncflow/) block: an
-async function that submits its work as tasks on the engine it gets as `flow`.
+A workflow is an async function that submits its work as tasks on the engine it
+is given as `flow`. AuCaM wraps the function so the engine runs it as one unit of
+work, which is what lets a whole workflow be followed, cancelled and charged
+together. On [AsyncFlow](https://radical-cybertools.github.io/radical.asyncflow/),
+that unit is a block.
 
 AuCaM passes these arguments to any function that declares them **by exactly
 these names**:
@@ -43,6 +45,16 @@ WorkflowConfig(
 
 A function you have already decorated with `@flow.block` works too.
 
+Every workflow in the campaign submits to the same engine, so a workflow does not
+call `flow.shutdown()`: that ends the campaign and every other workflow in it. The
+script that created the engine shuts it down, once `run()` has returned.
+
+For the tasks themselves — dependencies, backends, shell quoting, what goes in
+`task_description` — see AsyncFlow's documentation on
+[dependencies](https://radical-cybertools.github.io/radical.asyncflow/dependencies/),
+[backends](https://radical-cybertools.github.io/radical.asyncflow/exec_backends/) and
+[good practice](https://radical-cybertools.github.io/radical.asyncflow/best_practice/).
+
 ## Choosing a backend
 
 If the engine has [several backends](running.md#the-engine-and-its-backends), a
@@ -71,39 +83,6 @@ WorkflowConfig(name="train", workflow=train, backends=["compute", "local"], ...)
 AuCaM checks the names before the campaign starts. Without `backends`, a missing
 one shows only when a workflow asks for it and fails.
 
-## What to know about AsyncFlow
-
-- **Do slow work in tasks.** The workflow function itself runs in the same event
-  loop as AuCaM. A long calculation or `time.sleep()` directly in it stops the whole
-  campaign until it ends; in a task it does not.
-- **Independent tasks run at the same time**, unless you await each one before
-  you start the next. Start them all, then use `asyncio.gather()`:
-
-    ```python
-    results = await asyncio.gather(*(step(i) for i in range(10)))
-    ```
-
-- **A task can take another task's future as an argument**, as in
-  `await fit(prepare())`. AsyncFlow waits for it and passes on the result. This does
-  not work inside a list or dictionary: use `asyncio.gather()` first, and pass the
-  results.
-- **An executable task needs results, not futures.** Its function runs right away to
-  build the command, so await what the command contains first.
-- **By default, a program is not run by a shell.** For pipes, `&&` or `$VAR`, return
-  `shlex.join(["bash", "-c", "..."])`.
-- **`task_description` depends on the backend.** For example, `process_templates` is
-  for Dragon only.
-- **On Dragon, a function task with a `process_template` or `process_templates`
-  returns exit codes**, not what the function returns. Write its results to a file or
-  a data store.
-- **Do not call `flow.shutdown()` in a workflow.** It ends the campaign, and every
-  other workflow in it.
-
-AsyncFlow's documentation has more on
-[dependencies](https://radical-cybertools.github.io/radical.asyncflow/dependencies/),
-[backends](https://radical-cybertools.github.io/radical.asyncflow/exec_backends/) and
-[good practice](https://radical-cybertools.github.io/radical.asyncflow/best_practice/).
-
 ## Running a program
 
 Wrap the program in a workflow that runs it as an executable task:
@@ -131,14 +110,14 @@ WorkflowConfig(
 )
 ```
 
-`task_description` goes to the backend that runs the task. `resources` is the
-allocation: what AuCaM gives the workflow and passes in `context["resources"]`,
-what the workflow sizes its tasks to, and what AuCaM charges by when the
-workflow reports nothing. The backend places the tasks and decides what its
-nodes hold. A program that exits
-with anything but 0 fails its task, and with it the workflow. Its
-`WorkflowResult.returncode` is then 1. To get the program's own exit code there, pass
-it on:
+`task_description` goes to the backend that runs the task, and the backend
+places it and decides what its nodes hold. `resources` is the allocation: what
+AuCaM gives the workflow and passes in `context["resources"]`, what the workflow
+sizes its tasks to, and what AuCaM charges by when the workflow reports nothing.
+
+A program that exits with anything but 0 fails its task, and with it the
+workflow. `WorkflowResult.returncode` is then 1. To get the program's own exit
+code there, pass it on:
 
 ```python
     task = run()
@@ -194,7 +173,7 @@ Most metrics are yours, for goals and for your controller. AuCaM itself uses the
 | Metric | Use |
 |---|---|
 | `cpu_hours`, `gpu_hours`, `llm_tokens`, or anything else the budget limits | What the workflow has spent since it started ([Budgets](budget.md#how-spending-is-measured)) |
-| `cpus_in_use`, `gpus_in_use` | Checked against what the workflow was given |
+| `cpus_in_use`, `gpus_in_use` | Checked against what the workflow was given, and the only thing AuCaM [resizes a type from](scheduling.md#how-much-each-workflow-gets) |
 | `node_id` | Matches the workflow to node telemetry |
 
 If one of these has a value that makes no sense, such as text where a number
