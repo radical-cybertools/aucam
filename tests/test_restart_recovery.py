@@ -130,6 +130,15 @@ def test_lost_workflow_is_charged_and_run_again(tmp_path: Path):
     assert abs(out.spent["cpu_hours"] * H - 3.0) < 1e-6  # 2 lost + 1 re-run
 
 
+class UntilCount(Until):
+    """Ends at goal_n by its own decision, whatever Goals are still unmet."""
+
+    def decide(self, obs: dict) -> PolicyResult:
+        res = super().decide(obs)
+        res.terminate = res.terminate or self.is_goal_reached()
+        return res
+
+
 def test_goals_policy_and_controller_state_survive(tmp_path: Path):
     _ckpt(
         tmp_path,
@@ -138,7 +147,7 @@ def test_goals_policy_and_controller_state_survive(tmp_path: Path):
         controller_state={"completed": {"sim": 2}},
     )
     policy = BanditSchedulingPolicy()
-    ctl = Until(99, launch=["sim"], goal_type="sim", goal_n=3)
+    ctl = UntilCount(99, launch=["sim"], goal_type="sim", goal_n=3)
     out = _run(
         _spec(
             ctl,

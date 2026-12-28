@@ -68,7 +68,7 @@ class ADRController(CampaignController):
     ``launch``, ``goal_type``, ``goal_n`` and ``rules`` work as for
     CampaignController, but the rules only make the decisions in cycles where
     the ADR policy fails or times out (``decide_timeout_s``).  ``goal_type`` /
-    ``goal_n`` also end the campaign when reached.
+    ``goal_n`` also end the campaign when reached, once every goal is met.
     """
 
     def __init__(
@@ -91,7 +91,10 @@ class ADRController(CampaignController):
     async def decide_async(self, obs: dict) -> PolicyResult:
         self._cycle += 1
         decision = await self.policy.decide({**obs, "cycle": self._cycle})
-        return self.translate(decision)
+        result = self.translate(decision)
+        if obs.get("goals_unmet") and not getattr(decision, "stop", False):
+            result.terminate = False  # goal_n is reached, but it waits for the Goals
+        return result
 
     def translate(self, decision: Any) -> PolicyResult:
         """An ADR Decision as a PolicyResult."""

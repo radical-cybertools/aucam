@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** a campaign waits for all of its goals. With both `goal_type` /
+  `goal_n` and `Goal` objects from `goals()`, whichever was reached first used to
+  end it, with `exit_reason="goals_satisfied"` and the other goal unmet. The count
+  is now one more goal: the built-in rules keep launching until it is reached and
+  every `Goal` is met. The controller sees what is left in `obs["goals_unmet"]`.
+  A controller that returns `terminate=True` still ends the campaign at once; with
+  goals unmet, that is now reported as `controller_terminate`.
 - **Breaking:** `CampaignManager` takes the AsyncFlow engine, instead of creating
   one from `backend=`: `CampaignManager(flow)`, with
   `flow = await WorkflowEngine.create(backend=[...])`. The engine is yours: AuCaM

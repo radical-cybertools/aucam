@@ -291,7 +291,8 @@ class ShowcaseController(CampaignController):
     fast_sim  : kept queued by a LaunchRule in rules= (declarative).
     precise_sim: launched by decide() with dynamic priority (imperative).
     Both sims : cancelled by CancelRule when score drops below threshold.
-    Campaign  : terminates after goal_n analyses OR on a perfect score.
+    Campaign  : terminates after goal_n analyses OR on a perfect score, once the
+                Goal in goals() is met too (a sim scored at least 0.7).
     refine_N  : with refine=True, added while the campaign runs, one for each sim
                 that beats the best score so far.  Then only a perfect score ends
                 the campaign.
@@ -380,8 +381,9 @@ class ShowcaseController(CampaignController):
     # ── goals: targets AuCaM checks every policy cycle ───────────────────────
 
     def goals(self) -> list[Goal]:
+        # One more goal beside is_goal_reached(): the campaign waits for both.
         # sim_score: analyses report score 1.0, so the goal names the sims' metric.
-        return [Goal(name="quality", metric="sim_score", threshold=0.99, direction="maximize")]
+        return [Goal(name="quality", metric="sim_score", threshold=0.7, direction="maximize")]
 
     # ── on_complete: accumulate domain state after each workflow exits ────────
 

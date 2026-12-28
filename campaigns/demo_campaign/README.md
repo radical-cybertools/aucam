@@ -20,7 +20,8 @@ The engine has two backends. The sims run on the first, `compute`; `analysis` na
 `local`.
 
 Sims that score below 0.3 are cancelled. The campaign ends after 4 analyses, or
-when a sim reaches a score of 0.99.
+when a sim reaches a score of 0.99. It also has a `Goal`, that some sim scores at
+least 0.7, and waits for that too.
 
 ## Watch AuCaM react
 
