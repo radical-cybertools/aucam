@@ -1,7 +1,26 @@
 # Scheduling
 
 When there is room for another workflow, the scheduling policy chooses which
-queued request starts, and how much it gets.
+queued request starts, and how much it gets. Room is four things at once:
+
+- **a slot in the campaign** — fewer workflows running than
+  `max_concurrent_workflows`, which is lowered while
+  [the backend's backlog is long](#keeping-the-backlog-in-hand);
+- **a slot for its type** — fewer of this type running than its `max_running`, or
+  than `max_concurrency_per_workflow` where the type sets none;
+- **budget for what it would be given** — what is left of the campaign's budget
+  covers the spending limit it would get, counting what the running workflows
+  [hold](budget.md#how-limits-are-enforced);
+- **no slot held for something else** — `reserve_after_s` can
+  [keep one](#keeping-a-slot-for-a-request-that-is-waiting-on-budget) for a
+  higher-priority request that is waiting on budget.
+
+A request that misses one stays queued, and the log says which:
+
+```
+[SCHEDULER-demo] WAIT sim: its allocation does not fit what is left
+while others run; stays queued
+```
 
 | Policy | Behaviour |
 |---|---|
@@ -102,8 +121,10 @@ So, per dimension, the first of these that applies:
    (`min_cost_samples`):
     - spending limit: what they spent on average, **+ 25 %**. Workflows ended
       with `FINISH` are left out, because they stopped early;
-    - resources: the most CPUs and GPUs each one's tasks requested at once,
-      averaged over those workflows, **+ 25 %** and rounded up;
+    - resources: the most CPUs and GPUs the workflow reported using at once
+      (`cpus_in_use` / `gpus_in_use`), averaged over those workflows, **+ 25 %**
+      and rounded up. A type whose workflows report neither is never resized,
+      and keeps what it declares;
 3. after a workflow of the type was cancelled for spending past its limit, that
    limit **+ 25 %** (spending limits only);
 4. the type's starting value (`WorkflowConfig.spending_limit`, `resources`).

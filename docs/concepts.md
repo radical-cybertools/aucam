@@ -17,6 +17,9 @@ another AuCaM campaign.
 
 ## How the parts fit together
 
+AuCaM sits between the driver that decides what to test and the engine that runs
+it. Everything in the middle row below is replaceable.
+
 ![AuCaM architecture](figures/aucam-architecture.png)
 
 - **Campaign manager** — runs one campaign at a time and returns its outcome.
@@ -34,9 +37,10 @@ another AuCaM campaign.
   set aside for the workflows now running. See [Budgets](budget.md).
 - **Data backend** — how workflows report to AuCaM: in-process for local runs,
   Redis or Dragon for multi-node runs. See [Workflows](workflows.md).
-- **Execution** — every workflow is one AsyncFlow block, and submits its work as
-  tasks on the engine AuCaM passes it. *Why:* all work can then be launched,
-  cancelled, followed and charged in the same way. A program needs a short
+- **Execution** — AuCaM runs each workflow as one unit of work on the engine (a
+  block, on AsyncFlow), and the workflow submits its own work as tasks on it.
+  *Why:* all work can then be launched, cancelled, followed and charged in the
+  same way. A program needs a short
   [wrapper](workflows.md#running-a-program).
 - **Engine** — created by you, with its RHAPSODY backends, and passed to AuCaM.
   *Why:* you know the machine; AuCaM checks that the engine has the
