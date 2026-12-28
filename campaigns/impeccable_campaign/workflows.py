@@ -14,9 +14,8 @@ and how much it may use from what AuCaM adds: ``context["resources"]["cpus"]``
 per-compound report, ``cpus_in_use`` (its running tasks; AuCaM checks it
 against what it was given), and for an ``fg`` workflow the running S3-FG
 mean, SE and set count, which the controller's cancel rule reads.  ``score`` is
-higher-is-better: the negated best estimate.  Between tasks it polls for PAUSE
-and CANCEL; on CANCEL it stops submitting, its running tasks are cancelled, and
-what came back is still folded into the funnel.
+higher-is-better: the negated best estimate.  AuCaM cancels a workflow outright
+(no grace period); what came back before that is still folded into the funnel.
 
 **Tasks.**  A stage is a workflow; each tool call inside it is one
 ``flow.function_task`` on AuCaM's engine, running the mini-app's
@@ -27,19 +26,12 @@ sleep never blocks the event loop.
 from __future__ import annotations
 
 import asyncio
-import logging
 
 from funnel import Funnel, run_job, run_screen
 
-from aucam import CampaignDecision, WorkflowReporter
-
-logger = logging.getLogger(__name__)
+from aucam import WorkflowReporter
 
 _DURATION = {"ml1": "ml1", "dock": "s1", "esmacs_cg": "cg", "ddmd_round": "s2", "esmacs_fg": "fg"}
-
-
-class _CancelledError(Exception):
-    pass
 
 
 def _with_sleep(inp: dict, cfg, time_scale: float) -> dict:
@@ -81,23 +73,14 @@ def make_stage_block(stage: str, funnel: Funnel, *, time_scale: float = 0.0):
                     "targets_with_lead": funnel.targets_with_lead,
                 },
             )
-            signal = await reporter.poll()
-            if signal is CampaignDecision.PAUSE:
-                signal = await reporter.wait_for_resume()
-            if signal in (CampaignDecision.CANCEL, CampaignDecision.FINISH):
-                raise _CancelledError
 
-        try:
-            target = int(context.get("target", 0))
-            if stage == "ml1":
-                result = await run_screen(funnel, target, int(context["batch"]), run_task, progress)
-            else:
-                result = await run_job(
-                    funnel, target, stage, list(context["compounds"]), cpus, run_task, progress
-                )
-        except _CancelledError:
-            logger.info("[%s:%s] cancelled", stage, reporter.wf_id)
-            return
+        target = int(context.get("target", 0))
+        if stage == "ml1":
+            result = await run_screen(funnel, target, int(context["batch"]), run_task, progress)
+        else:
+            result = await run_job(
+                funnel, target, stage, list(context["compounds"]), cpus, run_task, progress
+            )
         await reporter.emit(
             score=None,
             metrics={

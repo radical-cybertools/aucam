@@ -42,7 +42,7 @@ from mock_learner import labelled
 from rose_tasks import fit_score as _fit_score
 from rose_tasks import register_tasks, validate
 
-from aucam import CampaignDecision, WorkflowReporter
+from aucam import WorkflowReporter
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +138,6 @@ def make_learner(cfg: Any, target: Any, strategy: str):
         workdir = rose.workdir(reporter.wf_id)
         inherited = labelled(warm) if warm else 0
         history = [tuple(h) for h in (context.get("history") or [])]
-        tag = f"{target.name}/{strategy}:{reporter.wf_id}"
 
         threshold = float(context.get("criterion") or target.mse_threshold)
         learner = SequentialActiveLearner(flow)
@@ -199,9 +198,6 @@ def make_learner(cfg: Any, target: Any, strategy: str):
                 and trend <= threshold
             ):
                 met = True
-                break
-            if await reporter.poll() is CampaignDecision.CANCEL:
-                logger.info("[%s] CANCEL after iteration %s", tag, done)
                 break
 
         # The last report is the workflow's final_metrics.
