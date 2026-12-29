@@ -138,33 +138,20 @@ CPU count is the campaign's whole allocation (`capacity` in its own YAML). A
 stage asks for up to 4 CPUs (`dock`), 2 (`cg`, `fg`) or 1 (`ml1`), and never
 more than the campaign has.
 
-**These numbers are from 18 December 2026, before AuCaM stopped tracking
-capacity.** AuCaM then divided the CPUs among the workflows running at once, so
-at 2 CPUs almost everything queued. Now it tracks only the budget and leaves
-placing tasks to the engine, so in these arms the CPU count limits what one
-workflow asks for, not how many run together. A rerun on 28 December
-gives the same order at 4 CPUs, and the same counts for `split` and `rank0` at
-2, 4 and 8:
-
-| rerun | `split` | `pool` | `flood` | `steer` | `rank0` |
-|---|---|---|---|---|---|
-| campaigns finished | 3/10 | 7/10 | 0/10 | 8/10 | 9/10 |
-| targets with a lead | 31/40 | 36/40 | 20/40 | 38/40 | 39/40 |
-
-The figures and the rest of this section use the 18 December numbers.
+Measured on 29 December 2026.
 
 Everything below is at 4 CPUs, and nothing in it turns on that. Across 2, 4
-and 8 the mini-app finishes 4 or 5 campaigns and misses exactly 7 targets,
-AuCaM finishes 8 or 9 and misses 1 or 2 (`summaries/sweep.txt`). Capacity
+and 8 the mini-app finishes 4 or 5 campaigns and misses 7, 7 and 6 targets,
+AuCaM finishes 9 or 10 and misses at most 1 (`summaries/sweep.txt`). Capacity
 buys concurrency, not leads.
 
 | arm | campaigns finished | targets with a lead | units spent | false leads |
 |---|---|---|---|---|
 | `split` | 4/10 | 33/40 | 311 ± 37 | 2 |
 | `pool` | 7/10 | 36/40 | 371 ± 93 | 4 |
-| `flood` | 0/10 | 19/40 | 480 ± 0 | 0 |
-| `steer` | 8/10 | 37/40 | 308 ± 103 | 2 |
-| `rank0` | 9/10 | 39/40 | 304 ± 108 | 2 |
+| `flood` | 0/10 | 17/40 | 480 ± 0 | 3 |
+| `steer` | 7/10 | 37/40 | 344 ± 94 | 4 |
+| `rank0` | 9/10 | 39/40 | 319 ± 97 | 3 |
 
 Each seed is one campaign over 4 targets, so a row is 10 campaigns and 40
 targets. **Campaigns finished** is the goal: all 4 of that seed's targets
@@ -172,8 +159,8 @@ reached a lead. Units are a mean ± SD over the seeds, out of 480.
 
 **False leads** answer the obvious suspicion — that AuCaM wins by declaring
 leads that are not real. A few are: the measurement settles low, the hidden
-true value is above the line, and no arm can tell. Both arms have 2, so the
-result net of them is unchanged: 37 true leads against 31.
+true value is above the line, and no arm can tell. The mini-app has 2 and
+AuCaM 3, so the result net of them barely moves: 36 true leads against 31.
 
 **AuCaM finishes 9 campaigns in 10. The mini-app finishes 4.** Same targets,
 same units.
@@ -185,10 +172,10 @@ AuCaM finds 6 of them.
 
 A campaign counts only when all 4 of its targets have a lead. The mini-app's
 7 misses fall in 6 of its 10 campaigns, so it finishes 4. AuCaM misses one
-target and finishes 9. The one it misses is never found by any `P(lead)` arm,
-at any capacity; `steer`, on the fixed threshold, does find it.
+target and finishes 9. `steer`, on the fixed threshold, finds that target, and
+so does `rank0` itself at 2 CPUs, where it leaves none behind at all.
 
-Both spend about the same: 304 units of 480 against 311. The difference is
+Both spend about the same: 319 units of 480 against 311. The difference is
 where the units go. The mini-app spends the full 120 on each target it
 fails — 840 units, 27% of its budget, for no lead — because a target's share
 cannot be given to another target.
@@ -202,16 +189,16 @@ only one counts towards the goal:
 |---|---|---|---|---|
 | `split` | 96 | 33 | 15 | 48 |
 | `pool` | 117 | 36 | 15 | 66 |
-| `flood` | 132 | 19 | 20 | 93 |
-| `steer` | 81 | 37 | **0** | 44 |
-| `rank0` | **74** | **39** | **0** | 35 |
+| `flood` | 125 | 17 | 19 | 89 |
+| `steer` | 90 | 37 | **0** | 53 |
+| `rank0` | **77** | **39** | **0** | 38 |
 
 The mini-app spends 96 `fg` runs to find a first lead for 33 targets; AuCaM
-spends 74 to find one for 39. The 15 duplicates are the clearest case of a
+spends 77 to find one for 39. The 15 duplicates are the clearest case of a
 unit that could not move: the target is solved, the run adds nothing, and the
 budget is locked there anyway. `steer` and `rank0` have none, because a target
 gets one `fg` run at a time and no more once it has its lead. The
-empty runs fall too, 48 to 35, but less sharply — backing a compound that
+empty runs fall too, 48 to 38, but less sharply — backing a compound that
 fails is the cost of searching at all, and no scheduler removes it.
 
 ![fg runs by outcome, duplicate leads, units spent](figures/02_units.png)
@@ -221,9 +208,10 @@ its chemistry comes from the seed and the target's index, never from the arm
 (`target_seed(run_seed, t)`) — so the 40 can be compared one at a time rather
 than as two averages. Compared that way AuCaM gains 6 and loses **0**: it
 never trades one target away to win another. An exact McNemar test gives
-p = 0.031, and p = 0.063 at 2 CPUs, where it gains 5. With 10 seeds the arms
-differ on too few targets to do better than that, so the evidence is the
-strict dominance rather than the p-value.
+p = 0.031; at 2 CPUs it gains 7 and takes every one of the 40 (p = 0.016), and
+at 8 CPUs it gains 5 (p = 0.063). With 10 seeds the arms differ on too few
+targets to do better than that, so the evidence is the strict dominance rather
+than the p-value.
 
 Three of the arms are worth a sentence. The rest sit inside the noise.
 
@@ -231,8 +219,8 @@ Three of the arms are worth a sentence. The rest sit inside the noise.
   +3 targets, more than any later arm adds, and it takes no cleverness about
   which compound to run — only a manager that can let a hard target spend
   what an easy one did not need.
-- **Launching everything at once is the worst arm of all** (`flood`, 19/40 —
-  14 targets fewer than the mini-app, and it never finishes a campaign): with
+- **Launching everything at once is the worst arm of all** (`flood`, 17/40 —
+  16 targets fewer than the mini-app, and it never finishes a campaign): with
   no per-target limit every qualifying compound goes to `fg`, and the budget
   is exhausted before most targets have had their turn.
 - **Steering the spending wins the rest** (`steer` then `rank0`, 37/40 then
@@ -249,19 +237,19 @@ matter.
 
 `full` adds the scheduling policy in `scheduler.py`, which sets the order of
 the queue and the CPUs each run gets. It finds the same 39 targets and
-finishes the same 9 campaigns on the same units as `rank0`, and needs 79
-`fg` runs to do it where `rank0` needs 74. It does finish sooner, but only in
-mock time, so the campaign does not claim it. `summarize.py --all` prints
-both arms.
+finishes the same 9 campaigns on much the same units as `rank0`, 330 against
+319, and needs 81 `fg` runs to do it where `rank0` needs 77. It does finish
+sooner, but only in mock time, so the campaign does not claim it.
+`summarize.py --all` prints both arms.
 
 **Per unit spent, the same order holds** (the bottom row of the first
 figure):
 
 | split | pool | flood | steer | rank0 |
 |---|---|---|---|---|
-| 1.06 | 0.97 | 0.40 | 1.20 | **1.28** |
+| 1.06 | 0.97 | 0.35 | 1.08 | **1.22** |
 
-AuCaM converts units into leads about a fifth better than the mini-app, and
+AuCaM converts units into leads about a seventh better than the mini-app, and
 `flood` is worse than either by a factor of three. Note `pool` at 0.97: one
 shared budget buys three extra leads, but it buys them by spending more, and
 only the steering arms make the spending pay.
@@ -299,13 +287,14 @@ measurements, as a real one would, and the true value is used after the run
 to count false leads.
 
 **Timing varies when workflows overlap.** Tasks sleep real time, so machine
-load decides which report reaches the controller first. Re-running three
-seeds nine days later left the arms in the same order with much the same
-lead counts; what moved was spending, on 27 of 63 runs — 26 of them arms
-that run workflows at once, against 1 for the two that run one at a time.
+load decides which report reaches the controller first. Running a second
+campaign's sweep on the same machine at the same time cost `rank0` one target
+and one campaign, and `steer` one target; the arms kept their order and the
+mini-app did not move at all, since it runs one workflow per target at a time.
+Run one sweep at a time.
 
 **10 seeds resolves the big steps, not the small ones.** The +3 targets from
-sharing the budget and `flood`'s 14-target loss are clear at this sample
+sharing the budget and `flood`'s 16-target loss are clear at this sample
 size. One or two targets between neighbouring arms — `steer`'s 37 and
 `rank0`'s 39 — would need more seeds to order with confidence.
 
@@ -325,7 +314,8 @@ python plot_results.py results --out figures
 
 Results land in `results/`, logs in `logs/`, the table in `summaries/`. The
 three figures shown above are written to `figures/`, all at one CPU count
-(`--cpus`, default 4), each with the CSV of the values it draws. None has a
+(`FIGURE_CPUS`, default 4, which is the capacity this README quotes), each
+with the CSV of the values it draws. None has a
 time axis, for the reason given above.
 
 `campaign_configs/campaign.yaml` holds the knobs: `p_admit`, `fg_slots`,

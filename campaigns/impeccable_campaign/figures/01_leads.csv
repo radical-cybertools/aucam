@@ -1,6 +1,6 @@
 arm,cpus,seeds,campaigns_finished,leads,targets,targets_missed,leads_per_100_units
 split,4.0,10,4,33,40,7,1.063
 pool,4.0,10,7,36,40,4,0.969
-flood,4.0,10,0,19,40,21,0.396
-steer,4.0,10,8,37,40,3,1.2
-rank0,4.0,10,9,39,40,1,1.282
+flood,4.0,10,0,17,40,23,0.354
+steer,4.0,10,7,37,40,3,1.076
+rank0,4.0,10,9,39,40,1,1.222
