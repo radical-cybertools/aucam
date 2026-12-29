@@ -397,6 +397,11 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     )
     p.add_argument("--checkpoint-dir", default=ccfg.checkpoint_dir)
     p.add_argument(
+        "--exit-code-file",
+        default=None,
+        help="also write the exit code here: `dragon` on several nodes does not return it",
+    )
+    p.add_argument(
         "--summary",
         default=ccfg.summary_path,
         help="where to write the campaign summary: a directory, a file, or '' to skip (a log line can be lost; the file cannot)",
@@ -490,7 +495,10 @@ def main() -> None:
         h.setFormatter(fmt)
     logging.basicConfig(level=level, handlers=handlers, force=True)
 
-    raise SystemExit(asyncio.run(run(gcfg, ccfg, args)))
+    rc = asyncio.run(run(gcfg, ccfg, args))
+    if args.exit_code_file:
+        Path(args.exit_code_file).write_text(f"{rc}\n")
+    raise SystemExit(rc)
 
 
 if __name__ == "__main__":

@@ -83,6 +83,8 @@ else
 fi
 
 mkdir -p "${TELEMETRY_DIR}"
+EXIT_CODE_FILE="$(cd "${TELEMETRY_DIR}" && pwd)/exit_code"
+rm -f "${EXIT_CODE_FILE}"
 
 # ── System libraries (required by Dragon; harmless to set for concurrent) ─────
 export CUDA_HOME=/opt/nvidia/hpc_sdk/Linux_x86_64/25.3/cuda/12.8
@@ -146,7 +148,13 @@ if [ "${ENGINE}" = "dragon" ]; then
         DRAGON_MODE="-s"
     fi
     echo "Running: dragon ${DRAGON_MODE} run_campaign.py ..."
-    dragon ${DRAGON_MODE} run_campaign.py "${COMMON_ARGS[@]}" || rc=$?
+    dragon ${DRAGON_MODE} run_campaign.py "${COMMON_ARGS[@]}" \
+        --exit-code-file "${EXIT_CODE_FILE}" || rc=$?
+    # On more than one node `dragon` exits with 0 whatever the program returned,
+    # so the campaign writes its exit code to a file.  No file: it crashed.
+    if [ "${rc}" -eq 0 ]; then
+        rc="$(cat "${EXIT_CODE_FILE}" 2>/dev/null || echo 1)"
+    fi
 else
     echo "Running: python run_campaign.py ..."
     python run_campaign.py "${COMMON_ARGS[@]}" || rc=$?

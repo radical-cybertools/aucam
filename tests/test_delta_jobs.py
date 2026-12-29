@@ -35,7 +35,7 @@ def _job(tmp_path: Path, name: str, submit_from: Path, dragon: str, **env: str):
     stubs.mkdir(parents=True)
     (stubs / "activate").write_text("")
     _stub(stubs / "dragon", f'echo "$@" > "{tmp_path}/dragon.args"\n{dragon}')
-    for tool in ("dragon-config", "dragon-cleanup", "module"):
+    for tool in ("dragon-config", "dragon-cleanup", "dragon-network-config", "module"):
         _stub(stubs / tool, "exit 0")
     # `python run_campaign.py` is the concurrent engine; anything else only prints versions.
     _stub(
@@ -79,6 +79,20 @@ def test_job_starts_dragon_and_ends_with_the_campaigns_exit_code(tmp_path, name)
     args = (tmp_path / "dragon.args").read_text().split()
     assert args[:2] == ["-s", "run_campaign.py"]
     assert args[args.index("--engine") + 1] == "dragon"
+
+
+@pytest.mark.parametrize(("written", "expected"), [("0", 0), ("1", 1), (None, 1)])
+def test_two_node_job_ends_with_the_campaigns_exit_code(tmp_path, written, expected) -> None:
+    """`dragon` on several nodes exits with 0 whatever the program returned."""
+    write = f'echo {written} > "${{@: -1}}"' if written else ":"
+    job = _job(
+        tmp_path, "hpc_campaign", CAMPAIGNS / "hpc_campaign", f"{write}\nexit 0", SLURM_NNODES="2"
+    )
+    out, _ = job.communicate(timeout=30)
+    assert job.returncode == expected, out
+    args = (tmp_path / "dragon.args").read_text().split()
+    assert args[args.index("-w") + 1] == "ssh"
+    assert args[-2:] == ["--exit-code-file", str(tmp_path / "tel" / "exit_code")]
 
 
 @pytest.mark.parametrize("name", ["ddsim_aucam", "hpc_campaign", "impress_campaign"])
