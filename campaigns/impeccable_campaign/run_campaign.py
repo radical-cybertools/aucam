@@ -45,6 +45,7 @@ from radical.asyncflow import WorkflowEngine  # noqa: E402
 from aucam import (  # noqa: E402
     CampaignBudget,
     CampaignManager,
+    CampaignOutcome,
     CampaignSpec,
     WorkflowConfig,
 )
@@ -200,6 +201,17 @@ async def _backend(engine: str):
     return await ConcurrentExecutionBackend()
 
 
+def _exit_code(outcome: CampaignOutcome) -> int:
+    """0 if the campaign ended at its goals, idle or at its limit, and got work done.
+
+    A campaign in which every workflow fails, or none fits the budget, runs out
+    of work too, and would look like a success to Slurm.
+    """
+    if not any(outcome.completed.values()):
+        return 1
+    return 0 if outcome.exit_reason in ("goals_satisfied", "campaign_idle", "spending_limit") else 1
+
+
 async def main() -> int:
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--global-config")
@@ -305,7 +317,7 @@ async def main() -> int:
         )
         logger.info("results written to %s", out)
 
-    return 0 if outcome.exit_reason in ("goals_satisfied", "campaign_idle", "spending_limit") else 1
+    return _exit_code(outcome)
 
 
 if __name__ == "__main__":

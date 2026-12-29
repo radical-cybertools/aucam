@@ -73,6 +73,12 @@ class EvenSplitPolicy(SchedulingPolicy):
                 self._launched[wf_type] = self._launched.get(wf_type, 0) + 1
         return selected
 
+    def state(self) -> dict[str, int]:
+        return dict(self._launched)
+
+    def restore(self, state: dict[str, int] | None) -> None:
+        self._launched = dict(state or {})
+
 
 class RecordingPolicy(SchedulingPolicy):
     """Wraps any policy and records which type each launch went to, and when.
@@ -120,6 +126,13 @@ class RecordingPolicy(SchedulingPolicy):
 
     def size(self, request: LaunchRequest, ctx: SizingContext) -> Allocation | None:
         return self._inner.size(request, ctx)
+
+    # What the wrapped policy learned goes into the checkpoint, and back.
+    def state(self) -> Any:
+        return self._inner.state()
+
+    def restore(self, state: Any) -> None:
+        self._inner.restore(state)
 
 
 def make_policy(name: str, *, reward_fn: Any, cost_aware: bool = False) -> SchedulingPolicy:

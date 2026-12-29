@@ -18,7 +18,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 CAMPAIGNS = REPO / "campaigns"
-JOBS = ["ddsim_aucam", "hpc_campaign", "impeccable_campaign", "rose_campaign"]
+JOBS = ["ddsim_aucam", "hpc_campaign", "impeccable_campaign", "impress_campaign", "rose_campaign"]
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 
@@ -35,7 +35,7 @@ def _job(tmp_path: Path, name: str, submit_from: Path, dragon: str, **env: str):
     stubs.mkdir(parents=True)
     (stubs / "activate").write_text("")
     _stub(stubs / "dragon", f'echo "$@" > "{tmp_path}/dragon.args"\n{dragon}')
-    for tool in ("dragon-config", "dragon-cleanup", "module"):
+    for tool in ("dragon-config", "dragon-cleanup", "dragon-network-config", "module"):
         _stub(stubs / tool, "exit 0")
     # `python run_campaign.py` is the concurrent engine; anything else only prints versions.
     _stub(
@@ -60,6 +60,8 @@ def _job(tmp_path: Path, name: str, submit_from: Path, dragon: str, **env: str):
             "VE": str(ve),
             "ROSE_VENV": str(ve),
             "IMPECCABLE_VENV": str(ve),
+            "IMPRESS_SPEC": "spec.yaml",
+            "FOUNDRY_SIF_PATH": str(tmp_path / "foundry.sif"),
             "TELEMETRY_DIR": str(tmp_path / "tel"),
             **env,
         },
@@ -79,7 +81,21 @@ def test_job_starts_dragon_and_ends_with_the_campaigns_exit_code(tmp_path, name)
     assert args[args.index("--engine") + 1] == "dragon"
 
 
-@pytest.mark.parametrize("name", ["ddsim_aucam", "hpc_campaign"])
+@pytest.mark.parametrize(("written", "expected"), [("0", 0), ("1", 1), (None, 1)])
+def test_two_node_job_ends_with_the_campaigns_exit_code(tmp_path, written, expected) -> None:
+    """`dragon` on several nodes exits with 0 whatever the program returned."""
+    write = f'echo {written} > "${{@: -1}}"' if written else ":"
+    job = _job(
+        tmp_path, "hpc_campaign", CAMPAIGNS / "hpc_campaign", f"{write}\nexit 0", SLURM_NNODES="2"
+    )
+    out, _ = job.communicate(timeout=30)
+    assert job.returncode == expected, out
+    args = (tmp_path / "dragon.args").read_text().split()
+    assert args[args.index("-w") + 1] == "ssh"
+    assert args[-2:] == ["--exit-code-file", str(tmp_path / "tel" / "exit_code")]
+
+
+@pytest.mark.parametrize("name", ["ddsim_aucam", "hpc_campaign", "impress_campaign"])
 def test_job_with_the_concurrent_engine(tmp_path, name) -> None:
     job = _job(tmp_path, name, CAMPAIGNS / name, "exit 0", ENGINE="concurrent")
     out, _ = job.communicate(timeout=30)

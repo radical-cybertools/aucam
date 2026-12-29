@@ -228,8 +228,15 @@ def _log_outcome(outcome: CampaignOutcome) -> None:
         logging.info("[CM] %s: spent: %s", outcome.campaign_name, spent_str)
 
 
-# How a campaign ends when nothing went wrong; anything else is exit code 1.
-_EXPECTED_EXITS = ("goals_satisfied", "campaign_idle", "spending_limit")
+def _exit_code(outcome: CampaignOutcome) -> int:
+    """0 if the campaign ended at its goals, idle or at its limit, and got work done.
+
+    A campaign in which every workflow fails, or none fits the budget, runs out
+    of work too, and would look like a success to Slurm.
+    """
+    if not any(outcome.completed.values()):
+        return 1
+    return 0 if outcome.exit_reason in ("goals_satisfied", "campaign_idle", "spending_limit") else 1
 
 
 async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace) -> int:
@@ -297,7 +304,7 @@ async def run(gcfg: GlobalConfig, ccfg: CampaignConfig, args: argparse.Namespace
         for t in pending:
             t.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
-    return 0 if outcome.exit_reason in _EXPECTED_EXITS else 1
+    return _exit_code(outcome)
 
 
 # ── Infrastructure ─────────────────────────────────────────────────────────────
@@ -389,6 +396,11 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         help="max concurrent workflows",
     )
     p.add_argument("--checkpoint-dir", default=ccfg.checkpoint_dir)
+    p.add_argument(
+        "--exit-code-file",
+        default=None,
+        help="also write the exit code here: `dragon` on several nodes does not return it",
+    )
     p.add_argument(
         "--summary",
         default=ccfg.summary_path,
@@ -483,7 +495,10 @@ def main() -> None:
         h.setFormatter(fmt)
     logging.basicConfig(level=level, handlers=handlers, force=True)
 
-    raise SystemExit(asyncio.run(run(gcfg, ccfg, args)))
+    rc = asyncio.run(run(gcfg, ccfg, args))
+    if args.exit_code_file:
+        Path(args.exit_code_file).write_text(f"{rc}\n")
+    raise SystemExit(rc)
 
 
 if __name__ == "__main__":

@@ -3,9 +3,8 @@
 # Sized to the allocation delta_sbatch.sh requests: one gpuA100x4 node,
 # --cpus-per-task=16, --gpus-per-node=4.  Change capacity if you change those.
 #
-# With IMPRESS-A installed, each run's spending_limit, resources and
-# budget_floor come from the IMPRESS spec's offer (workflow_config()); the
-# `workflows.impress` values below are used only without it.  The campaign
+# Each run's spending_limit, resources and budget_floor come from the IMPRESS
+# spec's offer; set one under `workflows.impress` to replace it.  The campaign
 # budget must be larger than one run's spending_limit, or no run fits
 # (AuCaM warns about that at startup).
 #
@@ -28,13 +27,6 @@ budget:
 
 workflows:
   impress:
-    spending_limit:    # used only without IMPRESS-A's offer
-      cpu_hours: 10.0
-      gpu_hours: 6.0
-    resources:
-      cpus: 16
-      gpus: 4
-    stale_timeout_s: 3600.0
     score_floor: 0.0
 
 policy_interval_s: 10.0

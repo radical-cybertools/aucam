@@ -209,6 +209,7 @@ COMMON_ARGS=(
     --global-config   "${GLOBAL_CONFIG}"
     --campaign-config "${CAMPAIGN_CONFIG}"
     --telemetry-dir   "${TELEMETRY_DIR}"
+    --engine          "${ENGINE}"
     --verbose
 )
 
@@ -217,8 +218,8 @@ if [ "${ENGINE}" = "dragon" ]; then
     echo "Running: dragon -s run_campaign.py ..."
     dragon -s run_campaign.py "${COMMON_ARGS[@]}" || rc=$?
 else
-    echo "Running: python run_campaign.py --engine concurrent ..."
-    python run_campaign.py --engine concurrent "${COMMON_ARGS[@]}" || rc=$?
+    echo "Running: python run_campaign.py ..."
+    python run_campaign.py "${COMMON_ARGS[@]}" || rc=$?
 fi
 
 echo ""

@@ -54,7 +54,8 @@ ENGINE=concurrent sbatch delta_sbatch.sh    # concurrent engine
 Both engines train and predict on the GPU. The job asks for one; to use more,
 change `--gpus-per-node` in the script and `miniapps.gpus_per_node` together.
 The job fails in Slurm if the campaign does: it ends with exit code 0 only for
-`goals_satisfied`, `campaign_idle` or `spending_limit`.
+`goals_satisfied`, `campaign_idle` or `spending_limit`, and only if a workflow
+completed.
 
 Uses `campaign_hpc.yaml` (`total_num_sim=20`, `num_step=1000`).
 Logs land in `campaigns/ddsim_aucam/logs/ddsim_<jobid>.out`.

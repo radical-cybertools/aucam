@@ -51,6 +51,7 @@ from aucam import (
     BanditSchedulingPolicy,
     CampaignBudget,
     CampaignManager,
+    CampaignOutcome,
     CampaignSpec,
     format_campaign_summary,
 )
@@ -231,6 +232,7 @@ def build_spec(
         model=model,
         report_interval_s=report_interval_s,
         guard=guard,
+        **ccfg.workflows.impress.overrides(),
     )
 
     ctrl = ImpressController(
@@ -555,12 +557,23 @@ async def _make_backends(gcfg: GlobalConfig, spec_path: str):
     return await ConcurrentExecutionBackend()
 
 
+def _exit_code(outcome: CampaignOutcome) -> int:
+    """0 if the campaign ended at its goals, idle or at its limit, and got work done.
+
+    A campaign in which every workflow fails, or none fits the budget, runs out
+    of work too, and would look like a success to Slurm.
+    """
+    if not any(outcome.completed.values()):
+        return 1
+    return 0 if outcome.exit_reason in ("goals_satisfied", "campaign_idle", "spending_limit") else 1
+
+
 async def run(
     gcfg: GlobalConfig,
     ccfg: CampaignConfig,
     spec_path: str,
     args: argparse.Namespace,
-) -> None:
+) -> int:
     if args.multi_arm:
         import tempfile  # noqa: PLC0415 - only for a multi-arm run
 
@@ -666,6 +679,7 @@ async def run(
             outcome=outcome,
             elapsed=time.monotonic() - started,
         )
+    return _exit_code(outcome)
 
 
 def _log_outcome(outcome) -> None:
@@ -971,7 +985,7 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     return p
 
 
-def main() -> None:
+def main() -> int:
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--global-config")
     pre.add_argument("--campaign-config")
@@ -1067,8 +1081,8 @@ def main() -> None:
 
     _setup_logging(logging.DEBUG if gcfg.verbose else logging.INFO, args.aucam_log)
 
-    asyncio.run(run(gcfg, ccfg, args.spec, args))
+    return asyncio.run(run(gcfg, ccfg, args.spec, args))
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -307,6 +307,19 @@ class SliceController(CampaignController):
                     # Its request was dropped by AuCaM (e.g. it no longer fit
                     # the budget): free the learner to ask again.
                     a.busy = False
+            validation = validate_type(name)
+            if validation not in running_types and not q.by_type.get(validation):
+                # No verdict is coming: a validation that crashed reports no
+                # source to say whose it was, and one that did not fit the
+                # budget never ran.  The learner goes on and converges again.
+                for a in mine:
+                    if a.validating:
+                        a.validating = False
+                        logger.warning(
+                            "[CAMPAIGN] %s/%s: its validation ended without a verdict — going on",
+                            a.target,
+                            a.strategy,
+                        )
             live = [a for a in mine if not a.killed]
             self._kill(st, live, decisions, reasons, wf_types)
             live = [a for a in live if not a.killed]
