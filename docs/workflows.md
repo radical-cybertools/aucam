@@ -245,7 +245,8 @@ CampaignSpec(
 
 Each `sim` that passes the condition adds one `analysis` to the queue, with `NORMAL`
 priority. Set `launch_on_start=False` on the target, or one `analysis` also starts
-right away.
+right away. With it, an `analysis` that the controller asks for earlier is held until
+the first `sim` passes.
 
 To choose the priority, pass on a result or wait for several workflows, launch the
 follow-up from the [controller](controller.md#launching-follow-up-work) instead.

@@ -66,6 +66,7 @@ telemetry, for instance — is present but `None`, so read it with `obs.get()`.
 | `live_reports` | Latest report of each running workflow, by workflow id |
 | `wf_types` | Workflow id → workflow type |
 | `running`, `queue_snapshot` | Running and queued counts per type |
+| `held_requests` | Requests per type that are not in the queue yet, because they wait for a [dependency](workflows.md#dependencies). Count them too when you decide whether to ask for more |
 | `budget` | Limits, spending, burn rate and per-type results ([Budgets](budget.md#what-the-controller-sees)) |
 | `wf_spend` | Each running workflow's spending so far |
 | `learned_cost`, `allocations` | What AuCaM has learned per type, and what each finished workflow got and achieved |

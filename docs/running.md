@@ -74,14 +74,16 @@ above. Three things follow from that:
 | `goals_satisfied` | It reached its goal |
 | `controller_terminate` | The controller stopped it before the goal was reached |
 | `spending_limit` | The budget is used up, or too little is left for any queued workflow |
-| `campaign_idle` | Nothing was queued or running for `idle_exit_s` |
+| `campaign_idle` | Nothing was queued or running for `idle_exit_s`. Requests still held by a [dependency](workflows.md#dependencies) do not count, and the log names them |
 | `consecutive_failures` | `max_consecutive_failures` workflows failed in a row (off by default) |
 | `engine_shutdown` | The AsyncFlow engine was shut down while the campaign ran |
 | `signal` | It was told to stop: by `cm.stop()`, Ctrl+C, or SIGTERM, which a cluster sends before it ends a job |
 | `goal_type_quarantined` | The goal needs a type that was [set aside](#when-a-type-is-set-aside), so nothing can reach it |
 
 AuCaM then stops what is still running, saves a final checkpoint if checkpoints
-are on, and returns the outcome.
+are on, and returns the outcome. A signal that arrives while this is under way does
+not cut it short or change the `exit_reason`. It takes about `shutdown_timeout_s`
+at most.
 
 If AuCaM runs inside a program that handles SIGINT and SIGTERM itself, use
 `CampaignManager(flow, install_signal_handlers=False)` and call `cm.stop()` from

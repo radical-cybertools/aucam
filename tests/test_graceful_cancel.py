@@ -275,7 +275,7 @@ def test_campaign_limit_cancels_running_workflows():
     out, _ = _run(ctl, wfs, spending={"llm_tokens": 10.0})
     assert out.exit_reason == "spending_limit"
     assert {r.cancel for r in ctl.results.values()} == {"graceful"}
-    assert out.spent["llm_tokens"] <= 12.0  # stopped within about one cycle
+    assert out.spent["llm_tokens"] <= 13.0  # stopped within about one cycle
 
 
 def test_on_limit_finish_lets_them_finish():

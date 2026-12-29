@@ -168,7 +168,10 @@ class CampaignManager:
             except asyncio.CancelledError:
                 if not self._signalled:
                     raise  # run() itself was cancelled: propagate
-                logger.info("[CM] %s: stopped by signal", spec.name)
+                if inst._exit_reason == "signal":
+                    logger.info("[CM] %s: stopped by signal", spec.name)
+                else:
+                    logger.info("[CM] %s: signal received while it was ending", spec.name)
             finally:
                 self._remove_signal_handlers(installed)
 
