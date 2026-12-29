@@ -86,6 +86,7 @@ class CheckpointMixin:
             goal_hits=dict(self._goal_hits),
             policy_state=_saved_state(self._policy, "scheduling policy"),
             controller_state=_saved_state(self.spec.controller, "controller"),
+            model_usage=dict(self._model_usage),
         )
 
     def _active_record(self, inst: _WorkflowInstance, now: float) -> ActiveWorkflowRecord:
@@ -188,8 +189,6 @@ class CheckpointMixin:
         # enqueue() admits requests for already-satisfied targets immediately.
         self._dep_satisfied.update(ckpt.dep_satisfied)
         self._dep_triggered.update(tuple(k) for k in ckpt.dep_triggered)
-        for rec in ckpt.dep_pending:
-            self._dep_pending.setdefault(rec.workflow_type, []).append(_request_from_record(rec))
 
         # Restore counters
         self._instances_run = ckpt.instances_run
@@ -203,6 +202,7 @@ class CheckpointMixin:
         self._controller_errors = ckpt.controller_errors
         self._policy_cancels = ckpt.policy_cancels
         self._policy_cycles = ckpt.policy_cycles
+        self._model_usage = {k: float(v) for k, v in (ckpt.model_usage or {}).items()}
         self._allocator.restore(self.name, ckpt.spent)
         # What was learned about each workflow type.
         self._type_cost_stats = {k: dict(v) for k, v in ckpt.type_cost_stats.items()}
@@ -250,8 +250,9 @@ class CheckpointMixin:
                         "[CKPT] %s: restoring the %s failed", self.name, what, exc_info=True
                     )
 
-        # Re-push queued requests
-        for rec in ckpt.queue:
+        # Re-push queued requests, and those held by a dependency: held again, or
+        # queued if the spec no longer has that dependency.
+        for rec in [*ckpt.queue, *ckpt.dep_pending]:
             self.enqueue(_request_from_record(rec))
 
         # Workflows that were active: follow those that still run, run the rest again
@@ -383,7 +384,11 @@ class CheckpointMixin:
             last = report.emitted_at if report is not None else None
             fresh = last is not None and last > inst.adopted_at - timeout
             quiet_since = inst.quiet_since(last if fresh else inst.adopted_at)
-            if now - quiet_since > timeout:
+            if now - quiet_since > timeout and inst.cancel_mode is not None:
+                # It was asked to stop and went silent: it has stopped.
+                logger.info(f"[WORKFLOW-{wf_id}] adopted, silent since its CANCEL — ended")
+                inst.future.cancel()
+            elif now - quiet_since > timeout:
                 # It died with AuCaM after all: charge what it reported, run it again.
                 logger.warning(
                     f"[WORKFLOW-{wf_id}] adopted, but no report for {timeout:g}s — "

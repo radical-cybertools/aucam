@@ -53,9 +53,15 @@ def _write_summary(spec: CampaignSpec, outcome: CampaignOutcome) -> None:
         path = path / f"{spec.name}_summary.txt"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(format_campaign_summary(outcome))
-    except OSError as exc:
-        logger.warning("[CM] %s: could not write the summary to %s: %s", spec.name, path, exc)
+        path.write_text(format_campaign_summary(outcome), encoding="utf-8")
+    except Exception as exc:
+        logger.warning(
+            "[CM] %s: could not write the summary to %s: %s: %s",
+            spec.name,
+            path,
+            type(exc).__name__,
+            exc,
+        )
         return
     logger.info("[CM] %s: summary written to %s", spec.name, path)
 

@@ -7,6 +7,7 @@ import dataclasses
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from contextlib import suppress
 from typing import Any
 
@@ -24,6 +25,7 @@ from ._campaign_support import (  # noqa: F401 — also re-exported
     _node_utilization,
     _reported_amount,
     _request_from_record,
+    _request_problem,
     _request_record,
     _retrieve,
     _short_repr,
@@ -93,6 +95,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     # do, to exercise one method) still answers for them.
     _telemetry: Any = None
     _telemetry_dir: str | None = None
+    _backend_down_until: float = 0.0  # see _ask_backend
 
     def __init__(
         self,
@@ -241,7 +244,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         #                  "spent": {dim: float}, "score_sum": float, "score_n": int}}
         self._type_totals: dict[str, dict] = {}
         # Amounts raised after a workflow of the type was cancelled at its own
-        # limit, until learned values take over: {type: {key: amount}}.
+        # limit (see SizingContext.raised): {type: {key: amount}}.
         self._type_raised: dict[str, dict[str, float]] = {}
         # Allocation history (step 2 of the allocation design note): one record
         # per finished workflow, and credit waiting for workflows not finished.
@@ -305,7 +308,23 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
     # ── Public helpers ───────────────────────────────────────────────────────
 
+    def _refuse_malformed(self, request: Any) -> bool:
+        """Drop a launch request that could not be launched; True if it was.
+
+        It comes from controller code or a model, and must cost neither the
+        campaign nor the other requests made with it.
+        """
+        problem = _request_problem(request)
+        if problem is None:
+            return False
+        name = str(getattr(request, "workflow_type", "?"))
+        logger.error("[CM] %s: launch request for %r dropped: %s", self.name, name, problem)
+        self._failure_examples.setdefault(name, f"launch request dropped: {problem}"[:200])
+        return True
+
     def enqueue(self, request: LaunchRequest) -> None:
+        if self._refuse_malformed(request):
+            return
         # Stamp the owning campaign on the request (used in logs and checkpoints).
         if not request.campaign_name:
             request.campaign_name = self.name
@@ -830,13 +849,35 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 if not self._active and not self._queue:
                     self._start_shutdown("spending_limit")
 
+    # Longest AuCaM waits for one answer of the data backend.
+    BACKEND_TIMEOUT_S = 10.0
+
+    async def _ask_backend(self, call: Callable[..., Any], *args: Any) -> Any:
+        """``await call(*args)``, a method of the data backend, for a limited time.
+
+        A server that keeps the connection open but does not answer would
+        otherwise stop the policy cycle, and the shutdown, for good.  After one
+        timeout the backend counts as down for as long again, so that asking it
+        about every workflow does not add up.
+        """
+        if time.monotonic() < self._backend_down_until:
+            raise TimeoutError("the data backend did not answer a moment ago")
+        try:
+            async with asyncio.timeout(self.BACKEND_TIMEOUT_S):
+                return await call(*args)
+        except TimeoutError:
+            self._backend_down_until = time.monotonic() + self.BACKEND_TIMEOUT_S
+            raise TimeoutError(
+                f"the data backend did not answer within {self.BACKEND_TIMEOUT_S:g} s"
+            ) from None
+
     async def _collect_live_reports(self) -> dict:
         reports = {}
         asked = list(self._active)
         failed: list[Exception] = []
         for wf_id in asked:
             try:
-                report = await self.spec.data_backend.get_report(wf_id)
+                report = await self._ask_backend(self.spec.data_backend.get_report, wf_id)
             except Exception as exc:
                 failed.append(exc)
                 report = None
@@ -883,8 +924,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 self.name,
                 len(failed),
                 asked,
-                type(failed[-1]).__name__,
-                failed[-1],
+                type(failed[0]).__name__,
+                failed[0],
             )
         elif asked and self._unread_since is not None:
             logger.warning(
@@ -1134,6 +1175,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # held_requests: requests not in the queue yet, per type.  Set here so a
         # controller with its own observe() has it too: LaunchRule reads it.
         obs["held_requests"] = self._held_requests()
+        obs.setdefault("quarantined", dict(self._quarantined))  # and this one
         try:
             result, decided_by = await self._decide(obs)
         finally:

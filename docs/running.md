@@ -196,6 +196,7 @@ What goes wrong most often, and the fix:
 | Problem | What to do |
 |---|---|
 | The workflow does not get a reporter | Name the function's parameter exactly `reporter` |
+| The log says AuCaM `could not read the reports` | Redis or Dragon does not answer. The campaign goes on with the last values it has, and AuCaM asks again every policy cycle |
 | Reports of a program do not arrive | Use the Redis or Dragon [data backend](workflows.md#data-backends), and pass `context["cm_env"]` to the [program](workflows.md#running-a-program) |
 | `Unknown backend` | Create the engine with a backend of that name; see [The engine and its backends](#the-engine-and-its-backends) |
 | A task runs on the wrong backend | Without `backend=` in its decorator, it runs on the first backend in the engine's list |

@@ -187,6 +187,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A type whose first workflows were cheap no longer has all later ones cancelled. Their low
+  cost became its spending limit, every normal workflow was cancelled at it, and a cancelled
+  workflow teaches nothing, so that went on until the budget was used up. After such a cancel
+  the next workflow gets 25 % more, and at least the type's own `spending_limit`.
+- AuCaM no longer hangs when Redis or Dragon keeps a connection open but stops answering.
+  It waits at most 10 s for an answer, then goes on as when the connection is refused, and
+  the shutdown always ends and writes the final checkpoint. `aucam_client` also gives up,
+  with an error, instead of waiting forever.
+- After a restart, a followed program that was told to stop is not started again when it goes
+  silent before its grace period ends.
+- A launch request that cannot be used, such as one with `resources={"cpus": "four"}`, is
+  dropped with an error in the log and in `failure_examples`. It ended the campaign without
+  an outcome, or lost the other requests of that cycle.
+- A summary that cannot be written no longer costs the campaign its outcome, and
+  `get_summary()` may return any keys.
+- With `pause_timeout_s`, a workflow that is paused a second time has the full time to react.
+- A request that waits for a dependency is launched after a restart whose spec no longer has
+  that dependency. It waited forever.
+- `CampaignOutcome.model_usage` includes the usage from before a restart.
+- `launch=` and `LaunchRule` no longer ask for a type that was set aside.
+- With a telemetry directory, the event file is no longer read again for every workflow too
+  short to have a node reading.
 - A signal that arrives while a campaign is ending no longer cuts the ending short.
   Running workflows lost the rest of their grace period and the final checkpoint was
   not written, so a campaign that had reached its goal was resumed by the next run

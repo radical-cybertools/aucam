@@ -204,15 +204,17 @@ minute or hour: one stopped at its limit after 450 seconds is charged for 450,
 and one the controller stops after 30 is charged for 30.
 
 A limit set too low corrects itself. When a workflow is cancelled at its limit,
-the next of its type is given that limit **+ 25 %**, until the type has learned a
-figure from a run that succeeded:
+the next of its type is given that limit **+ 25 %**, and at least the type's starting
+value:
 
 ```
 [SCHEDULER-demo] sim_worker_b: cancelled at its limit — next ones get {...}
 ```
 
-Without that, a starting value below what one run costs would cancel every
-workflow of the type and never learn anything.
+Without that, a limit below what one run costs would cancel every workflow of the
+type and never learn anything. It applies to a declared limit until the type has
+learned a cost, and to a learned one that was too low because the first workflows
+were cheaper than the later ones.
 
 **For the whole campaign.** If the campaign's total spending passes its limit,
 the campaign ends with `exit_reason="spending_limit"`. `CampaignBudget(on_limit=...)`

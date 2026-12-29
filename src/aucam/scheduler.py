@@ -105,8 +105,10 @@ class SizingContext:
                    this workflow); None: treat ``proposal`` as requested.
     start        — the type's starting values (WorkflowConfig.spending_limit /
                    resources), used until it has learned values.
-    raised       — spending / resources raised after a workflow of this type was
-                   cancelled at its own limit, until learned values take over.
+    raised       — spending raised after a workflow of this type was cancelled
+                   at its own limit.  Cleared when the type first has learned
+                   values; what is raised after that stays, since those values
+                   were too low.
     allocations  — the allocation history: one AllocationRecord per finished
                    workflow (allocation, run time, spending, outcome, source,
                    progress, credit, pending).
@@ -230,7 +232,8 @@ class SchedulingPolicy:
           1. the request's own amount (the controller's intent), raised to the
              type's learned cost × (1 + size_margin) × value() if that is
              larger, once it has enough finished workflows (min_cost_samples);
-          2. that learned amount, with no request of its own;
+          2. that learned amount, with no request of its own, or the raised
+             amount below if a workflow was cancelled at the learned one;
           3. the raised amount, after a workflow of the type was cancelled at
              its own limit (that limit × (1 + size_margin));
           4. the type's starting value (WorkflowConfig.spending_limit) — as given.
@@ -273,7 +276,9 @@ class SchedulingPolicy:
                     # the type usually costs less.
                     value = max(float(value), learned_spend(key))
             elif key in ctx.learned_cost:
-                value = learned_spend(key)
+                # Raised since the cost was learned: workflows were cancelled at
+                # the learned limit, so it is too low.
+                value = max(learned_spend(key), ctx.raised.get(key, 0.0))
             elif key in ctx.raised:
                 value = ctx.raised[key]
             else:

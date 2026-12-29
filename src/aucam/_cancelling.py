@@ -67,7 +67,7 @@ class CancelMixin:
         backend = self.spec.data_backend
         if grace > 0 and backend is not None:
             try:
-                await backend.write_signal(inst.wf_id, CampaignDecision.CANCEL)
+                await self._ask_backend(backend.write_signal, inst.wf_id, CampaignDecision.CANCEL)
             except Exception:
                 logger.warning(
                     "[WORKFLOW-%s] could not send CANCEL; cancelling at once",
@@ -111,7 +111,7 @@ class CancelMixin:
         the workflow paused for good.
         """
         try:
-            await self.spec.data_backend.write_signal(inst.wf_id, signal)
+            await self._ask_backend(self.spec.data_backend.write_signal, inst.wf_id, signal)
         except Exception as exc:
             if inst.unsent_signal != signal:  # once, not every cycle
                 logger.warning(
@@ -130,18 +130,24 @@ class CancelMixin:
                 inst.resumed_at = time.time()
             inst.paused = False
             return
+        if inst.paused:
+            return  # sent again: its time already runs
         inst.paused = True
+        inst.pauses += 1
         if ack_timeout is not None:
             asyncio.ensure_future(self._check_pause_ack(inst, ack_timeout))
 
     async def _check_pause_ack(self, inst: _WorkflowInstance, timeout: float) -> None:
         """Cancel a workflow that has not picked up its PAUSE signal in time."""
+        this_pause = inst.pauses
         await asyncio.sleep(timeout)
         if self._done or inst.future.done() or inst.cancel_mode is not None:
             return
+        if inst.pauses != this_pause:
+            return  # resumed and paused again: that pause has its own timer
         backend = self.spec.data_backend
         try:
-            pending = await backend.poll_signal(inst.wf_id)
+            pending = await self._ask_backend(backend.poll_signal, inst.wf_id)
         except Exception:
             logger.debug("[CM] poll_signal(%s) failed", inst.wf_id, exc_info=True)
             return
@@ -151,7 +157,7 @@ class CancelMixin:
                 f"auto-cancel"
             )
             with suppress(Exception):
-                await backend.clear_signal(inst.wf_id)
+                await self._ask_backend(backend.clear_signal, inst.wf_id)
             inst.cancel_counted = inst.cancel_counted or "stale"
             self._force_cancel(inst)
 
@@ -275,5 +281,6 @@ class CancelMixin:
                     result.decisions[wf_id] = CampaignDecision.CANCEL
                     self._auto_cancelled.add(wf_id)
                     inst.over_budget = True
+                    inst.over_key = key
                     inst.cancel_counted = inst.cancel_counted or "budget"
                     continue

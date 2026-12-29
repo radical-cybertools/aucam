@@ -46,6 +46,8 @@ from typing import Any
 __all__ = ["Reporter", "ReporterConfigError", "SIGNAL_SUFFIX", "encode_report"]
 
 SIGNAL_SUFFIX = ":signal"
+# Longest one attempt to reach Redis may take (redis-py may try a few times).
+REDIS_TIMEOUT_S = 30.0
 _SIGNALS = ("PAUSE", "RESUME", "CANCEL")
 
 
@@ -121,7 +123,13 @@ class Reporter:
 
             host, port = self.endpoint.rsplit(":", 1)
             host = host.strip("[]")  # [ipv6]:port
-            self._client = redis.Redis(host=host, port=int(port), protocol=2)
+            self._client = redis.Redis(
+                host=host,
+                port=int(port),
+                protocol=2,
+                socket_timeout=REDIS_TIMEOUT_S,
+                socket_connect_timeout=REDIS_TIMEOUT_S,
+            )
         return self._client
 
     def _dragon(self) -> Any:
