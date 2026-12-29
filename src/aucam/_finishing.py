@@ -420,6 +420,9 @@ class FinishMixin:
             reason=_inst.reason,
         )
         progress["result"] = result
+        if _inst.reason and (rc == -1 or _inst.finish):
+            why = self._stop_reasons.setdefault(_inst.workflow_type, {})
+            why[str(_inst.reason)] = why.get(str(_inst.reason), 0) + 1
         if rc == 0:
             if last_report is not None:
                 _fold_report(_inst, last_report)

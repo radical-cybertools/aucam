@@ -15,7 +15,7 @@ Install them by name, for example `pip install "aucam[redis]"`:
 |---|---|
 | `aucam[redis]` | Reports through Redis, for runs on several nodes |
 | `aucam[dragon]` | Tasks and reports through Dragon, for large HPC runs |
-| `aucam[telemetry]` | Telemetry from AsyncFlow and RHAPSODY |
+| `aucam[telemetry]` | Telemetry from AsyncFlow and RHAPSODY, with GPU use on NVIDIA nodes |
 | `aucam[plotting]` | matplotlib, for the example figures |
 
 The Redis backend also needs a `redis-server` program on the `PATH`.

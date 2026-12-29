@@ -18,6 +18,8 @@ import pytest
 
 from aucam import CampaignController, CampaignManager
 
+from .test_demo_and_ddsim_cpus import _load
+
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "campaigns" / "demo_campaign"
 HPC = ROOT / "campaigns" / "hpc_campaign"
@@ -26,14 +28,8 @@ pytestmark = pytest.mark.slow
 
 
 def _demo_module():
-    sys.path.insert(0, str(DEMO))
-    try:
-        spec = importlib.util.spec_from_file_location("demo_run_campaign", DEMO / "run_campaign.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
-    finally:
-        sys.path.remove(str(DEMO))
+    # Leaves none of the demo's modules behind: hpc_campaign has a `scheduler` too.
+    return _load("demo_campaign", "run_campaign")
 
 
 async def _run_demo(mod, spec, **engine_kw):

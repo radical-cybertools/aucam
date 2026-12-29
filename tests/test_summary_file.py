@@ -15,6 +15,7 @@ import pytest
 from aucam import (
     CampaignBudget,
     CampaignController,
+    CampaignDecision,
     CampaignSpec,
     LaunchRequest,
     PolicyResult,
@@ -64,6 +65,69 @@ def test_it_carries_the_problems_a_log_would_have_held() -> None:
     assert "exited 1: out of memory" in text
     assert "no workflow reported it" in text
     assert "cpu_hours x3" in text
+
+
+def test_it_names_the_types_that_did_not_run() -> None:
+    text = format_campaign_summary(
+        _outcome(
+            quarantined={"sim": "2 runs failed without producing anything"},
+            quarantine_dropped=5,
+            stranded={"analysis": "every source of this type is set aside: ['sim']"},
+        )
+    )
+    assert "sim                 : 2 runs failed without producing anything" in text
+    assert "requests dropped    : 5" in text
+    assert "analysis            : every source of this type is set aside" in text
+    assert "set aside" not in format_campaign_summary(_outcome())
+
+
+def test_it_says_why_the_controller_stopped_workflows() -> None:
+    many = {f"score {i}": 1 for i in range(9)}
+    text = format_campaign_summary(_outcome(stop_reasons={"sim": {**many, "two\nlines": 3}}))
+    assert "sim                 : two lines  (x3)" in text
+    assert text.count("sim                 : score") == 4
+    assert "sim                 : 5 more, for other reasons" in text
+
+
+class StopsBoth(CampaignController):
+    """Stops one run for good and finishes the other, and says why."""
+
+    def decide(self, obs: dict) -> PolicyResult:
+        res = PolicyResult()
+        for wf_id, wf_type in obs["wf_types"].items():
+            if wf_id in obs["live_reports"]:
+                bad = wf_type == "bad"
+                res.decisions[wf_id] = CampaignDecision.CANCEL if bad else CampaignDecision.FINISH
+                res.reasons[wf_id] = "diverged" if bad else "converged"
+        return res
+
+
+def test_the_outcome_keeps_the_controllers_reasons(tmp_path) -> None:
+    async def work(flow, reporter) -> None:
+        await reporter.emit(score=1.0, metrics={})
+        await asyncio.sleep(30)
+
+    async def quick(flow) -> None:
+        pass
+
+    def wf(name, fn):
+        return WorkflowConfig(
+            name=name, workflow=fn, resources={"cpus": 1}, spending_limit={"cpu_hours": 1.0}
+        )
+
+    spec = CampaignSpec(
+        name="why",
+        budget=CampaignBudget(max_concurrent_workflows=3, max_concurrency_per_workflow=1),
+        controller=StopsBoth(),
+        workflows=[wf("bad", work), wf("good", work), wf("quick", quick)],
+        policy_interval_s=0.02,
+        idle_exit_s=0.2,
+        shutdown_timeout_s=5.0,
+        summary_path=str(tmp_path / "s.txt"),
+    )
+    out = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30.0))
+    assert out.stop_reasons == {"bad": {"diverged": 1}, "good": {"converged": 1}}
+    assert "bad                 : diverged" in (tmp_path / "s.txt").read_text()
 
 
 def test_a_single_workflow_type_gets_no_by_type_table() -> None:
