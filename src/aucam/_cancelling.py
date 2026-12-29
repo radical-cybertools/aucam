@@ -7,6 +7,7 @@ methods use the instance state that _CampaignInstance.__init__ sets up.
 from __future__ import annotations
 
 import asyncio
+import time
 from contextlib import suppress
 
 from ._campaign_support import (
@@ -101,6 +102,38 @@ class CancelMixin:
             )
         inst.future.cancel()
 
+    async def _send_pause_or_resume(
+        self, inst: _WorkflowInstance, signal: CampaignDecision, ack_timeout: float | None
+    ) -> None:
+        """Send PAUSE or RESUME; if the data backend fails, try again next cycle.
+
+        The controller made its decision once: a RESUME that is lost would leave
+        the workflow paused for good.
+        """
+        try:
+            await self.spec.data_backend.write_signal(inst.wf_id, signal)
+        except Exception as exc:
+            if inst.unsent_signal != signal:  # once, not every cycle
+                logger.warning(
+                    "[WORKFLOW-%s] could not send %s (%s: %s); trying again every policy cycle",
+                    inst.wf_id,
+                    signal.value,
+                    type(exc).__name__,
+                    exc,
+                )
+            inst.unsent_signal = signal
+            return
+        inst.unsent_signal = None
+        logger.info(f"[WORKFLOW-{inst.wf_id}] {signal.value} signal sent")
+        if signal == CampaignDecision.RESUME:
+            if inst.paused:
+                inst.resumed_at = time.time()
+            inst.paused = False
+            return
+        inst.paused = True
+        if ack_timeout is not None:
+            asyncio.ensure_future(self._check_pause_ack(inst, ack_timeout))
+
     async def _check_pause_ack(self, inst: _WorkflowInstance, timeout: float) -> None:
         """Cancel a workflow that has not picked up its PAUSE signal in time."""
         await asyncio.sleep(timeout)
@@ -158,12 +191,16 @@ class CancelMixin:
         runs that spent past their own spending limit.
 
         Runs after the controller decides so the controller still sees the
-        workflows in the observation.  Auto-cancels never override an existing
-        CANCEL decision — they only fill in workflows the controller left as NOOP.
+        workflows in the observation.  Auto-cancels never override a CANCEL or
+        FINISH decision: those end the workflow already.
         """
         self._auto_cancelled = set()
         for wf_id, inst in list(self._active.items()):
-            if result.decisions.get(wf_id) == CampaignDecision.CANCEL or inst.cancel_mode:
+            ending = result.decisions.get(wf_id) in (
+                CampaignDecision.CANCEL,
+                CampaignDecision.FINISH,
+            )
+            if ending or inst.cancel_mode:
                 continue
             if _finished_itself(inst):
                 # Its program is done and AuCaM is only waiting to record it:
@@ -173,10 +210,11 @@ class CancelMixin:
                 continue
             wfc = self._wf_config(inst.workflow_type)
 
-            # Stale reporter — only fires once the workflow has emitted ≥1 report.
+            # Stale reporter — only fires once the workflow has emitted ≥1 report,
+            # and not while it is paused: it has nothing to report then.
             report = live_reports.get(wf_id)
-            if report is not None and wfc.stale_timeout_s is not None:
-                gap = now - report.emitted_at
+            if report is not None and wfc.stale_timeout_s is not None and not inst.paused:
+                gap = now - inst.quiet_since(report.emitted_at)
                 if gap > wfc.stale_timeout_s:
                     logger.warning(
                         f"[WORKFLOW-{wf_id}] stale reporter "

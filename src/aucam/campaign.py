@@ -157,6 +157,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._unfit_logged: set[int] = set()  # id() of queued requests logged as not fitting
         self._controller_errors = 0  # cycles where decide()/observe() failed or timed out
         self._cycle_errors = 0  # policy cycles that raised and were skipped
+        # Since when reports cannot be read, and when that was last logged.
+        self._unread_since: float | None = None
+        self._unread_said = 0.0
         self._hook_errors: dict[str, int] = {}  # user hooks that raised, by hook
         self._finish_errors = 0  # workflows whose finish raised and were settled
         self._unknown_dropped = 0  # launch requests for unknown workflow types
@@ -710,7 +713,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 budget_remaining_fraction=1.0 - self._allocator.spending_fraction(self.name),
                 budget_left=self._budget_left(),
             )
-            selected = self._policy.select(pending, ctx)
+            selected = self._select(pending, ctx)
             if not selected:
                 break
             outcomes = []
@@ -777,11 +780,13 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
     async def _collect_live_reports(self) -> dict:
         reports = {}
-        for wf_id in list(self._active):
+        asked = list(self._active)
+        failed: list[Exception] = []
+        for wf_id in asked:
             try:
                 report = await self.spec.data_backend.get_report(wf_id)
-            except Exception:
-                logger.debug("[CM] get_report(%s) raised — no report this cycle", wf_id)
+            except Exception as exc:
+                failed.append(exc)
                 report = None
             # The workflow may have finished while get_report() was awaited
             # (a remote backend reads in a thread): it is no longer active.
@@ -800,7 +805,42 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 inst.last_report = report
                 _fold_report(inst, report)
                 reports[wf_id] = report
+        self._note_unread_reports(len(asked), failed)
         return reports
+
+    # While reports cannot be read, say so again this often.
+    UNREAD_REPORTS_REMINDER_S = 60.0
+
+    def _note_unread_reports(self, asked: int, failed: list[Exception]) -> None:
+        """Say when the data backend stops answering, and when it answers again.
+
+        Without this, a lost Redis or Dragon connection looks like workflows
+        that stopped reporting.
+        """
+        now = time.monotonic()
+        if failed:
+            if self._unread_since is None:
+                self._unread_since = now
+            elif now - self._unread_said < self.UNREAD_REPORTS_REMINDER_S:
+                return
+            self._unread_said = now
+            logger.warning(
+                "[CM] %s: could not read the reports of %d of %d running workflow(s) from the "
+                "data backend (%s: %s); until it answers, their scores and spending stay as "
+                "last reported",
+                self.name,
+                len(failed),
+                asked,
+                type(failed[-1]).__name__,
+                failed[-1],
+            )
+        elif asked and self._unread_since is not None:
+            logger.warning(
+                "[CM] %s: the data backend answers again, after %.0f s",
+                self.name,
+                now - self._unread_since,
+            )
+            self._unread_since = None
 
     def _collect_telemetry(self) -> TelemetrySnapshot:
         running_wall_s = {wf_id: inst.run_seconds() for wf_id, inst in self._active.items()}
@@ -1092,7 +1132,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 frac * 100,
             )
 
-        for wf_id, decision in result.decisions.items():
+        decisions = dict(result.decisions)
+        for wf_id, inst in self._active.items():
+            if inst.unsent_signal and decisions.get(wf_id) in (None, CampaignDecision.NOOP):
+                decisions[wf_id] = inst.unsent_signal
+        for wf_id, decision in decisions.items():
             inst = self._active.get(wf_id)
             if inst is None or inst.future.done():
                 continue
@@ -1127,10 +1171,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                         f"{inst.workflow_type!r} has supports_pause=False"
                     )
                 else:
-                    await self.spec.data_backend.write_signal(wf_id, decision)
-                    logger.info(f"[WORKFLOW-{wf_id}] {decision.value} signal sent")
-                    if decision == CampaignDecision.PAUSE and wfc.pause_timeout_s is not None:
-                        asyncio.ensure_future(self._check_pause_ack(inst, wfc.pause_timeout_s))
+                    await self._send_pause_or_resume(inst, decision, wfc.pause_timeout_s)
 
         if result.cancel_queued:
             for wf_type, count in result.cancel_queued.items():

@@ -376,11 +376,13 @@ class CheckpointMixin:
                 else:
                     inst.future.set_exception(subprocess.CalledProcessError(rc, inst.workflow_type))
                 continue
+            if inst.paused:
+                continue  # silent because AuCaM asked it to be
             wfc = self._wf_config(inst.workflow_type)
             timeout = wfc.stale_timeout_s or max(60.0, 3 * self.spec.policy_interval_s)
             last = report.emitted_at if report is not None else None
             fresh = last is not None and last > inst.adopted_at - timeout
-            quiet_since = last if fresh else inst.adopted_at
+            quiet_since = inst.quiet_since(last if fresh else inst.adopted_at)
             if now - quiet_since > timeout:
                 # It died with AuCaM after all: charge what it reported, run it again.
                 logger.warning(

@@ -22,6 +22,7 @@ from ._campaign_support import (
 )
 from .reporter import clean_report
 from .scheduler import (
+    SchedulingContext,
     SchedulingPolicy,
     SizingContext,
 )
@@ -243,9 +244,14 @@ class LaunchMixin:
             allocations=self._allocation_history(),
             learn=wfc.learn,
         )
-        alloc = self._policy.size(request, ctx)
-        if alloc is None:
+        try:
+            sized = self._read_allocation(self._policy.size(request, ctx))
+        except Exception:
+            self._policy_failed("size")
+            sized = self._read_allocation(SchedulingPolicy().size(request, ctx))
+        if sized is None:
             return None
+        named_limit, resources = sized
         # Keep positive amounts only; run time is limited by max_wall_time_s.
         # Where the policy named none, the default sizing decides: without a
         # limit nothing would be held against the campaign for the run, and
@@ -253,19 +259,57 @@ class LaunchMixin:
         # type that has learned a cost of 0.  ``remaining`` is left out so that it always
         # answers; whether the result fits is checked by the caller.
         default = SchedulingPolicy().size(request, dataclasses.replace(ctx, remaining={}))
-        alloc.spending_limit = {
-            k: v
-            for limits in (
-                wfc.spending_limit,
-                default.spending_limit if default else {},
-                alloc.spending_limit,
+        spending_limit = {
+            **self._usable_limit(wfc.spending_limit),
+            **self._usable_limit(default.spending_limit if default else {}),
+            **named_limit,
+        }
+        return Allocation(spending_limit=spending_limit, resources=resources)
+
+    def _read_allocation(
+        self, alloc: Allocation | None
+    ) -> tuple[dict[str, float], dict[str, float]] | None:
+        """The usable limit and resources in what size() returned; None: drop the request."""
+        if alloc is None:
+            return None
+        if not isinstance(alloc, Allocation):
+            raise TypeError(f"size() returned {type(alloc).__name__}, not Allocation")
+        return self._usable_limit(alloc.spending_limit), {
+            k: float(v)
+            for k, v in (alloc.resources or {}).items()
+            if v is not None and float(v) > 0
+        }
+
+    def _select(self, pending: list[LaunchRequest], ctx: SchedulingContext) -> list[LaunchRequest]:
+        """What the scheduling policy starts next; if it fails, the queue's order decides."""
+        try:
+            selected = list(self._policy.select(list(pending), ctx) or [])
+            for req in selected:
+                if not isinstance(req, LaunchRequest):
+                    raise TypeError(f"select() returned {type(req).__name__}, not LaunchRequest")
+            return selected
+        except Exception:
+            self._policy_failed("select")
+            return SchedulingPolicy().select(pending, ctx)
+
+    def _policy_failed(self, method: str) -> None:
+        """Count and log an exception in the scheduling policy (call from ``except``).
+
+        It is asked again for every free slot, so most repeats are not logged.
+        """
+        name = f"policy.{method}"
+        n = self._hook_errors[name] = self._hook_errors.get(name, 0) + 1
+        if n <= 3 or n % 100 == 0:
+            logger.error(
+                "[CM] %s: the scheduling policy's %s() failed (%d so far) — %s",
+                self.name,
+                method,
+                n,
+                "requests start in queue order"
+                if method == "select"
+                else "the default sizing decides",
+                exc_info=n <= 3,
             )
-            for k, v in self._usable_limit(limits).items()
-        }
-        alloc.resources = {
-            k: float(v) for k, v in alloc.resources.items() if v is not None and float(v) > 0
-        }
-        return alloc
 
     def _type_caps(self) -> dict[str, int]:
         """Per-type caps of workflow types that set WorkflowConfig.max_running."""

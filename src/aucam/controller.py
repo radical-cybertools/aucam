@@ -372,7 +372,7 @@ class CampaignController:
                             "[CTRL] CancelRule(%s): cancelling %s score=%s",
                             rule.workflow_type,
                             wf_id,
-                            f"{report.score:.3f}" if report.score is not None else "None",
+                            report.score,  # a number, a dict or None
                         )
                         decisions[wf_id] = CampaignDecision.CANCEL
 
