@@ -66,6 +66,25 @@ def test_impress_saves_what_its_policy_learned(name) -> None:
     assert again.state() == state
 
 
+def test_the_even_split_counts_launches_not_selections() -> None:
+    """A request that has to wait for budget is selected again on every try."""
+    policy = _load("impress_campaign", "scheduler").make_policy("even", reward_fn=None)
+    types = ["high", "marginal", "dead"]
+    queue = [LaunchRequest.make(t) for t in types]
+
+    def first(running: dict[str, int]) -> str:
+        ctx = SchedulingContext(running, 1, 1, None, [], 0, "c")
+        return policy.select(queue, ctx)[0].workflow_type
+
+    for _ in range(10):  # selected ten times, never launched
+        assert first({}) == "high"
+    launched = []
+    for _ in range(6):
+        launched.append(first({}))
+        policy.on_outcome(LaunchRequest.make(launched[-1]), _result(launched[-1]))
+    assert launched == types * 2
+
+
 # ── impress: what the YAML sets for --spec ────────────────────────────────────
 
 

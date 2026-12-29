@@ -53,7 +53,7 @@ class EvenSplitPolicy(SchedulingPolicy):
     """
 
     def __init__(self) -> None:
-        self._launched: dict[str, int] = {}
+        self._finished: dict[str, int] = {}
 
     def select(self, candidates: list, ctx: SchedulingContext) -> list:
         slots = ctx.max_concurrency - sum(ctx.running_by_type.values())
@@ -62,22 +62,32 @@ class EvenSplitPolicy(SchedulingPolicy):
         running = dict(ctx.running_by_type)
         selected: list = []
         # Fewest launches first, queue order breaking ties, so the split stays even
-        # however the controller happens to have ordered the queue.
-        for req in sorted(candidates, key=lambda r: self._launched.get(r.workflow_type, 0)):
+        # however the controller happens to have ordered the queue.  Launched is
+        # what has finished plus what runs: a request selected here may still have
+        # to wait for budget, and is then selected again and again.
+        for req in sorted(
+            candidates,
+            key=lambda r: (
+                self._finished.get(r.workflow_type, 0) + ctx.running_by_type.get(r.workflow_type, 0)
+            ),
+        ):
             if len(selected) >= slots:
                 break
             wf_type = req.workflow_type
             if running.get(wf_type, 0) < ctx.cap(wf_type):
                 selected.append(req)
                 running[wf_type] = running.get(wf_type, 0) + 1
-                self._launched[wf_type] = self._launched.get(wf_type, 0) + 1
         return selected
 
+    def on_outcome(self, request: LaunchRequest, result: WorkflowResult) -> None:
+        wf_type = request.workflow_type
+        self._finished[wf_type] = self._finished.get(wf_type, 0) + 1
+
     def state(self) -> dict[str, int]:
-        return dict(self._launched)
+        return dict(self._finished)
 
     def restore(self, state: dict[str, int] | None) -> None:
-        self._launched = dict(state or {})
+        self._finished = dict(state or {})
 
 
 class RecordingPolicy(SchedulingPolicy):
