@@ -98,6 +98,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   defaults. `WorkflowConfig` already raised for a handful of specific removed
   names for exactly this reason; this covers the general case. The friendly
   messages for removed fields still come first.
+- `nvidia-ml-py` is no longer installed with AuCaM itself, which does not use it. It comes
+  with `aucam[telemetry]` and `aucam[dragon]`.
 
 ### Removed
 
@@ -135,6 +137,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `CampaignOutcome.stop_reasons`: why the controller stopped workflows, per type and with
+  how often. The summary file shows it, and now also the types that were set aside, with
+  the requests dropped with them, and the types that could never run.
 - `WorkflowConfig.backends`: names of the engine's backends a workflow type routes
   tasks to. `run()` raises `ValueError` before anything starts if the engine lacks one.
 - `CampaignSpec.reserve_after_s`: when a request has waited this long for resources,

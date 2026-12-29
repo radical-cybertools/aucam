@@ -132,6 +132,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._goals_without_data: dict[str, str] = {}
         # Workflow type -> the first failure's error, one line.
         self._failure_examples: dict[str, str] = {}
+        # Workflow type -> the controller's reason for stopping one -> how many.
+        self._stop_reasons: dict[str, dict[str, int]] = {}
         self._metric_range: dict[str, list[float]] = {}
         # The same per workflow type, for a goal that names its types.
         self._metric_range_by_type: dict[str, dict[str, list[float]]] = {}
@@ -1956,3 +1958,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     def failure_examples(self) -> dict[str, str]:
         """Workflow type -> the first failure's error, one line."""
         return dict(self._failure_examples)
+
+    @property
+    def stop_reasons(self) -> dict[str, dict[str, int]]:
+        """Why the controller stopped workflows: workflow type -> reason -> count."""
+        return {t: dict(reasons) for t, reasons in self._stop_reasons.items()}

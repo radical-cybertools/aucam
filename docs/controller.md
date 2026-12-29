@@ -99,8 +99,8 @@ Every field is optional:
     - `FINISH`: stop it, because it is good enough. It counts as completed;
     - `PAUSE` and `RESUME`: for types with `supports_pause=True`. If the data backend
       cannot be reached, AuCaM sends it again in the next cycle.
-- `reasons` — why, for `CANCEL` and `FINISH`. Shown in the log and in
-  `WorkflowResult.reason`.
+- `reasons` — why, for `CANCEL` and `FINISH`. Shown in the log, in
+  `WorkflowResult.reason` and in the [summary file](running.md#the-summary-file).
 - `launch_requests` — new requests. They join the queue, and the scheduler
   decides when each one starts.
 - `add_workflows` — [workflow types to add](#adding-workflow-types).

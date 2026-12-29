@@ -295,3 +295,6 @@ class CampaignOutcome:
     # it for: a completed workflow did not report them and no charge rate covers
     # them.  `spent` leaves them out, so the campaign may have spent more.
     uncharged: dict[str, list[str]] = field(default_factory=dict)
+    # Why the controller stopped workflows (PolicyResult.reasons, for CANCEL and
+    # FINISH): workflow type -> reason -> how many.
+    stop_reasons: dict[str, dict[str, int]] = field(default_factory=dict)

@@ -284,6 +284,7 @@ class CampaignManager:
             stranded=dict(getattr(inst, "stranded", {})),
             quarantine_dropped=getattr(inst, "quarantine_dropped", 0),
             uncharged=dict(getattr(inst, "uncharged", {})),
+            stop_reasons=dict(getattr(inst, "stop_reasons", {})),
         )
 
     @staticmethod

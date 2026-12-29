@@ -94,6 +94,7 @@ Every setting and result field. Classes and methods are in the
 | `quarantine_dropped` | Queued requests dropped with them |
 | `uncharged` | Per type, what AuCaM could not charge it for: limited by the campaign, not reported and with no rate |
 | `stranded` | Types that can never run: every source of their dependency was set aside |
+| `stop_reasons` | Per type, the [reasons](controller.md#what-the-controller-returns) the controller gave for `CANCEL` and `FINISH`, and how often each |
 | `controller_errors` | How often `decide()` failed or timed out |
 | `report_issues` | Reported values that AuCaM had to ignore |
 | `goals_without_data` | Goal metrics that never had a number, and why |

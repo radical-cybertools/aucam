@@ -69,6 +69,26 @@ def _summary_rows(summary: dict, indent: str = "    ") -> list[str]:
     return rows
 
 
+# Reasons shown per workflow type: a controller that puts a score into each one
+# gives as many reasons as it stopped workflows.
+MAX_REASONS = 5
+
+
+def _reason_rows(stop_reasons: dict[str, dict[str, int]]) -> list[str]:
+    """The controller's reasons, the most frequent first."""
+    rows = []
+    for wf_type, reasons in sorted(stop_reasons.items()):
+        ranked = sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))
+        rows += [
+            f"    {wf_type:<20}: " + " ".join(why.split()) + (f"  (x{n})" if n > 1 else "")
+            for why, n in ranked[:MAX_REASONS]
+        ]
+        left = sum(n for _, n in ranked[MAX_REASONS:])
+        if left:
+            rows.append(f"    {wf_type:<20}: {left} more, for other reasons")
+    return rows
+
+
 def format_campaign_summary(outcome: CampaignOutcome) -> str:
     """The campaign's outcome as a block of text, ending in a newline."""
     run = {
@@ -137,9 +157,20 @@ def format_campaign_summary(outcome: CampaignOutcome) -> str:
         [f"    {k:<20}: {v}" for k, v in sorted((outcome.model_usage or {}).items())],
     )
 
+    _section(lines, "stopped by the controller:", _reason_rows(outcome.stop_reasons or {}))
+
     # The problems a user would otherwise find only by reading the job log:
-    # a workflow misreporting, a goal that can never be reached, why runs
-    # failed.
+    # a type that was set aside, a workflow misreporting, a goal that can never
+    # be reached, why runs failed.
+    set_aside = [f"    {t:<20}: {why}" for t, why in sorted((outcome.quarantined or {}).items())]
+    if outcome.quarantine_dropped:
+        set_aside.append(f"    {'requests dropped':<20}: {outcome.quarantine_dropped}")
+    _section(lines, "set aside (not launched again):", set_aside)
+    _section(
+        lines,
+        "could never run:",
+        [f"    {t:<20}: {why}" for t, why in sorted((outcome.stranded or {}).items())],
+    )
     _section(
         lines,
         "failures:",

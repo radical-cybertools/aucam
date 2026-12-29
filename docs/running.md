@@ -137,7 +137,8 @@ the checkpoint.
 
 Set `CampaignSpec.summary_path` to a file or a directory, and AuCaM writes a
 readable summary there when the campaign ends: how many workflows ran, goals,
-spending, and what went wrong. This is the easiest way to see what happened in a
+spending, why the controller stopped workflows, and what went wrong, including the
+types that were set aside. This is the easiest way to see what happened in a
 cluster job. `format_campaign_summary(outcome)` returns the same text.
 
 ## Cancelling gracefully
