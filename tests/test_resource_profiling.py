@@ -118,7 +118,7 @@ def test_jsonl_correlation_basic(tmp_path):
     _, tel = _make_jsonl(tmp_path, events)
     camp = _make_campaign(tel, str(tmp_path))
 
-    prof, spending = camp._correlate_from_jsonl("test-campaign.sim_worker.aabb", 3.0, tel)
+    prof = camp._correlate_from_jsonl("test-campaign.sim_worker.aabb", 3.0, tel)
 
     assert prof["duration_s"] == pytest.approx(3.0, abs=0.01)
     assert prof["cpu_percent_avg"] == pytest.approx(70.0)  # (60+80)/2
@@ -126,11 +126,10 @@ def test_jsonl_correlation_basic(tmp_path):
     assert prof["n_samples"] == 2
     assert "cn001" in prof["nodes"]
     assert prof["source"] == "telemetry_jsonl"
-    assert spending["cpu_hours"] == pytest.approx(70.0 / 100.0 * 3.0 / 3600.0)
 
 
 def test_jsonl_no_events_for_wf(tmp_path):
-    """Returns empty dicts when wf_id is not in the JSONL."""
+    """Returns an empty dict when wf_id is not in the JSONL."""
     t0 = time.time()
     events = [
         {"event_type": "TaskStarted", "task_id": "other.wf.xxxx", "event_time": t0},
@@ -146,13 +145,12 @@ def test_jsonl_no_events_for_wf(tmp_path):
     _, tel = _make_jsonl(tmp_path, events)
     camp = _make_campaign(tel, str(tmp_path))
 
-    prof, spending = camp._correlate_from_jsonl("test-campaign.sim_worker.missing", 2.0, tel)
+    prof = camp._correlate_from_jsonl("test-campaign.sim_worker.missing", 2.0, tel)
     assert prof == {}
-    assert spending == {}
 
 
 def test_jsonl_no_resource_updates_in_window(tmp_path):
-    """Returns empty dicts when ResourceUpdates fall outside the block window."""
+    """Returns an empty dict when ResourceUpdates fall outside the block window."""
     t0 = time.time()
     events = [
         {"event_type": "TaskStarted", "task_id": "tc.sim_worker.abcd", "event_time": t0},
@@ -168,7 +166,7 @@ def test_jsonl_no_resource_updates_in_window(tmp_path):
     _, tel = _make_jsonl(tmp_path, events)
     camp = _make_campaign(tel, str(tmp_path))
 
-    prof, spending = camp._correlate_from_jsonl("tc.sim_worker.abcd", 1.0, tel)
+    prof = camp._correlate_from_jsonl("tc.sim_worker.abcd", 1.0, tel)
     assert prof == {}
 
 
@@ -188,7 +186,7 @@ def test_jsonl_uses_wall_s_when_no_completed(tmp_path):
     _, tel = _make_jsonl(tmp_path, events)
     camp = _make_campaign(tel, str(tmp_path))
 
-    prof, _ = camp._correlate_from_jsonl("tc.sim_worker.abcd", 2.0, tel)
+    prof = camp._correlate_from_jsonl("tc.sim_worker.abcd", 2.0, tel)
     # end_t = t0 + 2.0, ResourceUpdate at t0+1 is inside → should be found
     assert prof["n_samples"] == 1
     assert prof["duration_s"] == pytest.approx(2.0, abs=0.01)
@@ -238,10 +236,10 @@ def test_compute_spent_jsonl(tmp_path):
     _, tel = _make_jsonl(tmp_path, events)
     camp = _make_campaign(tel, str(tmp_path))
 
-    spending, profile = camp._compute_workflow_spent("tc.sim_worker.aabb", {"cpu": 2.0}, 2.0, {})
+    spending, profile = camp._compute_workflow_spent("tc.sim_worker.aabb", {}, 2.0, {})
     assert profile["cpu_percent_avg"] == pytest.approx(70.0)
     assert profile["source"] == "telemetry_jsonl"
-    assert spending["cpu_hours"] > 0
+    assert spending == {}  # a percentage does not say how much was used
 
 
 def test_compute_spent_fallback_no_telemetry():

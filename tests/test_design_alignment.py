@@ -333,7 +333,7 @@ def test_correlation_recognises_task_canceled() -> None:
         {"event_type": "TaskCanceled", "event_time": 2.0, "task_id": "w"},
         {"event_type": "ResourceUpdate", "event_time": 50.0, "cpu_percent": 100.0},
     ]
-    prof, _ = _correlate_events("w", 100.0, events)
+    prof = _correlate_events("w", 100.0, events)
     assert prof["end_time"] == 2.0
     assert prof["cpu_percent_avg"] == 50.0
 

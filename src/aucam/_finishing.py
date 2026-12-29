@@ -449,6 +449,7 @@ class FinishMixin:
         progress["dag_checked"] = True
         self._check_dag(result)
         self._check_quarantine(result, status)
+        self._ran_tasks.discard(_inst.wf_id)
         self._check_unchargeable(result, status, spend_source)
         self._count_failure(status)
 
@@ -483,6 +484,7 @@ class FinishMixin:
         produced_nothing = (
             result.final_score is None
             and not result.final_metrics
+            and result.workflow_id not in self._ran_tasks
             and result.workflow_id not in self._task_level
         )
         return produced_nothing and result.wall_time_s < self.QUARANTINE_MAX_WALL_S

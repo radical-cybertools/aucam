@@ -283,6 +283,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `candidates()`, which all age first.
 - `aucam-report emit --metrics` refuses anything but a JSON object. A list such as
   `["ab"]` was sent as the metric `a` with the value `b`.
+- A workflow that reports no spending and has no charge rate is no longer charged from
+  its node's CPU percentage when telemetry is on. That figure leaves out the number of
+  cores, and it kept the type from being set aside as one that cannot be charged.
+- With telemetry on, a workflow type whose tasks started is no longer set aside as
+  broken after two short failed runs without a report.
+- `aucam_client` and `aucam-report` no longer lose a signal that AuCaM sends through Redis
+  while the program is reading the one before it.
 
 ## [0.2.0] 2026-12-16
 

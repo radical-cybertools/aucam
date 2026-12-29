@@ -69,7 +69,8 @@ class AccountingMixin:
           3. The last amount it reported (``reported_spend``), for a dimension
              with no charge rate — otherwise a broken value in its final
              report would charge nothing for that dimension at all.
-          3. Otherwise not charged.
+          4. Otherwise not charged.  Node telemetry is not a source: it goes
+             into the profile only.
         """
         spending: dict[str, float] = {}
 
@@ -102,14 +103,7 @@ class AccountingMixin:
         node_id = final_metrics.get("node_id") or final_metrics.get("node") or None
         if telemetry is not None:
             try:
-                _prof, _jsonl_spending = self._correlate_from_jsonl(
-                    wf_id, wall_s, telemetry, node_id=node_id
-                )
-                if _prof:
-                    prof = _prof
-                    for key, val in _jsonl_spending.items():
-                        if key not in spending:
-                            spending[key] = val
+                prof = self._correlate_from_jsonl(wf_id, wall_s, telemetry, node_id=node_id)
             except Exception:
                 logger.debug("[CM] JSONL correlation failed for %s", wf_id, exc_info=True)
         if not prof:
@@ -125,11 +119,11 @@ class AccountingMixin:
         wall_s: float,
         telemetry: Any,
         node_id: str | None = None,
-    ) -> tuple[dict, dict[str, float]]:
-        """Find the block's time window and integrate ResourceUpdate samples.
+    ) -> dict:
+        """Find the block's time window and average its ResourceUpdate samples.
 
-        Returns (resource_profile, spending_contribution).  Both are empty dicts
-        when no events for wf_id or no ResourceUpdate samples are in range.
+        Returns the resource profile, or {} when no events for wf_id or no
+        ResourceUpdate samples are in range.
 
         Live path: reads from the in-memory _event_log so the result is available
         immediately in _on_done, before the background JSONL writer has flushed.
@@ -148,23 +142,22 @@ class AccountingMixin:
                         "task_id": getattr(ev, "task_id", None),
                         "cpu_percent": getattr(ev, "cpu_percent", None),
                         "memory_percent": getattr(ev, "memory_percent", None),
-                        "gpu_percent": getattr(ev, "gpu_percent", None),
                         "node_id": getattr(ev, "node_id", None),
                     }
 
-            prof, spending = _correlate_events(wf_id, wall_s, _iter_log(), node_id=node_id)
+            prof = _correlate_events(wf_id, wall_s, _iter_log(), node_id=node_id)
             if prof:
-                return prof, spending
+                return prof
 
         # ── Post-hoc path: read from the settled JSONL file ──────────────────────
         ckpt_path = self._telemetry_dir
         session_id = _asyncflow.session_id(telemetry)
         if not ckpt_path or not session_id:
-            return {}, {}
+            return {}
 
         matches = _asyncflow.telemetry_files(ckpt_path, session_id)
         if not matches:
-            return {}, {}
+            return {}
 
         # An engine reused for several campaigns has one file per run.
         jsonl_path = max(matches, key=lambda p: p.stat().st_mtime)
@@ -183,7 +176,7 @@ class AccountingMixin:
 
             return _correlate_events(wf_id, wall_s, _iter_jsonl(), node_id=node_id)
         except OSError:
-            return {}, {}
+            return {}
 
     def _track_task_state(self, etype: str, tag: Any, task_uid: Any) -> None:
         """Record a task's state for task_counts(); blocks are not tasks."""
@@ -288,6 +281,7 @@ class AccountingMixin:
             and task_uid != wf_id
             and not _asyncflow.is_unit(task_uid)
         ):
+            self._ran_tasks.add(wf_id)
             started = self._active.get(wf_id)
             if started is not None:
                 started.mark_running(getattr(event, "event_time", None), source="a task event")
