@@ -50,6 +50,7 @@ from .queue import PRIORITY_RANK, WorkflowQueue
 from .reporter import clean_report
 from .scheduler import (
     BanditSchedulingPolicy,
+    RankingSchedulingPolicy,
     SchedulingContext,
     SchedulingPolicy,
 )
@@ -63,6 +64,22 @@ from .types import (
     TelemetrySnapshot,
     WorkflowResult,
 )
+
+
+async def _finish_despite_cancel(work: asyncio.Future) -> bool:
+    """Wait until ``work`` is done, even if the waiting task is cancelled.
+
+    True if it was cancelled meanwhile; the caller raises CancelledError when it
+    is through.  An exception of ``work`` is raised here.
+    """
+    cancelled = False
+    while not work.done():
+        try:
+            await asyncio.wait({work})
+        except asyncio.CancelledError:
+            cancelled = True
+    work.result()
+    return cancelled
 
 
 class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMixin, CancelMixin):
@@ -98,6 +115,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             if spec.scheduling_policy is not None
             else BanditSchedulingPolicy()
         )
+        if isinstance(self._policy, RankingSchedulingPolicy):
+            self._policy._start_campaign()
 
         self._queue = WorkflowQueue(age_threshold_s=spec.age_threshold_s)
         self._active: dict[str, _WorkflowInstance] = {}
@@ -122,7 +141,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # DAG state
         # _dep_satisfied: target types that have been "unlocked" (≥1 source succeeded)
         #   — guards enqueue() so requests for locked targets are held
-        # _dep_pending:   requests queued before unlock; released on first trigger
+        # _dep_pending:   requests queued before unlock; released on first trigger.
+        #   Nothing running and nothing queued means nothing can release them, so
+        #   they do not keep the campaign from going idle.
         # _dep_triggered: (source_wf_id, target_type) pairs already triggered;
         #   prevents the same source instance from firing twice
         self._dep_satisfied: set[str] = set()
@@ -141,8 +162,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._cancelled = 0
         self._failed = 0
         self._consecutive_failures = 0  # failed in a row (max_consecutive_failures)
-        # Set when a stop is decided outside the loop (a done callback), so
-        # nothing more launches before _shutdown() runs.
+        # Set when a stop is decided, so nothing more launches before the
+        # shutdown runs.
         self._stopping = False
         # Workflows that have finished, and how many of them a policy cycle has
         # taken into account since: the campaign may not end for its budget, or
@@ -192,8 +213,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # A scheduling policy's background refresh(), and model usage.
         self._has_refresh = type(self._policy).refresh is not SchedulingPolicy.refresh
         self._refresh_task: asyncio.Task | None = None
-        # What run() waits for before it returns: a shutdown started outside
-        # the loops, and writes to the data backend still on their way.
+        # What run() waits for before it returns: the shutdown (one task, so a
+        # signal cannot cut it short), and writes to the data backend still on
+        # their way.
         self._shutdown_task: asyncio.Future | None = None
         self._backend_writes: set[asyncio.Future] = set()
         self._refresh_status: str | None = None  # ok / busy / timeout / error, for the log
@@ -289,8 +311,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             return
         if wf_type not in self._workflows:
             # Not a type of this campaign (a typo, an AI policy's guess): it
-            # could never run, and held it would keep the campaign from
-            # going idle.
+            # could never run.
             self._unknown_dropped += 1
             if wf_type not in self._unknown_types:
                 self._unknown_types.add(wf_type)
@@ -303,8 +324,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 )
             return
         if wf_type in self._quarantined:
-            # Set aside: it produced nothing the last times it ran.  Held, it
-            # would keep the campaign from going idle.
+            # Set aside: it produced nothing the last times it ran.
             self._quarantine_dropped += 1
             return
         self._warn_unusable_limit(request)
@@ -476,22 +496,22 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 await self._shutdown(reason="spending_limit")
                 return
             # Exit when the campaign is idle (CampaignSpec.idle_exit_s): queue
-            # empty, nothing running, no pending DAG requests, and at least one
-            # policy cycle has run (so the controller had a chance to add new
-            # requests before we give up).
+            # empty, nothing running, and at least one policy cycle has run (so
+            # the controller had a chance to add new requests before we give
+            # up).  Requests held by a dependency do not count: only a workflow
+            # that finishes could release them, and none is running.
             idle_after = self.spec.idle_exit_after()
-            no_pending = not any(self._dep_pending.values())
             if (
                 idle_after is not None
                 and not self._queue
                 and not self._active
-                and no_pending
                 and self._policy_cycles > 0
                 and self._goals_up_to_date()
             ):
                 if _idle_since is None:
                     _idle_since = time.monotonic()
                 elif not self._done and time.monotonic() - _idle_since >= idle_after:
+                    self._warn_still_held()
                     await self._shutdown(reason="campaign_idle")
                     return
             else:
@@ -500,6 +520,34 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 await asyncio.wait_for(self._slot_event.wait(), timeout=2.0)
             except TimeoutError:
                 pass
+
+    def _held_requests(self) -> dict[str, int]:
+        """Launch requests that are not in the queue yet, per workflow type.
+
+        They wait for a dependency, or for the controller to add their type
+        again after a restart.
+        """
+        held: dict[str, int] = {}
+        for waiting in (self._dep_pending, self._awaiting_config):
+            for wf_type, reqs in waiting.items():
+                if reqs:
+                    held[wf_type] = held.get(wf_type, 0) + len(reqs)
+        return held
+
+    def _warn_still_held(self) -> None:
+        """Name the types that were asked for and never got past their dependency."""
+        for wf_type, reqs in self._dep_pending.items():
+            if reqs:
+                logger.warning(
+                    "[CM] %s: %d request(s) for %r never ran: no %s run passed the "
+                    "condition of the dependency",
+                    self.name,
+                    len(reqs),
+                    wf_type,
+                    " / ".join(
+                        repr(d.source) for d in self.spec.dependencies if d.target == wf_type
+                    ),
+                )
 
     def _goals_up_to_date(self) -> bool:
         """A policy cycle has checked the goals since the last workflow finished.
@@ -1079,6 +1127,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # goals_unmet: names of the Goals not met yet.  Set after observe(),
         # because a goal's value may come from what observe() returns.
         obs["goals_unmet"] = self._unmet_goals(obs)
+        # held_requests: requests not in the queue yet, per type.  Set here so a
+        # controller with its own observe() has it too: LaunchRule reads it.
+        obs["held_requests"] = self._held_requests()
         try:
             result, decided_by = await self._decide(obs)
         finally:
@@ -1587,8 +1638,16 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     # ── Shutdown ─────────────────────────────────────────────────────────────
 
     async def _shutdown(self, reason: str = "external") -> None:
-        if self._done:
-            return
+        """Shut the campaign down and wait for it.
+
+        The shutdown is a task of its own: a signal cancels whoever waits for
+        it, not the shutdown, which still gives running workflows their grace
+        period and writes the final checkpoint.  The first reason counts.
+        """
+        self._start_shutdown(reason)
+        await asyncio.shield(self._shutdown_task)
+
+    async def _shut_down(self, reason: str) -> None:
         self._done = True
         self._exit_reason = reason
         self._slot_event.set()  # wake scheduler so it exits promptly
@@ -1684,8 +1743,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
     def _start_shutdown(self, reason: str) -> None:
         """Shut down from code that cannot await it; run() waits for it."""
+        self._stopping = True
         if self._shutdown_task is None:
-            self._shutdown_task = asyncio.ensure_future(self._shutdown(reason=reason))
+            self._shutdown_task = asyncio.ensure_future(self._shut_down(reason))
 
     # Longest run() waits at the end for writes to the data backend.
     BACKEND_WRITES_TIMEOUT_S = 10.0
@@ -1799,13 +1859,18 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         finally:
             sched_task.cancel()
             policy_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await asyncio.gather(sched_task, policy_task, return_exceptions=True)
-            if self._shutdown_task is not None:
-                await self._shutdown_task
-            if not self._done:
-                await self._shutdown(reason=reason)
+            # A signal can come at any point from here on, and more than once.
+            # The shutdown takes shutdown_timeout_s at most, so it is finished
+            # either way.  If one was under way, it keeps its reason: a campaign
+            # that had reached its goal is finished, not interrupted.
+            stopped = await _finish_despite_cancel(
+                asyncio.gather(sched_task, policy_task, return_exceptions=True)
+            )
+            self._start_shutdown(reason)
+            stopped |= await _finish_despite_cancel(self._shutdown_task)
             await self._finish_backend_writes()
+            if stopped:
+                raise asyncio.CancelledError
 
     def _warn_limits_over_budget(self, workflows: list[WorkflowConfig]) -> None:
         """Warn about a workflow type whose starting spending limit is more than

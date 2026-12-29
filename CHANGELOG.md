@@ -182,6 +182,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A signal that arrives while a campaign is ending no longer cuts the ending short.
+  Running workflows lost the rest of their grace period and the final checkpoint was
+  not written, so a campaign that had reached its goal was resumed by the next run
+  instead of a new one starting. The `exit_reason` stays what it was.
+- `launch=` and `LaunchRule` ask for a workflow type once while it waits for a
+  dependency. They added a request every policy cycle, and all of them were launched
+  when the dependency was met. The controller sees such requests in
+  `obs["held_requests"]`.
+- A request that waits for a dependency no longer keeps a campaign with nothing queued
+  or running from ending with `campaign_idle`. The log names the types that never ran.
+- A `RankingSchedulingPolicy` (such as `LLMSchedulingPolicy`) that is used for a second
+  campaign starts without the ranking of the first. It passed for a fresh one.
+- `CampaignOutcome.finished` includes the workflows that ended with `FINISH` before a
+  restart.
 - An error in a scheduling policy no longer ends the campaign. When `select()` or
   `size()` raises, or returns something that cannot be used, requests start in queue
   order or get the default size. The error is logged and counted in `hook_errors`.

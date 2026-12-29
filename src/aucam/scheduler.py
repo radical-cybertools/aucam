@@ -577,6 +577,24 @@ class RankingSchedulingPolicy(SchedulingPolicy):
         self._ranked_cycle = -(10**9)
         self._cycle = 0  # latest policy cycle seen
         self._warned_never_ranked = False
+        self._used = False  # by a campaign, this one or an earlier one
+
+    def _start_campaign(self) -> None:
+        """Forget the ranking of an earlier campaign that used this policy.
+
+        Its age is counted in policy cycles, which start again from 0, so it
+        would pass for fresh.  What the fallback learned is kept, and so is a
+        ranking set before the first campaign.
+        """
+        if vars(self).get("_used"):
+            self.ranking = None
+            self.factors = {}
+            self._ranked_cycle = -(10**9)
+            self._cycle = 0
+            self._warned_never_ranked = False
+        self._used = True
+        if isinstance(self.fallback, RankingSchedulingPolicy):
+            self.fallback._start_campaign()
 
     def set_ranking(self, ranking: list[str], factors: dict[str, float] | None, cycle: int) -> None:
         self.ranking = list(ranking)

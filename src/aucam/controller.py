@@ -273,14 +273,14 @@ class CampaignController:
     def state(self) -> Any:
         """The controller's own state, saved in the campaign checkpoint.
 
-        Default: the completed / cancelled / failed counters, so goal_n keeps
+        Default: the completed / finished / cancelled / failed counters, so goal_n keeps
         counting after a restart.  Override to add your own (call super() and
         extend the dict); return something JSON-serializable.
         """
         iv = vars(self)
         return {
             k: dict(iv[k])
-            for k in ("completed", "cancelled", "failed")
+            for k in ("completed", "finished", "cancelled", "failed")
             if isinstance(iv.get(k), dict)
         }
 
@@ -288,7 +288,7 @@ class CampaignController:
         """Load what ``state()`` returned, when a campaign restarts from a checkpoint."""
         if not isinstance(state, dict):
             return
-        for k in ("completed", "cancelled", "failed"):
+        for k in ("completed", "finished", "cancelled", "failed"):
             if isinstance(state.get(k), dict):
                 setattr(self, k, {t: int(n) for t, n in state[k].items()})
 
@@ -356,6 +356,7 @@ class CampaignController:
         live_reports: dict = obs.get("live_reports", {})
         wf_types: dict = obs.get("wf_types", {})
         q: QueueSnapshot = obs["queue_snapshot"]
+        held: dict = obs.get("held_requests") or {}
         # The campaign ends when all of its goals are met: goal_n here, and the
         # Goals, which AuCaM checks.  Until then keep launching, or the Goals
         # would wait for runs nobody asks for.
@@ -398,7 +399,9 @@ class CampaignController:
                 # Only enqueue when nothing is already queued for this type.
                 # This prevents queue runaway when active=1 but completions stall:
                 # each policy cycle would otherwise add another request indefinitely.
-                if q.by_type.get(rule.workflow_type, 0) == 0:
+                # A request held by a dependency is not in the queue, but waits too.
+                waiting = q.by_type.get(rule.workflow_type, 0) + held.get(rule.workflow_type, 0)
+                if waiting == 0:
                     requests.append(LaunchRequest.make(rule.workflow_type))
 
         # Terminate as soon as the goals are reached.  Active instances are
