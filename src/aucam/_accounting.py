@@ -36,6 +36,9 @@ class AccountingMixin:
             n = s["n"]
             s["mean"] = (s["mean"] * n + val) / (n + 1)
             s["n"] = n + 1
+            if s["n"] == self.spec.min_cost_samples:
+                # The learned cost takes over from what was raised without it.
+                self._type_raised.get(wf_type, {}).pop(key, None)
 
     def _learned_cost(self, wf_type: str, min_samples: int | None = None) -> dict[str, float]:
         """The mean actual cost of a type's successful workflows, once ``min_samples``
@@ -145,9 +148,7 @@ class AccountingMixin:
                         "node_id": getattr(ev, "node_id", None),
                     }
 
-            prof = _correlate_events(wf_id, wall_s, _iter_log(), node_id=node_id)
-            if prof:
-                return prof
+            return _correlate_events(wf_id, wall_s, _iter_log(), node_id=node_id)
 
         # ── Post-hoc path: read from the settled JSONL file ──────────────────────
         ckpt_path = self._telemetry_dir
@@ -353,15 +354,18 @@ class AccountingMixin:
     def _raise_after_limit_cancel(self, inst: _WorkflowInstance) -> None:
         """A workflow cancelled at its own limit: give the next of its type more.
 
-        Its limit (or resources) × (1 + size_margin), until the type has
-        learned values (a successful workflow's cost) — otherwise a starting
-        value that is too low gets every workflow cancelled and nothing learned.
+        The limit it passed × (1 + size_margin), and no less than the type's
+        starting value.  Otherwise a limit that is too low, declared or learned
+        from a few cheap workflows, gets every later one cancelled, and nothing
+        is learned from a cancelled workflow.
         """
         margin = 1.0 + float(getattr(self._policy, "size_margin", 0.25))
         if inst.over_budget:
             raised = self._type_raised.setdefault(inst.workflow_type, {})
+            start = self._wf_config(inst.workflow_type).spending_limit
             for k, v in inst.spending_limit.items():
-                raised[k] = max(raised.get(k, 0.0), v * margin)
+                if inst.over_key in (None, k):
+                    raised[k] = max(raised.get(k, 0.0), v * margin, start.get(k) or 0.0)
             logger.info(
                 f"[SCHEDULER-{self.name}] {inst.workflow_type}: cancelled at its limit — "
                 f"next ones get {raised}"

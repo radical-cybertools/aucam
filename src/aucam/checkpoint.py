@@ -156,6 +156,8 @@ class CampaignCheckpoint:
     # Workflow types the controller added while the campaign ran.  Their code is
     # not saved: after a restart the controller has to add them again.
     added_workflows: list[str] = field(default_factory=list)
+    # Model usage reported so far (CampaignOutcome.model_usage).
+    model_usage: dict[str, float] = field(default_factory=dict)
 
 
 # ── Serialization ─────────────────────────────────────────────────────────────
@@ -197,6 +199,7 @@ def _from_json(d: dict[str, Any]) -> CampaignCheckpoint:
         dep_triggered=d.get("dep_triggered", []),
         dep_pending=[_request(r) for r in d.get("dep_pending", [])],
         added_workflows=d.get("added_workflows", []),
+        model_usage=d.get("model_usage", {}),
         spent=d.get("spent", {}),
         instances_run=d.get("instances_run", 0),
         completed=d.get("completed", 0),

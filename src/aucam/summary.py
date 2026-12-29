@@ -59,13 +59,15 @@ def _summary_rows(summary: dict, indent: str = "    ") -> list[str]:
     would otherwise get one row holding a dict's repr, which is the one place
     in this block a reader cannot scan.
     """
+    if not isinstance(summary, dict):  # get_summary() is user code
+        return [f"{indent}{line}" for line in str(summary).splitlines()]
     rows = []
-    for key, value in sorted(summary.items()):
+    for key, value in sorted(summary.items(), key=lambda kv: str(kv[0])):
         if isinstance(value, dict) and value:
             rows.append(f"{indent}{key}:")
             rows.extend(_summary_rows(value, indent + "  "))
         else:
-            rows.append(f"{indent}{key:<20}: {value}")
+            rows.append(f"{indent}{str(key):<20}: {value}")
     return rows
 
 

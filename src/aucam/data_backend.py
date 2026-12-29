@@ -325,6 +325,10 @@ def _parse_endpoint(descriptor: str) -> tuple[str, int]:
     return host.strip("[]"), int(port)
 
 
+# Longest one attempt to reach Redis may take (redis-py may try a few times).
+REDIS_TIMEOUT_S = 30.0
+
+
 class _RedisConnection:
     """One redis-py client per endpoint, made on first use (D1).
 
@@ -343,7 +347,15 @@ class _RedisConnection:
             if self._client is None:
                 import redis  # noqa: PLC0415
 
-                self._client = redis.Redis(host=self.host, port=self.port, protocol=2)
+                self._client = redis.Redis(
+                    host=self.host,
+                    port=self.port,
+                    protocol=2,
+                    # A server that keeps the connection open and does not
+                    # answer must not block its thread for good.
+                    socket_timeout=REDIS_TIMEOUT_S,
+                    socket_connect_timeout=REDIS_TIMEOUT_S,
+                )
             return self._client
 
     def close(self) -> None:

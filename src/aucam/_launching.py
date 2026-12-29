@@ -129,7 +129,7 @@ class LaunchMixin:
         if backend is None or hasattr(backend, "sync_get_report"):
             return
         try:
-            report = await backend.get_report(wf_id)
+            report = await self._ask_backend(backend.get_report, wf_id)
         except Exception:
             logger.debug("[CM] final get_report(%s) failed", wf_id, exc_info=True)
             return

@@ -357,6 +357,7 @@ class CampaignController:
         wf_types: dict = obs.get("wf_types", {})
         q: QueueSnapshot = obs["queue_snapshot"]
         held: dict = obs.get("held_requests") or {}
+        quarantined: dict = obs.get("quarantined") or {}
         # The campaign ends when all of its goals are met: goal_n here, and the
         # Goals, which AuCaM checks.  Until then keep launching, or the Goals
         # would wait for runs nobody asks for.
@@ -401,7 +402,8 @@ class CampaignController:
                 # each policy cycle would otherwise add another request indefinitely.
                 # A request held by a dependency is not in the queue, but waits too.
                 waiting = q.by_type.get(rule.workflow_type, 0) + held.get(rule.workflow_type, 0)
-                if waiting == 0:
+                # One for a type that was set aside would only be dropped.
+                if waiting == 0 and rule.workflow_type not in quarantined:
                     requests.append(LaunchRequest.make(rule.workflow_type))
 
         # Terminate as soon as the goals are reached.  Active instances are

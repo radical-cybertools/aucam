@@ -753,7 +753,8 @@
    "controller_state",
    "finished",
    "exit_reason",
-   "added_workflows"
+   "added_workflows",
+   "model_usage"
   ],
   "fields": {
    "active": "<factory>",
@@ -776,6 +777,7 @@
    "instances_run": "0",
    "metric_range": "None",
    "metric_range_by_type": "None",
+   "model_usage": "<factory>",
    "paused_wf_ids": "<factory>",
    "pending_credit": "<factory>",
    "policy_cancels": "0",

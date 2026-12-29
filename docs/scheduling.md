@@ -126,7 +126,8 @@ So, per dimension, the first of these that applies:
       and rounded up. A type whose workflows report neither is never resized,
       and keeps what it declares;
 3. after a workflow of the type was cancelled for spending past its limit, that
-   limit **+ 25 %** (spending limits only);
+   limit **+ 25 %**, or the starting value if that is larger (spending limits
+   only). This also replaces a learned limit in step 2 that turned out too low;
 4. the type's starting value (`WorkflowConfig.spending_limit`, `resources`).
 
 `cost_rate` is not part of this: it is not an amount a workflow is given, but the

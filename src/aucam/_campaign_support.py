@@ -9,6 +9,7 @@ import math
 import numbers
 import threading
 import time
+from collections.abc import Mapping
 from contextlib import suppress
 from typing import Any
 
@@ -245,6 +246,37 @@ def _saved_state(obj: Any, what: str) -> Any:
     return _jsonable(value, what)
 
 
+def _request_problem(req: Any) -> str | None:
+    """Why ``req`` cannot be launched as it is, or None.  Sets a missing context to {}."""
+    if not isinstance(req, LaunchRequest):
+        return f"expected a LaunchRequest, got {type(req).__name__}"
+    if not isinstance(req.workflow_type, str):
+        return f"workflow_type is {_short_repr(req.workflow_type)}, not a name"
+    try:
+        req.priority = LaunchPriority(req.priority)
+    except ValueError:
+        return f"unknown priority {_short_repr(req.priority)}"
+    if _as_finite_float(req.enqueued_at) is None:
+        return f"enqueued_at is {_short_repr(req.enqueued_at)}, not a time"
+    if req.context is None:
+        req.context = {}
+    if not isinstance(req.context, Mapping):
+        return f"context is {_short_repr(req.context)}, not a dict"
+    for name in ("spending_limit", "resources"):
+        amounts = getattr(req, name)
+        if amounts is None:
+            continue
+        if not isinstance(amounts, Mapping):
+            return f"{name} is {_short_repr(amounts)}, not a dict"
+        for key, value in amounts.items():
+            try:
+                if value is not None:
+                    float(value)
+            except (TypeError, ValueError, OverflowError):
+                return f"{name}[{key!r}] is {_short_repr(value)}, not a number"
+    return None
+
+
 def _request_record(req: LaunchRequest) -> QueuedRequestRecord:
     """A LaunchRequest as a checkpoint record."""
     return QueuedRequestRecord(
@@ -289,6 +321,7 @@ class _WorkflowInstance:
         "request",
         "spending_limit",
         "over_budget",
+        "over_key",
         "cancel_counted",
         "resources",
         "peak_use",
@@ -302,6 +335,7 @@ class _WorkflowInstance:
         "run_start_known",
         "awaits_real_start",
         "paused",
+        "pauses",
         "resumed_at",
         "unsent_signal",
         "finish",
@@ -331,6 +365,7 @@ class _WorkflowInstance:
         # for spending past it.
         self.spending_limit: dict[str, float] = dict(spending_limit or {})
         self.over_budget = False
+        self.over_key: str | None = None  # in which dimension
         # Which cancellation counter this workflow's auto-cancel bumped, so
         # that a cancellation decided but never carried out can be given back
         # (T2).
@@ -371,6 +406,7 @@ class _WorkflowInstance:
         # PAUSE was sent and RESUME not yet; when RESUME was sent; and a PAUSE
         # or RESUME the data backend did not take, sent again next cycle.
         self.paused = False
+        self.pauses = 0  # how many times it was paused
         self.resumed_at: float | None = None
         self.unsent_signal: CampaignDecision | None = None
         # Ended by the controller with FINISH (counted as completed), and why.
