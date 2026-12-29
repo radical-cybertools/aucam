@@ -30,24 +30,10 @@ budget:
 
 workflows:
   impress:
-    # AuCaM cancels a workflow that exceeds these limits.  IMPRESS-A also
-    # enforces the same budget from the inside (gate 5 and the commitment
-    # ledger refuse unaffordable graphs before any task runs), so AuCaM's
-    # cancel is a backstop rather than the primary mechanism.
-    spending_limit:
-      cpu_hours: 2.0
-      gpu_hours: 0.5
-    # Minimum viable spending_limit per dimension: set to the cost of one IMPRESS
-    # design cycle so AuCaM drops launches that would immediately be rejected by
-    # gate 5.  When workflow_config() is built from the IMPRESS offer this is
-    # populated automatically; set it here only to override.
-    # budget_floor:
-    #   cpu_hours: 0.006
-    #   gpu_hours: 0.006
-    resources:
-      cpus: 4
-      gpus: 1
-    stale_timeout_s: 3600.0    # cancel workflow if no report received in this window
+    # With --spec.  A run's spending_limit, budget_floor, resources and
+    # stale_timeout_s come from the IMPRESS spec (its `impress-a offer`), which
+    # also enforces the limit from the inside.  Set one here to replace it, e.g.
+    #   spending_limit: {gpu_hours: 0.5}
     score_floor: 0.0           # cancel this workflow mid-run if progress drops below this (0 = off)
 
 policy_interval_s: 5.0

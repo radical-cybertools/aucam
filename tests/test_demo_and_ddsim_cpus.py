@@ -24,6 +24,7 @@ def _load(campaign: str, module: str):
     mod = importlib.util.module_from_spec(spec)
     before = set(sys.modules)
     sys.path.insert(0, str(folder))
+    sys.modules[spec.name] = mod  # dataclasses look their module up
     try:
         spec.loader.exec_module(mod)
     finally:

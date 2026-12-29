@@ -71,8 +71,28 @@ class WorkflowCfg:
 
 
 @dataclass
+class ImpressCfg:
+    """The one workflow type of a run with --spec.
+
+    Its spending limit, resources and times come from the IMPRESS spec; what is
+    set here replaces them.
+    """
+
+    spending_limit: dict[str, float] | None = None
+    budget_floor: dict[str, float] | None = None
+    resources: dict[str, Any] | None = None
+    stale_timeout_s: float | None = None
+    score_floor: float = 0.0  # cancel mid-run if progress drops below this (0 = off)
+
+    def overrides(self) -> dict[str, Any]:
+        """The WorkflowConfig fields that the configuration sets."""
+        fields = ("spending_limit", "budget_floor", "resources", "stale_timeout_s")
+        return {f: getattr(self, f) for f in fields if getattr(self, f) is not None}
+
+
+@dataclass
 class ImpressWorkflowsCfg:
-    impress: WorkflowCfg = field(default_factory=WorkflowCfg)
+    impress: ImpressCfg = field(default_factory=ImpressCfg)
     # The three workflow types of the multi-arm experiments, steered by the
     # scheduling policy.  A small per-launch reservation each, so all three
     # fit in the campaign's budget at once.

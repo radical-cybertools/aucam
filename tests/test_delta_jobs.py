@@ -18,7 +18,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 CAMPAIGNS = REPO / "campaigns"
-JOBS = ["ddsim_aucam", "hpc_campaign", "impeccable_campaign", "rose_campaign"]
+JOBS = ["ddsim_aucam", "hpc_campaign", "impeccable_campaign", "impress_campaign", "rose_campaign"]
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 
@@ -60,6 +60,8 @@ def _job(tmp_path: Path, name: str, submit_from: Path, dragon: str, **env: str):
             "VE": str(ve),
             "ROSE_VENV": str(ve),
             "IMPECCABLE_VENV": str(ve),
+            "IMPRESS_SPEC": "spec.yaml",
+            "FOUNDRY_SIF_PATH": str(tmp_path / "foundry.sif"),
             "TELEMETRY_DIR": str(tmp_path / "tel"),
             **env,
         },
@@ -79,7 +81,7 @@ def test_job_starts_dragon_and_ends_with_the_campaigns_exit_code(tmp_path, name)
     assert args[args.index("--engine") + 1] == "dragon"
 
 
-@pytest.mark.parametrize("name", ["ddsim_aucam", "hpc_campaign"])
+@pytest.mark.parametrize("name", ["ddsim_aucam", "hpc_campaign", "impress_campaign"])
 def test_job_with_the_concurrent_engine(tmp_path, name) -> None:
     job = _job(tmp_path, name, CAMPAIGNS / name, "exit 0", ENGINE="concurrent")
     out, _ = job.communicate(timeout=30)
