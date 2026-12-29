@@ -18,7 +18,7 @@ import time
 import pytest
 
 from aucam import LaunchRequest
-from aucam.campaign import _correlate_events, _WorkflowInstance
+from aucam.campaign import _WorkflowInstance
 
 
 def _inst(started_at: float | None = None) -> _WorkflowInstance:
@@ -106,55 +106,6 @@ def test_durations_ignore_wall_clock_jumps(monkeypatch) -> None:
     monkeypatch.setattr(time, "time", lambda: real() - 3600)  # clock set back an hour
     assert 0 <= inst.run_seconds() < 1
     assert 0 <= inst.launch_seconds() < 1
-
-
-# ── B8 ──────────────────────────────────────────────────────────────────────
-
-
-def _events(n_tasks: int, cpu: float, node: str | None = "n1", gpu: float = 0.0) -> list[dict]:
-    ev = []
-    for i in range(n_tasks):
-        ev.append({"event_type": "TaskStarted", "task_id": f"t{i}", "event_time": 0.0})
-        ev.append({"event_type": "TaskCompleted", "task_id": f"t{i}", "event_time": 3600.0})
-    for t in (600.0, 1800.0, 3000.0):
-        ev.append(
-            {
-                "event_type": "ResourceUpdate",
-                "event_time": t,
-                "cpu_percent": cpu,
-                "gpu_percent": gpu,
-                "memory_percent": 10.0,
-                **({"node_id": node} if node else {}),
-            }
-        )
-    return ev
-
-
-@pytest.mark.parametrize("n", [1, 2, 4])
-def test_node_cpu_use_is_split_among_overlapping_tasks(n) -> None:
-    _, spending = _correlate_events("t0", 3600.0, _events(n, cpu=80.0), node_id="n1")
-    assert spending["cpu_hours"] == pytest.approx(0.8 / n)
-
-
-def test_only_the_workflows_node_samples_count() -> None:
-    ev = _events(1, cpu=50.0, node="n1") + [
-        {
-            "event_type": "ResourceUpdate",
-            "event_time": 1200.0,
-            "cpu_percent": 100.0,
-            "node_id": "n2",
-        }
-    ]
-    _, spending = _correlate_events("t0", 3600.0, ev, node_id="n1")
-    assert spending["cpu_hours"] == pytest.approx(0.5)
-
-
-def test_gpu_needs_a_known_node_cpu_does_not() -> None:
-    _, spending = _correlate_events("t0", 3600.0, _events(2, cpu=60.0, node=None, gpu=50.0))
-    assert spending["cpu_hours"] == pytest.approx(0.3)
-    assert "gpu_hours" not in spending
-    _, spending = _correlate_events("t0", 3600.0, _events(2, cpu=60.0, gpu=50.0), node_id="n1")
-    assert spending["gpu_hours"] == pytest.approx(0.25)
 
 
 # ── B7: nothing else cancels a workflow that never starts ───────────────────

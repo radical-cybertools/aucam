@@ -98,8 +98,9 @@ rest, in two cases:
 - **It keeps failing before it does anything.** Two runs in a row that end
   quickly with no report, no metrics and no task of their own: a bad backend
   name, a wrong signature, a missing import. A run that reported, or whose tasks
-  ran, did real work, so a poor result counts as the science failing, not the
-  type being broken.
+  started, did real work, so a poor result counts as the science failing, not the
+  type being broken. Task starts are seen in telemetry; without it, only a report shows
+  that a short failed run did any work.
 - **There is no way to charge it.** It completed a run that AuCaM cannot charge for
   something the campaign limits. The type's own `spending_limit` says what it is
   expected to spend: each dimension it names, and the campaign limits, must be

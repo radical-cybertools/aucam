@@ -264,6 +264,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         #   task_uid → {"wf_id", "resources", "start_time"}
         self._wf_tags: dict[str, str] = {}
         self._task_level: set[str] = set()
+        # Running workflows that started a task of their own, as seen in telemetry.
+        self._ran_tasks: set[str] = set()
         self._task_usage: dict[str, dict[str, float]] = {}
         self._active_tasks: dict[str, dict] = {}
         # Task states from AsyncFlow events, for backlog visibility:

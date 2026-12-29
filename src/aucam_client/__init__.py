@@ -13,10 +13,11 @@ protocol:
   Each write replaces the previous report; CM reads the latest one every
   policy cycle and once more when the workflow ends.
 * **Signal** — key ``<CM_WORKFLOW_ID>:signal``, value the string ``PAUSE``,
-  ``RESUME`` or ``CANCEL``.  The program reads it and deletes the key.  CANCEL
-  is sent only to workflow types with a grace period (``cancel_grace_s``): the
-  program should save what it needs and exit; when the grace period ends, or
-  without one, CM stops the task through AsyncFlow.
+  ``RESUME`` or ``CANCEL``.  The program reads it and deletes the key, in one
+  step (``GETDEL``, or ``GET`` and ``DEL`` in ``MULTI``), so that a signal sent in
+  between is not lost.  CANCEL is sent only to workflow types with a grace period
+  (``cancel_grace_s``): the program should save what it needs and exit; when the
+  grace period ends, or without one, CM stops the task through AsyncFlow.
 
 CM passes the workflow ``context["cm_env"]``, and the workflow puts it into the
 program's environment: ``CM_WORKFLOW_ID``, ``CM_DATA_ENDPOINT`` (``host:port`` for Redis,
@@ -185,11 +186,13 @@ class Reporter:
         """Return ``"PAUSE"``, ``"RESUME"`` or ``"CANCEL"`` if one is pending (and clear it), else None."""
         key = self.wf_id + SIGNAL_SUFFIX
         if self.backend == "redis":
-            r = self._redis()
-            raw = r.get(key)
+            # In one transaction: a signal written in between is not lost.
+            pipe = self._redis().pipeline(transaction=True)
+            pipe.get(key)
+            pipe.delete(key)
+            raw, _ = pipe.execute()
             if not raw:
                 return None
-            r.delete(key)
             sig = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
         else:
             client = self._dragon()
@@ -198,6 +201,7 @@ class Reporter:
             sig = client.get_picklable(key)
             if sig is None:
                 return None
+            # Radex has no read-and-clear, so a signal written right here is lost.
             client.put_picklable(key, None)
         sig = str(sig).strip().upper()
         return sig if sig in _SIGNALS else None

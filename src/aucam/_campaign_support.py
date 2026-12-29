@@ -118,27 +118,20 @@ def _correlate_events(
     wall_s: float,
     events: Any,
     node_id: str | None = None,
-) -> tuple[dict, dict[str, float]]:
+) -> dict:
     """Scan an event stream for wf_id's TaskStarted/Completed window and average ResourceUpdates.
 
     Works with both dict events (JSONL) and attribute-based asyncflow event objects
-    (converted to dicts by the caller).  Returns ({}, {}) when no data is found.
+    (converted to dicts by the caller).  Returns {} when no data is found.
 
     node_id must be passed explicitly (from final_metrics["node_id"]) — TaskStarted
     events carry node_id=null so it cannot be derived from the event stream.
 
-    CPU and GPU hours are the node's cpu_percent / gpu_percent (the samples
-    of the workflow's node when it is known; for CPU, all samples in the
-    window otherwise, for GPU none), divided equally among the tasks that
-    overlapped this workflow's window.
-    TaskStarted events carry no node, so overlap is counted over all nodes:
-    with tasks on other nodes this charges less than the workflow used, never
-    more.
+    This is an observation only.  A node's percentage does not say how many
+    cores a workflow used, so nothing is charged from it.
     """
     start_t = end_t = None
     resource_updates: list[dict] = []
-    # task_id → {start, end} for all tasks — used to count co-located workflows.
-    task_timings: dict[str, dict] = {}
 
     for ev in events:
         etype = ev.get("event_type")
@@ -146,28 +139,22 @@ def _correlate_events(
         if et is None:
             continue
         if etype == _asyncflow.TASK_STARTED:
-            tid = ev.get("task_id")
-            if tid:
-                task_timings.setdefault(tid, {}).update({"start": et})
-            if tid == wf_id:
+            if ev.get("task_id") == wf_id:
                 start_t = et
         elif etype in _asyncflow.TASK_END_EVENTS:
-            tid = ev.get("task_id")
-            if tid and tid in task_timings:
-                task_timings[tid]["end"] = et
-            if tid == wf_id:
+            if ev.get("task_id") == wf_id:
                 end_t = et
         elif etype == _asyncflow.RESOURCE_UPDATE:
             resource_updates.append(ev)
 
     if start_t is None:
-        return {}, {}
+        return {}
 
     end_t = end_t or (start_t + wall_s)
     window = [ru for ru in resource_updates if start_t <= ru["event_time"] <= end_t]
 
     if not window:
-        return {}, {}
+        return {}
 
     cpu_vals = [ru.get("cpu_percent") or 0.0 for ru in window]
     mem_vals = [ru.get("memory_percent") or 0.0 for ru in window]
@@ -181,35 +168,7 @@ def _correlate_events(
         if nid:
             wf_nodes.add(nid)
 
-    # Tasks that overlapped [start_t, end_t] (this one included).
-    concurrent = max(
-        1,
-        sum(
-            1
-            for info in task_timings.values()
-            if info.get("start", float("inf")) <= end_t
-            and info.get("end", start_t) >= start_t  # no end = still running
-        ),
-    )
-
-    def _share(key: str, any_node: bool) -> float:
-        """Hours of the node's ``key`` use (percent) that fall to this workflow.
-
-        The workflow's node known: its samples only.  Unknown: the mean of
-        all samples if ``any_node``, else nothing.
-        """
-        if node_id:
-            samples = [ru for ru in window if ru.get("node_id") == node_id]
-        else:
-            samples = window if any_node else []
-        if not samples:
-            return 0.0
-        avg = sum(ru.get(key) or 0.0 for ru in samples) / len(samples)
-        return (avg / 100.0) / concurrent * dur / 3600.0
-
-    gpu_hours = _share("gpu_percent", any_node=False)
-
-    prof = {
+    return {
         "start_time": start_t,
         "end_time": end_t,
         "duration_s": dur,
@@ -221,10 +180,6 @@ def _correlate_events(
         "nodes": list(wf_nodes),
         "source": "telemetry_jsonl",
     }
-    spending: dict[str, float] = {"cpu_hours": _share("cpu_percent", any_node=True)}
-    if gpu_hours > 0:
-        spending["gpu_hours"] = gpu_hours
-    return prof, spending
 
 
 def _wants_reporter(fn: Any) -> bool:
