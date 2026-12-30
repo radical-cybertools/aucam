@@ -205,6 +205,5 @@ What goes wrong most often, and the fix:
 | The campaign ends with `campaign_idle` too early | Raise `idle_exit_s`, or set it to `None` to never end for this reason |
 | The campaign ends with `spending_limit` right away | Lower the workflows' `spending_limit`, or raise the campaign's: one workflow may not be allowed more than the whole campaign |
 | Every workflow fails and is launched again | See the errors in `CampaignOutcome.failure_examples`, and set `max_consecutive_failures` to stop early |
-| PAUSE has no effect | Set `supports_pause=True`, and call `poll()` in the workflow |
 | Cancelling takes as long as `cancel_grace_s` | Check for CANCEL in the workflow, or set its `cancel_grace_s` to 0 |
 | `llm_tokens` stays 0 | Report it from the workflow |

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import math
 import time
@@ -215,28 +214,11 @@ class WorkflowReporter(ABC):
         """Non-blocking check for a pending CM signal.
 
         Consumes and returns the signal if one is waiting, or returns None.
-        The workflow should call this at the start of each iteration and act
-        on CampaignDecision.PAUSE by checkpointing then calling wait_for_resume(),
-        and on CampaignDecision.CANCEL by saving what it needs and returning
-        (it then has its type's cancel_grace_s before AuCaM cancels it).
+        The workflow should call this at the start of each iteration and act on
+        CampaignDecision.CANCEL by saving what it needs and returning (it then
+        has its type's cancel_grace_s before AuCaM cancels it).
         """
         ...
-
-    async def wait_for_resume(self) -> CampaignDecision:
-        """Block until the CM sends RESUME or CANCEL; return which one.
-
-        A paused workflow that gets CANCEL should save what it needs and return.
-        Yields to the event loop every 50 ms so the policy cycle can run.
-        Subclasses may override for a backend-native wait (e.g. Redis BLPOP).
-        Only meaningful after poll() returned PAUSE.
-        """
-        from .types import CampaignDecision  # noqa: PLC0415
-
-        while True:
-            sig = await self.poll()
-            if sig in (CampaignDecision.RESUME, CampaignDecision.CANCEL):
-                return sig
-            await asyncio.sleep(0.05)
 
 
 class LocalDictReporter(WorkflowReporter):

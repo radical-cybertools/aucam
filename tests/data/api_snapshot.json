@@ -11,10 +11,7 @@
     "--metrics",
     "--score"
    ],
-   "signal": [],
-   "wait-resume": [
-    "--interval"
-   ]
+   "signal": []
   }
  },
  "aucam.ADRController": {
@@ -723,7 +720,6 @@
    "version",
    "queue",
    "active",
-   "paused_wf_ids",
    "dep_satisfied",
    "dep_triggered",
    "dep_pending",
@@ -778,7 +774,6 @@
    "metric_range": "None",
    "metric_range_by_type": "None",
    "model_usage": "<factory>",
-   "paused_wf_ids": "<factory>",
    "pending_credit": "<factory>",
    "policy_cancels": "0",
    "policy_cycles": "0",
@@ -1021,9 +1016,7 @@
   "members": {
    "CANCEL": "'CANCEL'",
    "FINISH": "'FINISH'",
-   "NOOP": "'NOOP'",
-   "PAUSE": "'PAUSE'",
-   "RESUME": "'RESUME'"
+   "NOOP": "'NOOP'"
   }
  },
  "aucam.CampaignManager": {
@@ -2834,8 +2827,6 @@
    "cost_rate",
    "learn",
    "cancel_grace_s",
-   "pause_timeout_s",
-   "supports_pause",
    "launch_on_start",
    "max_running",
    "max_wall_time_s",
@@ -2857,11 +2848,9 @@
    "max_wall_time_s": "None",
    "name": "<required>",
    "on_completion": "None",
-   "pause_timeout_s": "None",
    "resources": "{}",
    "spending_limit": "{}",
    "stale_timeout_s": "None",
-   "supports_pause": "False",
    "survives_restart": "False",
    "workflow": "<required>"
   },
@@ -3143,17 +3132,6 @@
      }
     ]
    },
-   "wait_for_resume": {
-    "kind": "method",
-    "params": [
-     {
-      "annotation": null,
-      "default": null,
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "self"
-     }
-    ]
-   },
    "wf_id": "property"
   }
  },
@@ -3205,7 +3183,6 @@
    "CANCELLED": "'CANCELLED'",
    "COMPLETED": "'COMPLETED'",
    "FAILED": "'FAILED'",
-   "PAUSED": "'PAUSED'",
    "PENDING": "'PENDING'",
    "RUNNING": "'RUNNING'"
   }
@@ -3369,23 +3346,6 @@
       "default": null,
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "self"
-     }
-    ]
-   },
-   "wait_for_resume": {
-    "kind": "method",
-    "params": [
-     {
-      "annotation": null,
-      "default": null,
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "self"
-     },
-     {
-      "annotation": "float",
-      "default": "1.0",
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "interval"
      }
     ]
    }

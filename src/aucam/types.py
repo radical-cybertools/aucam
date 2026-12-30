@@ -21,7 +21,6 @@ CHARGEABLE_RESOURCES: dict[str, str] = {"cpus": "cpu_hours", "gpus": "gpu_hours"
 class WorkflowStatus(StrEnum):
     PENDING = "PENDING"
     RUNNING = "RUNNING"
-    PAUSED = "PAUSED"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
@@ -33,8 +32,6 @@ class CampaignDecision(StrEnum):
     # and more time would not improve it.  Stopped exactly like CANCEL, but
     # counted as completed (returncode 0, WorkflowResult.finished).
     FINISH = "FINISH"
-    PAUSE = "PAUSE"
-    RESUME = "RESUME"
     NOOP = "NOOP"
 
 

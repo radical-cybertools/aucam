@@ -61,7 +61,6 @@ class CheckpointMixin:
             queue=queue_records,
             added_workflows=sorted(self._added_types | self._types_to_add_again),
             active=active_records,
-            paused_wf_ids=[],  # populated by caller when needed
             dep_satisfied=list(self._dep_satisfied),
             dep_triggered=[list(k) for k in self._dep_triggered],
             dep_pending=[_request_record(r) for reqs in self._dep_pending.values() for r in reqs],
@@ -387,8 +386,6 @@ class CheckpointMixin:
                 else:
                     inst.future.set_exception(subprocess.CalledProcessError(rc, inst.workflow_type))
                 continue
-            if inst.paused:
-                continue  # silent because AuCaM asked it to be
             wfc = self._wf_config(inst.workflow_type)
             timeout = wfc.stale_timeout_s or max(60.0, 3 * self.spec.policy_interval_s)
             last = report.emitted_at if report is not None else None

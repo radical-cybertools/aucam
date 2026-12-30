@@ -157,13 +157,6 @@ class WorkflowConfig(BaseModel):
     # workflows that check for CANCEL — others keep running (and holding
     # budget) until it ends.
     cancel_grace_s: float | None = None
-    # PAUSE timeout: cancel the workflow if it has not picked up a PAUSE
-    # signal (reporter.poll()) within this many seconds.  None: no check.
-    pause_timeout_s: float | None = None
-    # Set True only for workflows that handle PAUSE/RESUME: in Python via
-    # reporter.poll() + wait_for_resume(); in a program via
-    # aucam_client.Reporter.poll_signal() (needs a remote DataBackend).
-    supports_pause: bool = False
     launch_on_start: bool = True
     # Most workflows of this type running at once; None:
     # CampaignBudget.max_concurrency_per_workflow.  max_concurrent_workflows

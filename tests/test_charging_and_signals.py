@@ -127,9 +127,9 @@ def test_a_signal_sent_while_another_is_read_is_not_lost() -> None:
         writer = redis.Redis(host=host, port=port, protocol=2)
         rep = Reporter(wf_id="w", endpoint=f"{host}:{port}", backend="redis")
         client = rep._redis()
-        writer.set("w:signal", "PAUSE")
+        writer.set("w:signal", "CANCEL")
 
-        # CANCEL arrives right after the program's first command has been answered.
+        # A second CANCEL arrives right after the first command has been answered.
         sent = []
 
         def after(real):
@@ -151,9 +151,9 @@ def test_a_signal_sent_while_another_is_read_is_not_lost() -> None:
 
         client.pipeline = patched
 
-        assert rep.poll_signal() == "PAUSE"
-        assert sent
         assert rep.poll_signal() == "CANCEL"
+        assert sent
+        assert rep.poll_signal() == "CANCEL"  # the one written during the read is not lost
         assert rep.poll_signal() is None
     finally:
         server.shutdown()

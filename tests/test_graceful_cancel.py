@@ -1,10 +1,9 @@
-"""P1 — graceful cancel, PAUSE timeout; U4 — graceful cancel for workflows over
+"""P1 — graceful cancel; U4 — graceful cancel for workflows over
 their own limit; B6 — the campaign limit cancels running workflows."""
 
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 
 from aucam import (
@@ -46,14 +45,13 @@ def worker(
 
 
 class CancelAfter(CampaignController):
-    """Each type starts once (launch_on_start); cancel (or pause) each after
-    `after_s`; stop when all have ended."""
+    """Each type starts once (launch_on_start); cancel each after `after_s`;
+    stop when all have ended."""
 
-    def __init__(self, types: list[str], after_s: float = 0.15, pause: bool = False) -> None:
+    def __init__(self, types: list[str], after_s: float = 0.15) -> None:
         super().__init__()
         self.types = types
         self.after_s = after_s
-        self.pause = pause
         self.t0 = time.monotonic()
         self.decided: set[str] = set()
         self.results = {}
@@ -68,9 +66,7 @@ class CancelAfter(CampaignController):
             for wf_id in obs["wf_types"]:
                 if wf_id not in self.decided:
                     self.decided.add(wf_id)
-                    res.decisions[wf_id] = (
-                        CampaignDecision.PAUSE if self.pause else CampaignDecision.CANCEL
-                    )
+                    res.decisions[wf_id] = CampaignDecision.CANCEL
         res.terminate = len(self.results) == len(self.types)
         return res
 
@@ -200,61 +196,6 @@ def test_shutdown_cancels_gracefully():
         ],
     )
     assert ctl.results["polite"].cancel == "graceful"
-
-
-def test_pause_not_acknowledged_is_cancelled(caplog):
-    ctl = CancelAfter(["deaf"], pause=True)
-    with caplog.at_level(logging.INFO, logger="aucam"):
-        out, _ = _run(
-            ctl,
-            [
-                WorkflowConfig(
-                    spending_limit={"cpu_hours": 1000.0},
-                    resources={"cpus": 1},
-                    name="deaf",
-                    workflow=worker(False),
-                    supports_pause=True,
-                    pause_timeout_s=0.2,
-                )
-            ],
-        )
-    assert ctl.results["deaf"].returncode == -1
-    assert "did not acknowledge PAUSE" in caplog.text
-
-
-def test_paused_workflow_gets_cancel_through_wait_for_resume():
-    async def pausable(flow, reporter: WorkflowReporter) -> None:
-        while True:
-            sig = await reporter.poll()
-            if sig == CampaignDecision.PAUSE:
-                if await reporter.wait_for_resume() == CampaignDecision.CANCEL:
-                    await reporter.emit(score=0.1, metrics={"saved": True})
-                    return
-            await asyncio.sleep(0.02)
-
-    class PauseThenCancel(CancelAfter):
-        def decide(self, obs):
-            res = super().decide(obs)
-            if time.monotonic() - self.t0 > 0.4:
-                res.decisions = {w: CampaignDecision.CANCEL for w in obs["wf_types"]}
-            return res
-
-    ctl = PauseThenCancel(["p"], pause=True)
-    _run(
-        ctl,
-        [
-            WorkflowConfig(
-                spending_limit={"cpu_hours": 1000.0},
-                resources={"cpus": 1},
-                name="p",
-                workflow=pausable,
-                supports_pause=True,
-                cancel_grace_s=3.0,
-            )
-        ],
-    )
-    r = ctl.results["p"]
-    assert r.cancel == "graceful" and r.final_metrics.get("saved") is True
 
 
 def test_campaign_limit_cancels_running_workflows():
