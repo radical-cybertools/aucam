@@ -97,8 +97,8 @@ The arms are unpaired (see *Limits*), so the contrasts are Welch tests:
 
 | | no controller | + cancel |
 |---|---|---|
-| **even split** | 56.9 ± 3.6 | 60.1 (+3.2, p = 0.05) |
-| **bandit** | 84.9 ± 8.4 | 82.7 (−2.2, n.s.) |
+| **even split** | 57.4 ± 5.1 | 62.1 (+4.7, p = 0.03) |
+| **bandit** | 77.4 ± 7.9 | 88.7 (+11.3, p = 0.0005) |
 
 ± is the standard deviation across repeats. *p* is the probability that
 scatter between repeats alone would produce a difference this large if the
@@ -107,59 +107,64 @@ probability is above the conventional 1-in-20 line — this many repeats
 cannot tell it from zero. *t* is the difference divided by its own standard
 error, so a larger *t* goes with a smaller *p*.
 
-**The scheduler is the result**: +28.0 designs over the baseline (t = 11.9,
-p < 0.0001), and +22.6 measured independently with cancellation on. It runs
-about as many workflows as the baseline — 59.1 against 57.6 — and changes only
-which type they are: 36.5 `high_yield` runs instead of 20.9.
+**The scheduler is the result**: +20.0 designs over the baseline (t = 8.2,
+p < 0.0001), and +26.7 measured independently with cancellation on. It runs
+about as many workflows as the baseline — 61.2 against 61.1 — and changes only
+which type they are: 36.1 `high_yield` runs instead of 20.6.
 
-**Cancellation pays only where the launch policy wastes budget.** Under an even
-split, 28% of launches are `dead_end` runs that return nothing. Cancelling cuts
-those from 16.1 completed per campaign to 0.9 and reinvests the budget in 26
-more launches. The design count rises 56.9 → 60.1, which at p = 0.05 is only
-suggestive; the mechanism behind it, below, is not ambiguous at all. Under the
-bandit only 13% of launches are `dead_end`, so there is far less to recover,
-and the 4.9 `high_yield` runs the rule kills by mistake erase the gain (−2.2,
-n.s.). **The scheduler prevents the waste the controller can only
-interrupt** — which is why the two barely interact (+5.4 ± 3.1).
+**Cancellation pays under both launch policies.** An even split sends a third
+of its launches to `dead_end` runs that return nothing; the bandit sends 17%.
+Cancelling cuts the `dead_end` runs that complete and are billed from 20.1 per
+campaign to 0.2 under the even split, and from 9.5 to 0.3 under the bandit,
+and reinvests the budget in some 40 more launches in either case. The design
+count rises 57.4 → 62.1 and 77.4 → 88.7. The rule is not free: it also kills
+5.6 `high_yield` runs by mistake under the even split and 8.7 under the
+bandit. What it saves outweighs that under both policies, and by more under
+the bandit, which completes 50.3 `high_yield` runs with cancellation on
+against 36.1 without. **The scheduler and the controller act on different
+waste**, and the two barely interact (+6.7 ± 3.5).
 
 ### What cancellation needs in order to work
 
-Polled every 0.2 s instead — the shipped default — the same sweep makes
-cancellation look harmful:
+Polled every 0.2 s instead — the shipped default — cancellation still pays,
+but less, and under the even split not measurably at all:
 
 | contrast | 0.2 s | 0.05 s |
 |---|---|---|
-| even split, none → cancel | −1.7 | **+3.2** |
-| bandit, → cancel | −0.6 | −2.2 |
-| the scheduler, at each controller setting | +23 to +29 | +23 to +29 |
+| even split, none → cancel | +1.1 (n.s.) | **+4.7 (p = 0.03)** |
+| bandit, → cancel | +9.5 (p = 0.002) | **+11.3 (p = 0.0005)** |
+| the scheduler, at each controller setting | +24 to +32 | +20 to +27 |
 
-The rule computes its limit correctly at both settings; what changes is whether
-it can act in time. A mock workflow lasts 0.77 s, so a 0.2 s interval gives the
-controller about 4 looks at a run before it ends and a 0.05 s interval about
-15. The difference shows up directly in how much the rule gets through:
+The rule computes its limit correctly at both settings; what changes is how
+much of it gets through before the runs end. A mock workflow lasts 0.77 s, so
+a 0.2 s interval gives the controller about 4 looks at a run before it ends and
+a 0.05 s interval about 15:
 
 | per campaign, even split | 0.2 s | 0.05 s |
 |---|---|---|
-| controller decisions | 24 | 74 |
-| `dead_end` runs cancelled | 5.7 | 26.7 |
-| `dead_end` runs that complete and are billed | 14.0 | 0.9 |
+| `dead_end` runs cancelled | 24.3 | 34.1 |
+| `dead_end` runs that complete and are billed | 6.3 | 0.2 |
 
-That is the whole effect: at 0.2 s most dead ends finish before the controller
-reaches them. The scheduler's result is the same at both intervals, because a
-launch decision does not depend on reaction time.
+At 0.2 s a sixth of the dead ends still finish and are billed; at 0.05 s almost
+none do. Under the even split, where a third of the launches are dead ends,
+that difference is the whole gap between a measurable gain and none. Under the
+bandit, which sends a sixth of its launches there, cancellation pays at either
+interval. The scheduler's result is the same at both, because a launch decision
+does not depend on reaction time.
 
-**This is a mock-timescale artefact and it inverts on real hardware.** An
-IMPRESS-A workflow on a cluster runs for hours against a policy interval of
-seconds, so the ratio there is in the thousands rather than single digits.
-Neither column is the realistic one; the pair is reported because the contrast
-between them is this campaign's clearest measurement of what the capability
-needs in order to pay.
+**Reaction time matters less on real hardware, not more.** An IMPRESS-A
+workflow on a cluster runs for hours against a policy interval of seconds, so
+the ratio there is in the thousands rather than single digits — further along
+the same direction as 0.05 s, where cancellation pays under both policies.
+Neither column here is the realistic one; the pair is reported because the
+contrast between them measures what the capability needs in order to pay.
 
 **A run still carries a high fixed cost**, which is why the effect stays small
 at either interval. Each launch pays about 0.0236 gpu_h for its first design
 and about 0.001 for each one after, so spreading the same 1.51 gpu_h over more
-runs lowers the yield per run — 1.92 `high_yield` designs per run becomes 1.65
-with cancellation on. Cancellation wins at 0.05 s in spite of that trade, not
+runs lowers the yield per run — 1.91 `high_yield` designs per run becomes 1.51
+with cancellation on under the even split, and 1.80 becomes 1.55 under the
+bandit. Cancellation wins at 0.05 s in spite of that trade, not
 because of it: what it saves on runs that would have returned nothing outweighs
 what it gives up on runs that would have returned a cheap second design.
 

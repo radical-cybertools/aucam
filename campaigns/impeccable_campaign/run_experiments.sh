@@ -72,6 +72,16 @@ for cpus in $CPUS; do
   done
 done
 
+# The capacity the figures are drawn at, which is the one the README quotes.
+# Not the first of CPUS: reordering that list would redraw the figures at
+# another capacity and leave the README describing numbers no figure shows.
+# Falls back to the first capacity swept, for a sweep that skips this one.
+FIGURE_CPUS="${FIGURE_CPUS:-4}"
+case " $CPUS " in
+    *" $FIGURE_CPUS "*) ;;
+    *) FIGURE_CPUS="${CPUS%% *}" ;;
+esac
+
 "$PY" summarize.py results
-"$PY" plot_results.py results --out figures --cpus "$(echo "$CPUS" | awk '{print $1}')" \
+"$PY" plot_results.py results --out figures --cpus "$FIGURE_CPUS" \
     || echo "plot_results.py failed (pip install matplotlib?)"
