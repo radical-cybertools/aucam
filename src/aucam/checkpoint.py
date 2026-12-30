@@ -94,9 +94,6 @@ class CampaignCheckpoint:
     # Active workflows at checkpoint time
     active: list[ActiveWorkflowRecord] = field(default_factory=list)
 
-    # wf_ids that were paused (PAUSE signal sent, RESUME not yet sent)
-    paused_wf_ids: list[str] = field(default_factory=list)
-
     # DAG dependency unlock state: target workflow types whose lock was already
     # released by a successful source completion.  Restored before re-pushing
     # queued requests so enqueue() admits them immediately on recovery.
@@ -194,7 +191,6 @@ def _from_json(d: dict[str, Any]) -> CampaignCheckpoint:
         exit_reason=d.get("exit_reason"),
         queue=queue,
         active=active,
-        paused_wf_ids=d.get("paused_wf_ids", []),
         dep_satisfied=d.get("dep_satisfied", []),
         dep_triggered=d.get("dep_triggered", []),
         dep_pending=[_request(r) for r in d.get("dep_pending", [])],

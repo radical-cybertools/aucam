@@ -145,15 +145,15 @@ def test_redis_backend_signals_and_cleanup(cm_env) -> None:
         backend = RhapsodyRedisBackend(cm_env)
         reporter = backend.make_reporter("camp.py.4")
         assert await backend.poll_signal("camp.py.4") is None
-        await backend.write_signal("camp.py.4", CampaignDecision.PAUSE)
-        assert await backend.poll_signal("camp.py.4") == CampaignDecision.PAUSE  # peek
-        assert await reporter.poll() == CampaignDecision.PAUSE  # consumed
+        await backend.write_signal("camp.py.4", CampaignDecision.CANCEL)
+        assert await backend.poll_signal("camp.py.4") == CampaignDecision.CANCEL  # peek
+        assert await reporter.poll() == CampaignDecision.CANCEL  # consumed
         assert await reporter.poll() is None
         await backend.write_signal("camp.py.4", CampaignDecision.CANCEL)
         await backend.clear_signal("camp.py.4")
         assert await backend.poll_signal("camp.py.4") is None
         await reporter.emit(score=1.0)
-        await backend.write_signal("camp.py.4", CampaignDecision.RESUME)
+        await backend.write_signal("camp.py.4", CampaignDecision.CANCEL)
         await backend.delete_report("camp.py.4")  # report and signal both gone
         assert await backend.get_report("camp.py.4") is None
         assert await backend.poll_signal("camp.py.4") is None
@@ -194,24 +194,16 @@ def test_signals(cm_env) -> None:
     backend = RhapsodyRedisBackend(cm_env)
     rep = Reporter()
     assert rep.poll_signal() is None
-    asyncio.run(backend.write_signal("camp.wf.1", CampaignDecision.PAUSE))
-    assert rep.poll_signal() == "PAUSE"
-    assert rep.poll_signal() is None  # consumed
     asyncio.run(backend.write_signal("camp.wf.1", CampaignDecision.CANCEL))
     assert rep.poll_signal() == "CANCEL"
+    assert rep.poll_signal() is None  # consumed
 
 
-def test_cancel_signal_ends_wait_and_cli(cm_env, capsys) -> None:
+def test_cancel_signal_reaches_the_cli(cm_env, capsys) -> None:
     backend = RhapsodyRedisBackend(cm_env)
-    rep = Reporter()
-    asyncio.run(backend.write_signal("camp.wf.1", CampaignDecision.CANCEL))
-    assert rep.wait_for_resume(interval=0.01) == "CANCEL"  # a paused program gets CANCEL
     asyncio.run(backend.write_signal("camp.wf.1", CampaignDecision.CANCEL))
     assert cli_main(["signal"]) == 0
     assert capsys.readouterr().out.strip() == "CANCEL"
-    asyncio.run(backend.write_signal("camp.wf.1", CampaignDecision.RESUME))
-    assert cli_main(["wait-resume", "--interval", "0.01"]) == 0
-    assert capsys.readouterr().out.strip() == "RESUME"
 
 
 def test_non_json_score_rejected() -> None:
@@ -247,9 +239,9 @@ def test_cli_emit_and_signal(cm_env, capsys) -> None:
     report = asyncio.run(RhapsodyRedisBackend(cm_env).get_report("camp.wf.1"))
     assert report.score == 0.75
     assert report.metrics == {"cpu_hours": 1.5, "stage": "fold"}
-    asyncio.run(RhapsodyRedisBackend(cm_env).write_signal("camp.wf.1", CampaignDecision.RESUME))
+    asyncio.run(RhapsodyRedisBackend(cm_env).write_signal("camp.wf.1", CampaignDecision.CANCEL))
     assert cli_main(["signal"]) == 0
-    assert capsys.readouterr().out.strip() == "RESUME"
+    assert capsys.readouterr().out.strip() == "CANCEL"
 
 
 # ── end to end: a bash workflow reports through the command-line tool ──────────
@@ -363,7 +355,7 @@ def test_backend_reuses_one_redis_client(cm_env, monkeypatch) -> None:
         for i in range(5):
             await reporter.emit(score=float(i))
             await backend.get_report("camp.py.9")
-            await backend.write_signal("camp.py.9", CampaignDecision.PAUSE)
+            await backend.write_signal("camp.py.9", CampaignDecision.CANCEL)
             await reporter.poll()
         await backend.delete_report("camp.py.9")
 

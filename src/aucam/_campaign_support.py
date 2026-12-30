@@ -20,7 +20,6 @@ from .data_backend import _json_default
 from .spec import accepts_keyword
 from .types import (
     CHARGEABLE_RESOURCES,
-    CampaignDecision,
     LaunchPriority,
     LaunchRequest,
     _as_finite_float,
@@ -341,10 +340,6 @@ class _WorkflowInstance:
         "run_start_mono",
         "run_start_known",
         "awaits_real_start",
-        "paused",
-        "pauses",
-        "resumed_at",
-        "unsent_signal",
         "finish",
         "reason",
     )
@@ -415,12 +410,6 @@ class _WorkflowInstance:
         self.block_start_mono: float | None = None
         self.run_start_mono: float | None = None
         self.run_start_known = False
-        # PAUSE was sent and RESUME not yet; when RESUME was sent; and a PAUSE
-        # or RESUME the data backend did not take, sent again next cycle.
-        self.paused = False
-        self.pauses = 0  # how many times it was paused
-        self.resumed_at: float | None = None
-        self.unsent_signal: CampaignDecision | None = None
         # Ended by the controller with FINISH (counted as completed), and why.
         self.finish = False
         self.reason: str | None = None
@@ -430,8 +419,8 @@ class _WorkflowInstance:
         self.awaits_real_start = False
 
     def quiet_since(self, emitted_at: float) -> float:
-        """Since when it has not reported, though it could: a pause does not count."""
-        return max(emitted_at, self.resumed_at or 0.0)
+        """Since when it has not reported, though it could."""
+        return emitted_at
 
     def launch_seconds(self) -> float:
         """Seconds since AuCaM launched it (WorkflowResult.wall_time_s)."""

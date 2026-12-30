@@ -202,42 +202,6 @@ def test_any_summary_is_written(tmp_path, summary) -> None:
     assert "controller summary:" in (tmp_path / "s.txt").read_text()
 
 
-# ── Pausing twice ────────────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize("answers", [True, False])
-def test_each_pause_has_its_own_time_to_react(answers) -> None:
-    pause, resume = CampaignDecision.PAUSE, CampaignDecision.RESUME
-    plan = [(0.0, pause), (0.5, resume), (0.9, pause)]
-    seen: list[CampaignDecision] = []
-
-    class Pauses(CampaignController):
-        t0, step = 0.0, 0
-
-        def decide(self, obs) -> PolicyResult:
-            result = PolicyResult()
-            self.t0 = self.t0 or time.monotonic()
-            for wf_id in obs["wf_types"]:
-                if self.step < 3 and time.monotonic() - self.t0 >= plan[self.step][0]:
-                    result.decisions[wf_id] = plan[self.step][1]
-                    self.step += 1
-            return result
-
-    async def job(flow, reporter) -> None:
-        end = time.monotonic() + 2.5
-        while time.monotonic() < end:
-            if answers and (signal := await reporter.poll()):
-                seen.append(signal)
-            await asyncio.sleep(0.35)
-
-    out = _run(_spec(Pauses(), _type("job", job, supports_pause=True, pause_timeout_s=1.0)))
-    if answers:
-        assert seen == [pause, resume, pause]
-        assert out.completed == {"job": 1}
-    else:
-        assert out.cancelled == {"job": 1}
-
-
 # ── Restarts ─────────────────────────────────────────────────────────────────
 
 

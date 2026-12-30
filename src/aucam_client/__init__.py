@@ -1,7 +1,7 @@
 """Lightweight reporting client for programs that workflows run.
 
 A program that a workflow runs as an executable task can be written in any
-language.  It reports to CM and receives PAUSE / RESUME / CANCEL signals through
+language.  It reports to CM and receives the CANCEL signal through
 the campaign's DataBackend (Redis or Dragon), using CM's language-neutral
 protocol:
 
@@ -12,8 +12,8 @@ protocol:
 
   Each write replaces the previous report; CM reads the latest one every
   policy cycle and once more when the workflow ends.
-* **Signal** — key ``<CM_WORKFLOW_ID>:signal``, value the string ``PAUSE``,
-  ``RESUME`` or ``CANCEL``.  The program reads it and deletes the key, in one
+* **Signal** — key ``<CM_WORKFLOW_ID>:signal``, value the string ``CANCEL``.
+  The program reads it and deletes the key, in one
   step (``GETDEL``, or ``GET`` and ``DEL`` in ``MULTI``), so that a signal sent in
   between is not lost.  CANCEL is sent only to workflow types with a grace period
   (``cancel_grace_s``): the program should save what it needs and exit; when the
@@ -29,7 +29,7 @@ Three ways to use it:
 * any language with a Redis client — follow the protocol above directly;
 * any language, Redis or Dragon — call the ``aucam-report`` command
   (``aucam-report emit --score 0.8 --metric cpu_hours=1.5``,
-  ``aucam-report signal``, ``aucam-report wait-resume``, ``aucam-report done``);
+  ``aucam-report signal``, ``aucam-report done``);
 * Python — ``from aucam_client import Reporter``.
 
 This package imports only the standard library plus ``redis`` or ``radex``
@@ -48,7 +48,7 @@ __all__ = ["Reporter", "ReporterConfigError", "SIGNAL_SUFFIX", "encode_report"]
 SIGNAL_SUFFIX = ":signal"
 # Longest one attempt to reach Redis may take (redis-py may try a few times).
 REDIS_TIMEOUT_S = 30.0
-_SIGNALS = ("PAUSE", "RESUME", "CANCEL")
+_SIGNALS = ("CANCEL",)
 
 
 class ReporterConfigError(RuntimeError):
@@ -191,7 +191,7 @@ class Reporter:
             self._dragon().put_picklable(self.wf_id, report)
 
     def poll_signal(self) -> str | None:
-        """Return ``"PAUSE"``, ``"RESUME"`` or ``"CANCEL"`` if one is pending (and clear it), else None."""
+        """Return ``"CANCEL"`` if one is pending (and clear it), else None."""
         key = self.wf_id + SIGNAL_SUFFIX
         if self.backend == "redis":
             # In one transaction: a signal written in between is not lost.
@@ -213,15 +213,3 @@ class Reporter:
             client.put_picklable(key, None)
         sig = str(sig).strip().upper()
         return sig if sig in _SIGNALS else None
-
-    def wait_for_resume(self, interval: float = 1.0) -> str:
-        """Block until RESUME or CANCEL arrives; return which (call after PAUSE).
-
-        On CANCEL, save what you need and exit: AuCaM cancels the program once
-        its grace period (WorkflowConfig.cancel_grace_s) ends.
-        """
-        while True:
-            sig = self.poll_signal()
-            if sig in ("RESUME", "CANCEL"):
-                return sig
-            time.sleep(interval)

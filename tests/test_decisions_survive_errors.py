@@ -24,8 +24,6 @@ from aucam import (
 
 from .engine import run_campaign
 
-PAUSE, RESUME = CampaignDecision.PAUSE, CampaignDecision.RESUME
-
 
 def _run(controller, workflow, wf=None, **kw):
     spec = CampaignSpec(
@@ -117,25 +115,6 @@ def test_cancel_rule_takes_any_score(score) -> None:
     assert outcome.controller_errors == 0
 
 
-# ── PAUSE and RESUME ──────────────────────────────────────────────────────────
-
-
-class _Flaky(LocalDictBackend):
-    """Refuses the first ``refuse`` signals."""
-
-    def __init__(self, refuse: int) -> None:
-        super().__init__()
-        self.refuse = refuse
-        self.sent: list[CampaignDecision] = []
-
-    async def write_signal(self, wf_id, decision) -> None:
-        if self.refuse > 0:
-            self.refuse -= 1
-            raise ConnectionError("store is away")
-        self.sent.append(decision)
-        await super().write_signal(wf_id, decision)
-
-
 class _Script(CampaignController):
     """Decides ``script[n]`` for the only workflow in the n-th cycle that has a report."""
 
@@ -153,60 +132,6 @@ class _Script(CampaignController):
                 result.launch_requests.append(LaunchRequest.make("sim"))
             break
         return result
-
-
-async def _pausable(flow, reporter) -> None:
-    await reporter.emit(score=1.0)
-    while await reporter.poll() != PAUSE:
-        await asyncio.sleep(0.01)
-    await reporter.wait_for_resume()
-    await asyncio.sleep(0.2)  # working, before its next report
-
-
-def test_a_signal_that_could_not_be_sent_is_sent_later() -> None:
-    backend = _Flaky(refuse=2)
-    controller = _Script({1: PAUSE, 8: RESUME})
-    outcome = _run(controller, _pausable, {"supports_pause": True}, data_backend=backend)
-    assert outcome.completed == {"sim": 1}
-    assert backend.sent == [PAUSE, RESUME]
-
-
-def test_the_rest_of_the_cycle_is_kept_when_a_signal_fails() -> None:
-    async def sim(flow, reporter) -> None:
-        await reporter.emit(score=1.0)
-        await asyncio.sleep(0.3)
-
-    backend = _Flaky(refuse=1000)
-    controller = _Script({1: PAUSE}, launch_at=1)
-    outcome = _run(controller, sim, {"supports_pause": True}, data_backend=backend)
-    assert outcome.completed == {"sim": 2}
-
-
-def test_a_newer_decision_replaces_the_one_not_sent() -> None:
-    async def sim(flow, reporter) -> None:
-        await reporter.emit(score=1.0)
-        await asyncio.sleep(0.6)
-
-    backend = _Flaky(refuse=3)
-    _run(_Script({1: PAUSE, 3: RESUME}), sim, {"supports_pause": True}, data_backend=backend)
-    assert backend.sent == [RESUME]
-
-
-def test_a_paused_workflow_is_not_stale() -> None:
-    controller = _Script({1: PAUSE, 12: RESUME})
-    outcome = _run(controller, _pausable, {"supports_pause": True, "stale_timeout_s": 0.3})
-    # Paused for longer than 0.3 s, and 0.2 s of work after it.
-    assert outcome.completed == {"sim": 1} and not outcome.cancelled
-
-
-def test_it_can_be_stale_again_after_resume() -> None:
-    async def sim(flow, reporter) -> None:
-        await _pausable(flow, reporter)
-        await asyncio.sleep(20)
-
-    controller = _Script({1: PAUSE, 12: RESUME})
-    outcome = _run(controller, sim, {"supports_pause": True, "stale_timeout_s": 0.3})
-    assert outcome.cancelled == {"sim": 1}
 
 
 # ── FINISH ────────────────────────────────────────────────────────────────────

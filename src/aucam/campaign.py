@@ -1244,11 +1244,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 frac * 100,
             )
 
-        decisions = dict(result.decisions)
-        for wf_id, inst in self._active.items():
-            if inst.unsent_signal and decisions.get(wf_id) in (None, CampaignDecision.NOOP):
-                decisions[wf_id] = inst.unsent_signal
-        for wf_id, decision in decisions.items():
+        for wf_id, decision in result.decisions.items():
             inst = self._active.get(wf_id)
             if inst is None or inst.future.done():
                 continue
@@ -1275,15 +1271,6 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 await self._cancel(inst)
                 if not auto:
                     self._policy_cancels += 1
-            elif decision in (CampaignDecision.PAUSE, CampaignDecision.RESUME):
-                wfc = self._wf_config(inst.workflow_type)
-                if not wfc.supports_pause:
-                    logger.warning(
-                        f"[WORKFLOW-{wf_id}] {decision.value} ignored — "
-                        f"{inst.workflow_type!r} has supports_pause=False"
-                    )
-                else:
-                    await self._send_pause_or_resume(inst, decision, wfc.pause_timeout_s)
 
         if self._stopping:
             # It ended while a signal was sent.  A checkpoint written now could
