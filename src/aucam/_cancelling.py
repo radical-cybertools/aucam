@@ -77,6 +77,7 @@ class CancelMixin:
                 self._force_cancel(inst)
                 return
             inst.cancel_mode = "graceful"
+            inst.signal_sent = True
             inst.cancel_handle = asyncio.get_running_loop().call_later(
                 grace, self._force_cancel, inst, True
             )

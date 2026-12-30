@@ -333,6 +333,7 @@ class _WorkflowInstance:
         "peak_use",
         "reported_spend",
         "cancel_mode",
+        "signal_sent",
         "cancel_handle",
         "adopted_at",
         "launched_mono",
@@ -393,6 +394,11 @@ class _WorkflowInstance:
         # None until a cancel starts; "graceful" once CANCEL was sent and
         # the grace period runs, "forced" once AuCaM cancelled the block.
         self.cancel_mode: str | None = None
+        # Whether a CANCEL signal was written to the data backend for this
+        # workflow.  cancel_mode does not answer that on its own: a graceful
+        # cancel that runs out of grace is overwritten with "forced", and the
+        # signal still has to be cleared.
+        self.signal_sent: bool = False
         self.cancel_handle: asyncio.TimerHandle | None = None
         # Set when a restarted AuCaM adopted this workflow, whose program is
         # still running (WorkflowConfig.survives_restart; it has no task handle; it ends on its "done" report).

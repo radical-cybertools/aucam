@@ -51,6 +51,13 @@ WF_LIMIT="${WF_LIMIT:-}"
 # workflow in flight and no per-cycle capability can fire. Measured on `prune`:
 # 5.0 -> 0 decisions, 0.546 gpu-h; 0.2 -> 16 decisions, 0.294 gpu-h.
 POLICY_INTERVAL="${POLICY_INTERVAL:-0.2}"
+# How often a workflow emits its digest. The published numbers were measured at
+# 1.0, which is what a --ladder run used to inherit before the rung's quality bar
+# was resolved in time to be seen. The bar now asks for 0.05 -- a run steered per
+# cycle, seen per cycle -- so the value is pinned here instead of inherited: it
+# changes what the controller can see, and with it the result. Re-measure the
+# whole sweep before changing it, and say which value a reported number used.
+REPORT_INTERVAL="${REPORT_INTERVAL:-1.0}"
 
 # The surrogate's run-to-run spread. At 3 the arms are step functions and
 # `marginal` clears every time; at 6 it clears about 3 times in 5, which is what
@@ -76,7 +83,8 @@ if [ -z "${KEEP_RESULTS:-}" ] && compgen -G "results/*.json" > /dev/null; then
 fi
 
 args=(--multi-arm --goal-n "$GOAL_N" --budget-gpu-hours "$BUDGET"
-      --policy-interval-s "$POLICY_INTERVAL")
+      --policy-interval-s "$POLICY_INTERVAL"
+      --report-interval-s "$REPORT_INTERVAL")
 [ -n "$WF_LIMIT" ] && args+=(--wf-gpu-limit "$WF_LIMIT")
 [ -n "$SPECS_DIR" ] && args+=(--specs-dir "$SPECS_DIR")
 
@@ -90,6 +98,7 @@ configuration
   budget       $BUDGET gpu-hours per arm
   wf limit     ${WF_LIMIT:-<config default>}
   policy every $POLICY_INTERVAL s
+  reports every $REPORT_INTERVAL s
   mock spread  $IMPRESS_A_MOCK_SPREAD
 CFG
 

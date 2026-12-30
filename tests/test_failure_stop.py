@@ -52,6 +52,7 @@ def _spec(block, ctl, *, stop=None, spending=None, limit=1000.0) -> CampaignSpec
                 workflow=block,
                 spending_limit={"cpu_hours": limit},
                 resources={"cpus": 1},
+                learn=False,
             )
         ],
         policy_interval_s=0.02,

@@ -43,7 +43,11 @@ def _spec(policy, controller=None, n=12, decide_timeout_s=None):
         controller=controller or CampaignController(launch=["a", "b"], goal_type="b", goal_n=n),
         workflows=[
             WorkflowConfig(
-                spending_limit={"cpu_hours": 1000.0}, resources={"cpus": 1}, name=t, workflow=quick
+                spending_limit={"cpu_hours": 1000.0},
+                resources={"cpus": 1},
+                name=t,
+                workflow=quick,
+                learn=False,
             )
             for t in ("a", "b")
         ],

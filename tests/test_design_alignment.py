@@ -138,6 +138,7 @@ def test_per_type_cap_enforced(priority) -> None:
                 name="c",
                 workflow=counted,
                 launch_on_start=False,
+                learn=False,
             )
         ],
         budget=CampaignBudget(max_concurrent_workflows=4, max_concurrency_per_workflow=1),

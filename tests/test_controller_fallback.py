@@ -57,6 +57,7 @@ def _run(ctl, decide_timeout_s=None):
                 resources={"cpus": 1},
                 name="quick",
                 workflow=quick,
+                learn=False,
             )
         ],
         policy_interval_s=0.05,
