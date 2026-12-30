@@ -406,6 +406,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._unknown_types.discard(name)
         logger.info("[CM] %s: workflow type %r added", self.name, name)
         self._warn_limits_over_budget([wfc])
+        self._warn_floor_over_limit([wfc])
         self.spec._warn_if_unchargeable([wfc])
         if name in self._types_to_add_again:
             # Added before the restart: its requests were restored.
@@ -1845,6 +1846,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     async def run(self) -> None:
         logger.info(f"[CM] Campaign {self.name}: starting")
         self._warn_limits_over_budget(self.spec.workflows)
+        self._warn_floor_over_limit(self.spec.workflows)
 
         # Task-level accounting needs AsyncFlow telemetry (enable_telemetry=True).
         if _asyncflow.subscribe(self._telemetry, self._on_task_event):
@@ -1956,6 +1958,33 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                     float(limit),
                     key,
                     float(total),
+                )
+
+    def _warn_floor_over_limit(self, workflows: list[WorkflowConfig]) -> None:
+        """Warn about a workflow type whose budget_floor is above its own limit.
+
+        The default amount a run of that type is given is below the floor, so
+        every request sized from it is dropped before it starts, and nothing is
+        ever learned that could raise it.  The type can still run where the
+        controller names a spending limit of its own at or above the floor,
+        which is why this is a warning and not an error.
+        """
+        for wfc in workflows:
+            for key, floor in sorted((wfc.budget_floor or {}).items()):
+                limit = (wfc.spending_limit or {}).get(key)
+                if floor is None or limit is None or float(floor) <= float(limit):
+                    continue
+                logger.warning(
+                    "[CM] %s: workflow type %r has budget_floor[%s]=%.4g, more than its own "
+                    "spending_limit[%s]=%.4g — a run sized from the type is dropped before it "
+                    "starts, so it launches only where a request names at least the floor; "
+                    "lower the floor or raise the limit",
+                    self.name,
+                    wfc.name,
+                    key,
+                    float(floor),
+                    key,
+                    float(limit),
                 )
 
     @property

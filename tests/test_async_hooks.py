@@ -63,6 +63,7 @@ def _spec(policy=None, controller=None, spending=None, decide_timeout_s=None, n=
                 resources={"cpus": 1},
                 name="quick",
                 workflow=quick,
+                learn=False,
             )
         ],
         scheduling_policy=policy,

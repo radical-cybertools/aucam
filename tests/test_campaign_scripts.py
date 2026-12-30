@@ -237,3 +237,22 @@ def test_rose_waits_for_a_validation_and_goes_on_without_one(rose) -> None:
     requests = rose.decide(_obs()).launch_requests
     assert sorted(r.workflow_type for r in requests) == ["learn_t_a", "learn_t_b"]
     assert requests[0].context["criterion"] is None  # not a failed validation: no stricter bar
+
+
+def test_the_sweep_pins_the_report_interval_the_numbers_were_measured_at() -> None:
+    """A --ladder run asks to be reported on every cycle; the sweep does not.
+
+    Resolving the rung's quality bar in time to be seen also turns the report
+    interval from 1.0 s into 0.05 s, which changes what the controller can see
+    and so what the sweep measures. The published numbers were measured at 1.0,
+    so the script passes that rather than inheriting a default.
+    """
+    mod = _load("impress_campaign", "run_campaign")
+    gcfg, ccfg = mod.GlobalConfig(), mod.CampaignConfig()
+    args = mod._build_parser(gcfg, ccfg).parse_args(
+        ["--multi-arm", "--ladder", "both_cancel", "--policy-interval-s", "0.05"]
+    )
+    assert args.report_interval_s is None  # nothing passed: it would be inherited
+    script = (CAMPAIGNS / "impress_campaign" / "run_experiments.sh").read_text()
+    assert "--report-interval-s" in script
+    assert 'REPORT_INTERVAL="${REPORT_INTERVAL:-1.0}"' in script

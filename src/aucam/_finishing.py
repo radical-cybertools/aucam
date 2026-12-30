@@ -430,7 +430,11 @@ class FinishMixin:
 
         if self.spec.data_backend is not None:
             self._write_in_background(self._retire_report(_inst, cancelled=rc == -1))
-            if _inst.cancel_mode == "graceful":
+            # Whether the signal was sent, not how the run ended: a graceful
+            # cancel that ran out of grace, or that the shutdown killed, has
+            # "forced" written over its mode by then, and its signal would be
+            # left behind for a workflow that no longer exists.
+            if _inst.signal_sent or _inst.cancel_mode == "graceful":
                 self._write_in_background(self.spec.data_backend.clear_signal(_inst.wf_id))
 
         # Update scheduler policy, controller counters, and history.  The policy

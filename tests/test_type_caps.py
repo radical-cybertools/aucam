@@ -62,6 +62,7 @@ def test_each_type_keeps_its_own_cap(policy, priority):
                 name="big",
                 workflow=work,
                 launch_on_start=False,
+                learn=False,
                 max_running=1,
             ),
             WorkflowConfig(
@@ -70,6 +71,7 @@ def test_each_type_keeps_its_own_cap(policy, priority):
                 name="small",
                 workflow=work,
                 launch_on_start=False,
+                learn=False,
             ),
         ],
         scheduling_policy=FIFOSchedulingPolicy() if policy == "fifo" else None,
@@ -115,6 +117,11 @@ def test_a_policy_cannot_change_the_caps(cap):
             name=name,
             workflow=counted(name),
             launch_on_start=False,
+            # The huge limit means "no limit", and these runs are charged by the
+            # time they take.  Learning would replace it with the measured cost
+            # plus 25%, and cancel any run that a loaded machine made slower
+            # than that -- which is nothing to do with the caps under test.
+            learn=False,
             **kw,
         )
 

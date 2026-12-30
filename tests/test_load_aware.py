@@ -97,6 +97,7 @@ def _run(ctl, cpus=None, **budget):
                 name="sim",
                 workflow=work,
                 resources=cpus or {"cpus": 1},
+                learn=False,
             )
         ],
         policy_interval_s=0.05,

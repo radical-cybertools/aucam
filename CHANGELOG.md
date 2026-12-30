@@ -187,6 +187,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A workflow asked to stop gracefully has its CANCEL signal cleared from the data backend
+  however the run then ended. A graceful cancel that ran out of its grace period, or that
+  `shutdown_timeout_s` killed, has `"forced"` written over its mode before the signal is
+  cleared, so the signal was left behind for a workflow that no longer exists. Visible only
+  with Redis or Dragon behind the campaign.
+- AuCaM warns when a workflow type's `budget_floor` is above its own `spending_limit`.
+  Nothing sized from the type can then start, so the campaign ended for its spending limit
+  having spent almost nothing, with only an informational line to say why. A warning and not
+  an error, because such a type still runs where a request names at least the floor.
 - A type with a `budget_floor` keeps running once its cost is learned. When the learned
   limit was below the floor, every later request was dropped, and the campaign ended with
   `spending_limit` with most of its budget left. The limit is now raised to the floor, if
