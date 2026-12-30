@@ -292,13 +292,23 @@ class LaunchMixin:
         }
 
     def _select(self, pending: list[LaunchRequest], ctx: SchedulingContext) -> list[LaunchRequest]:
-        """What the scheduling policy starts next; if it fails, the queue's order decides."""
+        """What the scheduling policy starts next; if it fails, the queue's order decides.
+
+        Only requests of ``pending``, each once: another would launch without
+        having been asked for, and one of an unknown type would end the campaign.
+        """
+        queued = {id(req) for req in pending}
         try:
             selected = list(self._policy.select(list(pending), ctx) or [])
             for req in selected:
                 if not isinstance(req, LaunchRequest):
                     raise TypeError(f"select() returned {type(req).__name__}, not LaunchRequest")
-            return selected
+                if id(req) not in queued:
+                    raise ValueError(
+                        f"select() returned a request for {req.workflow_type!r} that is not one "
+                        "of the candidates it was given"
+                    )
+            return list({id(req): req for req in selected}.values())
         except Exception:
             self._policy_failed("select")
             return SchedulingPolicy().select(pending, ctx)

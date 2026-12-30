@@ -14,6 +14,7 @@ from aucam import (
     CampaignController,
     CampaignSpec,
     CostCancelRule,
+    FIFOSchedulingPolicy,
     LaunchRequest,
     PolicyResult,
     WorkflowConfig,
@@ -21,6 +22,7 @@ from aucam import (
     checkpoint_path,
     read_checkpoint,
 )
+from aucam._campaign_support import _correlate_events
 from aucam.budget import BudgetAllocator
 from aucam.campaign import _CampaignInstance, _WorkflowInstance
 
@@ -260,3 +262,80 @@ def test_one_nan_score_does_not_spoil_the_mean_of_its_type():
 
     assert _run(_spec(ctl, _type(first_is_nan))).exit_reason == "goals_satisfied"
     assert ctl.mean == 1.0
+
+
+# ── what a scheduling policy returns ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        lambda picked: picked,  # each request twice
+        lambda picked: [LaunchRequest.make("typo")],  # ended the campaign: KeyError
+        lambda picked: [LaunchRequest.make("w")],  # not one it was given
+    ],
+    ids=["twice", "unknown-type", "not-queued"],
+)
+def test_a_policy_launches_only_what_was_asked_for_and_once(extra):
+    class Odd(FIFOSchedulingPolicy):
+        def select(self, candidates, ctx):
+            picked = super().select(candidates, ctx)
+            return picked + extra(picked)
+
+    out = _run(_spec(CampaignController(), _type(cheap), scheduling_policy=Odd()))
+    assert out.exit_reason == "campaign_idle"
+    assert out.completed == {"w": 1}  # the one launched at the start
+
+
+# ── how a workflow stopped at the end is recorded ────────────────────────────
+
+
+@pytest.mark.parametrize(("exits", "cancel"), [(False, "forced"), (True, "graceful")])
+def test_a_workflow_stopped_at_the_shutdown_timeout_is_forced(exits, cancel):
+    async def long(flow, reporter) -> None:
+        while not (exits and await reporter.poll()):
+            await asyncio.sleep(0.02)
+
+    class End(CampaignController):
+        how: list = []
+
+        def on_complete(self, result):
+            super().on_complete(result)
+            self.how = [*self.how, result.cancel]
+
+        def decide(self, obs):
+            return PolicyResult(terminate=bool(obs["running"]))
+
+    ctl = End()
+    t0 = time.monotonic()
+    _run(_spec(ctl, _type(long, cancel_grace_s=30.0), shutdown_timeout_s=0.5))
+    assert ctl.how == [cancel]
+    assert time.monotonic() - t0 < 5.0
+
+
+# ── the resource profile of a workflow ───────────────────────────────────────
+
+
+def _profile(node_id, *samples) -> dict:
+    events = [{"event_type": "TaskStarted", "task_id": "a", "event_time": 1.0}]
+    events += [
+        {"event_type": "ResourceUpdate", "event_time": 2.0, "node_id": n, "cpu_percent": cpu}
+        for n, cpu in samples
+    ]
+    return _correlate_events("a", 5.0, events, node_id=node_id)
+
+
+@pytest.mark.parametrize("named", ["cn1", "cn1.delta.example.edu"])
+def test_a_profile_covers_only_the_node_of_the_workflow(named):
+    prof = _profile(named, ("cn1", 90.0), ("cn2", 0.0))
+    assert prof["cpu_percent_avg"] == 90.0
+    assert prof["n_samples"] == 1
+    assert prof["nodes"] == ["cn1"]
+
+
+def test_a_profile_without_a_node_of_its_own():
+    prof = _profile(None, ("cn1", 90.0), ("cn2", 0.0))  # it does not say where it ran
+    assert prof["cpu_percent_avg"] == 45.0 and sorted(prof["nodes"]) == ["cn1", "cn2"]
+    prof = _profile("cn1", (None, 70.0))  # the sample does not say whose it is
+    assert prof["cpu_percent_avg"] == 70.0 and prof["nodes"] == ["cn1"]
+    assert _profile("cn1", ("cn2", 50.0)) == {}  # nothing measured on its node

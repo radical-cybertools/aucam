@@ -219,6 +219,16 @@ class ImpressController(CampaignController):
             queue_snapshot=queue_snapshot, budget=budget, running=running, **_kwargs
         )
 
+    # ── Checkpoint ────────────────────────────────────────────────────────────
+
+    def state(self) -> dict:
+        return {**super().state(), "progress_scores": list(self._progress_scores)}
+
+    def restore(self, state) -> None:
+        super().restore(state)
+        if isinstance(state, dict):
+            self._progress_scores = [float(v) for v in state.get("progress_scores") or []]
+
     # ── Summary ───────────────────────────────────────────────────────────────
 
     def get_summary(self) -> dict:
@@ -313,6 +323,22 @@ class MultiArmController(CampaignController):
 
     def is_goal_reached(self) -> bool:
         return self.results() >= self._goal_n
+
+    # ── Checkpoint ────────────────────────────────────────────────────────────
+
+    def state(self) -> dict:
+        """The counters, and the scores that results() counts toward the goal."""
+        return {**super().state(), "scores": {t: list(v) for t, v in self._scores.items()}}
+
+    def restore(self, state) -> None:
+        super().restore(state)
+        if isinstance(state, dict):
+            self._scores = self._per_type_lists(state.get("scores"))
+
+    def _per_type_lists(self, saved) -> dict[str, list[float]]:
+        """Saved numbers per workflow type, with an entry for every type."""
+        saved = saved if isinstance(saved, dict) else {}
+        return {t: [float(v) for v in saved.get(t) or []] for t in self._types}
 
     # ── Per-completion hook ───────────────────────────────────────────────────
 

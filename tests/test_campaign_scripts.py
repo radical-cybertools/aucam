@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -11,7 +12,7 @@ from aucam import CampaignOutcome, SchedulingContext, WorkflowResult
 from aucam.queue import QueueSnapshot
 from aucam.types import LaunchRequest
 
-from .test_demo_and_ddsim_cpus import _load
+from .test_demo_and_ddsim_cpus import CAMPAIGNS, _load
 
 # ── The exit code of run_campaign.py ──────────────────────────────────────────
 
@@ -83,6 +84,88 @@ def test_the_even_split_counts_launches_not_selections() -> None:
         launched.append(first({}))
         policy.on_outcome(LaunchRequest.make(launched[-1]), _result(launched[-1]))
     assert launched == types * 2
+
+
+# ── impress: a restart keeps what the goal counts ─────────────────────────────
+
+
+def _restarted(make, *results):
+    """A new controller with the state another had after these results."""
+    old, new = make(), make()
+    for result in results:
+        old.on_complete(result)
+    new.restore(json.loads(json.dumps(old.state())))  # as through a checkpoint
+    assert new.state() == old.state()
+    return old, new
+
+
+def test_impress_keeps_its_results_over_a_restart() -> None:
+    mod = _load("impress_campaign", "controller")
+    done = [
+        WorkflowResult(f"c.high.{i}", "high", 0, 1.0, final_score=score)
+        for i, score in enumerate((0.9, 0.0, 0.4))
+    ]
+    old, new = _restarted(lambda: mod.MultiArmController(["high", "dead"], goal_n=3), *done)
+    assert old.results() == new.results() == 2
+    assert not new.is_goal_reached()
+    new.on_complete(done[0])
+    assert new.is_goal_reached()
+
+    one = [WorkflowResult("c.impress.1", "impress", 0, 1.0, final_score=0.5)]
+    old, new = _restarted(mod.ImpressController, *one)
+    assert new.get_summary() == old.get_summary()
+    assert new.get_summary()["impress"]["n"] == 1
+
+    # A checkpoint from before this was saved.
+    new = mod.MultiArmController(["high"], goal_n=3)
+    new.restore({"completed": {"high": 2}})
+    assert new.results() == 0 and new.completed == {"high": 2}
+
+
+def test_impress_keeps_its_designs_over_a_restart(monkeypatch) -> None:
+    mod = _load("impress_campaign", "quality")
+    monkeypatch.setattr(mod, "satisfying_designs", lambda metrics: metrics.get("n", 0))
+
+    def make():
+        return mod.QualityController(
+            ["high", "dead"], bars={}, quality_bar=0.5, goal_n=4, no_design=1.0, patience=1.0
+        )
+
+    result = WorkflowResult(
+        "c.high.1", "high", 0, 1.0, final_metrics={"n": 3}, spent={mod.DIM: 0.6}
+    )
+    old, new = _restarted(make, result)
+    assert old.results() == new.results() == 3
+    # What a design costs, which its stop rules compare with.
+    assert new._reference_cost() == pytest.approx(0.2)
+
+
+# ── impress: how often a run is looked at ─────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("argv", "intervals"),
+    [
+        (["--multi-arm", "--ladder", "both"], (0.05, 0.1)),
+        (["--multi-arm", "--quality-bar", "0.5"], (0.05, 0.1)),
+        (["--multi-arm", "--ladder", "both", "--policy-interval-s", "0.03"], (0.05, 0.03)),
+        (["--multi-arm"], (1.0, 5.0)),
+    ],
+)
+def test_impress_polling_intervals(monkeypatch, argv, intervals) -> None:
+    mod = _load("impress_campaign", "run_campaign")
+    seen = []
+
+    async def run(gcfg, ccfg, spec, args) -> int:
+        seen.append((args.report_interval_s, ccfg.policy_interval_s))
+        return 0
+
+    monkeypatch.setattr(mod, "run", run)
+    monkeypatch.setattr(mod, "_setup_logging", lambda *a: None)
+    monkeypatch.setattr(sys, "argv", ["run_campaign.py", *argv])
+    monkeypatch.chdir(CAMPAIGNS / "impress_campaign")
+    assert mod.main() == 0
+    assert seen == [intervals]
 
 
 # ── impress: what the YAML sets for --spec ────────────────────────────────────
