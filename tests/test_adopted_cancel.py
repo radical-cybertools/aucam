@@ -65,10 +65,12 @@ class CancelsAll(CampaignController):
         return PolicyResult(decisions=dict.fromkeys(obs["wf_types"], CampaignDecision.CANCEL))
 
 
-def _run(tmp_path, controller, grace: float = 0.0, stop: bool = False) -> Remote:
+def _run(
+    tmp_path, controller, grace: float = 0.0, stop: bool = False, store: Remote | None = None
+) -> Remote:
     async def sim(flow) -> None: ...
 
-    store = Remote()
+    store = store if store is not None else Remote()
     store.reports[WF] = WorkflowReport(WF, 1.0, {"cpu_hours": 0.001}, time.time())
     running = ActiveWorkflowRecord(WF, "sim", time.time() - 5, spending_limit={"cpu_hours": 1.0})
     write_checkpoint(
@@ -110,6 +112,25 @@ def _run(tmp_path, controller, grace: float = 0.0, stop: bool = False) -> Remote
 @pytest.mark.parametrize("grace", [0.0, 0.2])
 def test_cancel_is_there_for_the_program_to_read(tmp_path, grace) -> None:
     assert _run(tmp_path, CancelsAll(), grace).signals == {WF: CampaignDecision.CANCEL}
+
+
+class SlowClear(Remote):
+    """A backend whose clear_signal costs as much as its other writes."""
+
+    async def clear_signal(self, wf_id) -> None:
+        await asyncio.sleep(0.05)
+        self.signals.pop(wf_id, None)
+
+
+@pytest.mark.parametrize("grace", [0.0, 0.2])
+def test_a_slow_clear_does_not_erase_the_cancel(tmp_path, grace) -> None:
+    # The CANCEL is written last so the program can read it.  Clearing the
+    # stale signal used to be a second background task, so whichever write
+    # landed last won: a clear that outlasted the delete and the write erased
+    # the CANCEL.  Here the clear is as slow as the rest, which is what a real
+    # backend's is.
+    store = _run(tmp_path, CancelsAll(), grace, store=SlowClear())
+    assert store.signals == {WF: CampaignDecision.CANCEL}
 
 
 def test_stopping_aucam_does_not_stop_the_program(tmp_path) -> None:

@@ -242,6 +242,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `KeyError`.
 - A workflow stopped at `shutdown_timeout_s` during its grace period has `cancel="forced"`,
   not `"graceful"`.
+- The CANCEL left for a program that survives a restart is no longer erased by the clearing of
+  its own stale signal. Both were separate background writes, so whichever finished last won;
+  the clear is now part of the same write, before the CANCEL. A campaign only lost the CANCEL
+  when the clear outlasted the other two writes, so a slower backend made it likelier.
 - `WorkflowResult.resource_profile` covers only the workflow's own node when it reports
   `node_id`. It averaged every node of the campaign.
 - IMPRESS campaign: a restart from a checkpoint keeps the designs found so far, which its goal
