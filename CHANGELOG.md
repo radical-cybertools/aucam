@@ -199,6 +199,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A campaign ends when its goal can no longer be reached. A type whose every source was
+  set aside was reported as stranded only one level down, so in a chain A -> B -> D with A
+  set aside, D was never named; and a goal on a stranded type did not end the campaign, which
+  ran to its budget achieving nothing. Stranding now follows the whole chain, and a goal on a
+  stranded type ends the campaign as a goal on a quarantined one does.
+- `CampaignOutcome.report_issues` is filled with Redis and Dragon. A report from a remote
+  backend is cleaned as it is read, so the campaign's own cleaning found nothing left to
+  count and the field was always empty there. Each field is counted once per workflow, not
+  once per poll.
+- `aucam-report emit --score -1.2e+02` works. argparse read a negative number in scientific
+  notation as an option, and only `--score=-1.2e+02` got through.
+- `stop()` called before the campaign has started reports `exit_reason="signal"` instead of
+  `"unknown"`.
+- A workflow that reports only `llm_tokens`, or any dimension other than CPU and GPU hours,
+  is logged as an exact figure rather than an estimate from `resources` x run time. The log
+  line only; what is charged was always right.
+- A profiler's first CPU reading no longer counts as 0%. `psutil.cpu_percent()` measures
+  since the previous call and has no baseline on the first one, which dragged a short
+  block's average down.
+- A `StopIteration` from `decide()` is reported as the controller's error. A Future refuses
+  to carry one, so it surfaced as "StopIteration interacts badly with generators" from
+  AuCaM's own plumbing.
 - A workflow asked to stop gracefully has its CANCEL signal cleared from the data backend
   however the run then ended. A graceful cancel that ran out of its grace period, or that
   `shutdown_timeout_s` killed, has `"forced"` written over its mode before the signal is

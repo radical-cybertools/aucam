@@ -40,11 +40,25 @@ import threading
 import time
 from typing import Any
 
+_cpu_primed = False
+
 
 def _sample_cpu_mem() -> tuple[float | None, float | None]:
+    """CPU and memory use now, or (None, None) without psutil.
+
+    ``cpu_percent()`` measures since the previous call and returns 0.0 on the
+    first one, so a short block's average used to be dragged down by a reading
+    that means "no baseline yet" rather than "idle".  The first call primes it
+    and is not reported.
+    """
+    global _cpu_primed
     try:
         import psutil  # noqa: PLC0415
 
+        if not _cpu_primed:
+            psutil.cpu_percent()  # sets the baseline; its 0.0 says nothing
+            _cpu_primed = True
+            return None, psutil.virtual_memory().percent
         return psutil.cpu_percent(), psutil.virtual_memory().percent
     except Exception:
         return None, None

@@ -130,6 +130,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # field -> how many times.  Shown in the campaign summary so a
         # misreporting workflow is visible without reading the log.
         self._report_issues: dict[str, dict[str, int]] = {}
+        # (wf_id, field) already counted in _report_issues.
+        self._counted_report_issues: set[tuple[str, str]] = set()
         # Goal metric -> why it has no usable value (names the workflow types).
         self._goals_without_data: dict[str, str] = {}
         # Workflow type -> the first failure's error, one line.
@@ -900,6 +902,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             if report is not None and inst is not None:
                 problems: list[str] = []
                 report = clean_report(report, problems)
+                problems.extend(getattr(report, "cleaned_fields", ()))
                 self._note_report_problems(inst, problems)
                 # It reports, so it runs -- since it emitted that report, not
                 # since AuCaM read it: a policy cycle is policy_interval_s
@@ -1537,11 +1540,19 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     GOAL_DATA_PATIENCE = 3
 
     def _note_report_problems(self, inst: _WorkflowInstance, problems: list[str]) -> None:
-        """Count fields AuCaM had to fix in a report, by workflow type."""
+        """Count fields AuCaM had to fix in a report, by workflow type.
+
+        Once per workflow and field: a remote backend builds the report afresh
+        on every poll, so the same bad value would otherwise be counted again
+        every policy cycle.
+        """
         if not problems:
             return
         per_type = self._report_issues.setdefault(inst.workflow_type, {})
         for field_name in problems:
+            if (inst.wf_id, field_name) in self._counted_report_issues:
+                continue
+            self._counted_report_issues.add((inst.wf_id, field_name))
             per_type[field_name] = per_type.get(field_name, 0) + 1
 
     def _goal_data_diagnosis(self, goal: Goal, obs: dict) -> str:

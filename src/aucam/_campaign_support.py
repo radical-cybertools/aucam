@@ -101,6 +101,12 @@ def _call_in_thread(fn, *args) -> asyncio.Future:
     def _run() -> None:
         try:
             value, exc = fn(*args), None
+        except StopIteration as e:
+            # A Future refuses StopIteration ("interacts badly with
+            # generators"), which would hide the controller's own fault behind
+            # a RuntimeError from the plumbing.  A bare next() on an empty
+            # iterator is the usual way in.
+            value, exc = None, RuntimeError(f"{type(e).__name__} from the call: {e}")
         except BaseException as e:  # noqa: BLE001 — handed to the awaiting coroutine
             value, exc = None, e
         with suppress(RuntimeError):  # the loop may already be closed

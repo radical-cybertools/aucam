@@ -3081,6 +3081,12 @@
       "default": "'?'",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "wf_id"
+     },
+     {
+      "annotation": "list[str] | None",
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "problems"
      }
     ]
    }

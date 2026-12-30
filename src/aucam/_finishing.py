@@ -290,6 +290,7 @@ class FinishMixin:
         if last_report is not None:
             problems: list[str] = []
             last_report = clean_report(last_report, problems)
+            problems.extend(getattr(last_report, "cleaned_fields", ()))
             self._note_report_problems(_inst, problems)
         final_metrics: dict = dict(last_report.metrics or {}) if last_report is not None else {}
         final_score = last_report.score if last_report is not None else None
@@ -338,7 +339,11 @@ class FinishMixin:
         # (their events still in flight are recorded when they arrive);
         # their other dimensions (e.g. llm_tokens) come from their reports.
         task_level = _inst.wf_id in self._task_level
-        reported = any(final_metrics.get(k) is not None for k in ("cpu_hours", "gpu_hours"))
+        # Any dimension the workflow reported is an exact figure; a report that
+        # carries only llm_tokens used to be logged as an estimate.
+        reported = any(final_metrics.get(k) is not None for k in contribution) or any(
+            final_metrics.get(k) is not None for k in ("cpu_hours", "gpu_hours")
+        )
         other = {k: v for k, v in contribution.items() if k not in ("cpu_hours", "gpu_hours")}
         if not task_level:
             self._allocator.record(self.name, contribution)
@@ -639,26 +644,37 @@ class FinishMixin:
         self._end_if_goal_type(wf_type)
 
     def _strand_dependents(self, wf_type: str) -> None:
-        """Say which types can now never run: their only source is set aside.
+        """Say which types can now never run: every source of theirs is gone.
 
         A target is unlocked by a source completing.  With every source of a
-        dependency quarantined, the target waits for something that will never
+        dependency set aside, the target waits for something that will never
         happen, and nothing in the log would say so.
+
+        A stranded type is as gone as a quarantined one, so this runs to a fixed
+        point: in a chain A -> B -> D, setting A aside strands B, and B being
+        stranded strands D.  ``wf_type`` is the type just set aside; the walk
+        starts from everything that is gone, which includes it.
         """
-        for dep in self.spec.dependencies:
-            if dep.source != wf_type or dep.target in self._dep_satisfied:
-                continue
-            sources = {d.source for d in self.spec.dependencies if d.target == dep.target}
-            if not sources - set(self._quarantined):
-                self._stranded[dep.target] = (
-                    f"every source of this type is set aside: {sorted(sources)}"
-                )
-                self._dep_pending.pop(dep.target, None)
+        while True:
+            gone = set(self._quarantined) | set(self._stranded)
+            newly: dict[str, str] = {}
+            for dep in self.spec.dependencies:
+                target = dep.target
+                if target in self._dep_satisfied or target in gone or target in newly:
+                    continue
+                sources = {d.source for d in self.spec.dependencies if d.target == target}
+                if sources and not sources - gone:
+                    newly[target] = f"every source of this type is set aside: {sorted(sources)}"
+            if not newly:
+                return
+            for target, why in newly.items():
+                self._stranded[target] = why
+                self._dep_pending.pop(target, None)
                 logger.error(
                     "[CM] %s: workflow type %r can no longer run: %s",
                     self.name,
-                    dep.target,
-                    self._stranded[dep.target],
+                    target,
+                    why,
                 )
 
     def _end_if_goal_type(self, wf_type: str) -> None:
@@ -669,18 +685,22 @@ class FinishMixin:
         """
         if self._stopping:
             return
-        blocked = vars(self.spec.controller).get("_goal_type") == wf_type
+        # A stranded type can no more run than a quarantined one: every source
+        # that would unlock it is gone, so a goal on it is out of reach too.
+        gone = set(self._quarantined) | set(self._stranded)
+        needed = vars(self.spec.controller).get("_goal_type")
+        blocked = {needed} & gone if needed else set()
         for goal in self._goals or []:
             wanted = getattr(goal, "workflows", None)
-            if wanted and not set(wanted) - set(self._quarantined):
-                blocked = True
+            if wanted and not set(wanted) - gone:
+                blocked |= set(wanted) & gone
         if not blocked:
             return
         self._stopping = True
         logger.error(
-            "[CM] %s: the goal needs %r, which is set aside — ending the campaign",
+            "[CM] %s: the goal needs %s, which can no longer run — ending the campaign",
             self.name,
-            wf_type,
+            ", ".join(repr(t) for t in sorted(blocked)),
         )
         self._start_shutdown("goal_type_quarantined")
 

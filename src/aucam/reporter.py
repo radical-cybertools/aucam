@@ -37,11 +37,17 @@ class WorkflowReport:
     returncode: int | None = None
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any], wf_id: str = "?") -> WorkflowReport:
+    def from_dict(
+        cls, data: Mapping[str, Any], wf_id: str = "?", problems: list[str] | None = None
+    ) -> WorkflowReport:
         """A report from stored data (Redis JSON, Dragon), cleaned.
 
         Unknown keys are ignored with a warning (a newer client may add some);
-        the fields are cleaned as in clean_report().
+        the fields are cleaned as in clean_report().  ``problems`` collects the
+        fields that had to be fixed, as it does there: a report that arrives
+        through a remote backend is cleaned here, and without this the campaign
+        would count nothing and ``CampaignOutcome.report_issues`` would always be
+        empty for Redis and Dragon.
         """
         known = {f.name for f in fields(cls)}
         extra = sorted(str(k) for k in data if k not in known)
@@ -51,7 +57,16 @@ class WorkflowReport:
         for name in known - {"wf_id", "score"}:
             if name in data:
                 setattr(report, name, data[name])
-        return clean_report(report)
+        found: list[str] = []
+        clean_report(report, found)
+        # A report from a remote backend is cleaned here, on the way in, so the
+        # campaign's own clean_report() would find nothing left to count.  What
+        # was fixed rides along on the report instead; it is not report data and
+        # dataclasses.asdict() leaves it out.
+        report.cleaned_fields = found
+        if problems is not None:
+            problems.extend(found)
+        return report
 
 
 # Metrics AuCaM reads as numbers or names; a wrong type would otherwise reach
