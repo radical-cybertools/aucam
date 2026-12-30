@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import logging
-import numbers
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from .reporter import WorkflowReport
 from .spec import WorkflowConfig
-from .types import CampaignDecision, LaunchRequest, QueueSnapshot, WorkflowResult
+from .types import (
+    CampaignDecision,
+    LaunchRequest,
+    QueueSnapshot,
+    WorkflowResult,
+    _as_finite_float,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,14 +64,17 @@ class CostCancelRule:
     def check(self, wf_id: str, score: float | None, spent: dict[str, float]) -> str | None:
         """Update the workflow's best score; return why to cancel it, or None."""
         best, at_best = self._best.get(wf_id, (None, {}))
-        if isinstance(score, numbers.Real):  # NumPy scalars included
+        # NaN and infinities count as no score: nothing compares better than a NaN
+        # best, so the workflow would be cancelled however well it did afterwards.
+        value = _as_finite_float(score)
+        if value is not None:
             better = (
                 best is None
-                or (self.direction == "maximize" and score > best + self.min_delta)
-                or (self.direction == "minimize" and score < best - self.min_delta)
+                or (self.direction == "maximize" and value > best + self.min_delta)
+                or (self.direction == "minimize" and value < best - self.min_delta)
             )
             if better:
-                self._best[wf_id] = (float(score), dict(spent))
+                self._best[wf_id] = (value, dict(spent))
                 return None
         self._best.setdefault(wf_id, (best, at_best))
         for key, amount in self.max_without_improvement.items():

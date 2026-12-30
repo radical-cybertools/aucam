@@ -176,6 +176,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._finished_n = 0
         self._finished_seen = 0
         self._budget_end_due = False  # ends for its budget after the next cycle
+        self._in_cycle = False  # a policy cycle is running (decide() may take long)
+        self._idle_end_due = False  # idle long enough, but that cycle may launch more
         self._stale_cancels = 0
         self._walltime_cancels = 0
         self._budget_cancels = 0  # runs cancelled for exceeding their own spending limit
@@ -522,7 +524,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             # empty, nothing running, and at least one policy cycle has run (so
             # the controller had a chance to add new requests before we give
             # up).  Requests held by a dependency do not count: only a workflow
-            # that finishes could release them, and none is running.
+            # that finishes could release them, and none is running.  Not while a
+            # policy cycle runs: its decide() may be about to launch something.
             idle_after = self.spec.idle_exit_after()
             if (
                 idle_after is not None
@@ -533,7 +536,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             ):
                 if _idle_since is None:
                     _idle_since = time.monotonic()
-                elif not self._done and time.monotonic() - _idle_since >= idle_after:
+                elif self._done or time.monotonic() - _idle_since < idle_after:
+                    pass
+                elif self._in_cycle:
+                    self._idle_end_due = True  # the end of the cycle wakes this loop
+                else:
                     self._warn_still_held()
                     await self._shutdown(reason="campaign_idle")
                     return
@@ -826,6 +833,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             if self._done:
                 break
             finished = self._finished_n
+            self._in_cycle = True
             try:
                 await self._run_policy_cycle()
             except asyncio.CancelledError:
@@ -839,6 +847,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                     self._cycle_errors,
                     exc_info=self._cycle_errors <= 3,  # traceback for the first few
                 )
+            finally:
+                self._in_cycle = False
+            if self._idle_end_due:
+                self._idle_end_due = False
+                self._slot_event.set()
             # Also after a cycle that failed, or the campaign could never end.
             if finished != self._finished_seen:
                 self._finished_seen = finished
@@ -1182,6 +1195,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             # Its tokens are spent whether or not the decision came back.
             self._collect_usage(self.spec.controller)
         self._last_obs = obs
+        if self._stopping:
+            return  # the campaign ended meanwhile: too late to act on the decision
         self._apply_auto_cancels(result, live_reports, now)
         if self._campaign_limit_hit(now):
             reached = self._declared_goals_met(obs)
@@ -1269,6 +1284,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                     )
                 else:
                     await self._send_pause_or_resume(inst, decision, wfc.pause_timeout_s)
+
+        if self._stopping:
+            # It ended while a signal was sent.  A checkpoint written now could
+            # replace the final one, and the next run would resume this campaign.
+            return
 
         if result.cancel_queued:
             for wf_type, count in result.cancel_queued.items():

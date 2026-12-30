@@ -187,6 +187,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A type with a `budget_floor` keeps running once its cost is learned. When the learned
+  limit was below the floor, every later request was dropped, and the campaign ended with
+  `spending_limit` with most of its budget left. The limit is now raised to the floor, if
+  the budget allows. An amount named in a request is still not raised.
+- A campaign no longer ends as `campaign_idle` while `decide()` or `decide_async()` is still
+  running, which lost what it was about to launch. A policy cycle that finishes after the
+  campaign has ended no longer replaces the final checkpoint, which made the next run resume
+  a finished campaign.
+- With task-level accounting, the finished tasks of a running workflow are counted once. They
+  were counted twice against the campaign's limit with `on_limit="cancel"`, which ended it
+  early, and again after a restart from a checkpoint.
+- A NaN or infinite score counts as no score in `CostCancelRule` and in `mean_score`. After a
+  NaN, the rule cancelled a workflow however much it improved, and `mean_score` stayed NaN.
 - A type whose first workflows were cheap no longer has all later ones cancelled. Their low
   cost became its spending limit, every normal workflow was cancelled at it, and a cancelled
   workflow teaches nothing, so that went on until the budget was used up. After such a cancel

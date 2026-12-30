@@ -53,7 +53,7 @@ Every setting and result field. Classes and methods are in the
 | `resources` | `{}` | The allocation one workflow is given: CPUs / GPUs it may use at once. Also the rate it is charged at, one unit per hour, when it reports nothing |
 | `cost_rate` | `{}` | Replaces that rate, all of it: a dimension you leave out is no longer charged by `resources`. For a node billed as a whole, or a dimension that is not hardware, e.g. `{"cpu_hours": 32.0}`. Charged per hour of run time whatever the allocation, and never learned |
 | `learn` | `True` | `False` keeps `spending_limit` and `resources` fixed |
-| `budget_floor` | `{}` | Drop launches whose limit is below this |
+| `budget_floor` | `{}` | Drop launches whose limit is below this; a learned limit is raised to it |
 | `launch_on_start` | `True` | Queue one request when the campaign starts |
 | `max_running` | `None` | Most workflows of this type at once. `None`: `max_concurrency_per_workflow` |
 | `max_wall_time_s` | `None` | Cancel a workflow that runs longer |
