@@ -185,20 +185,27 @@ belongs, AuCaM ignores it, logs a warning and lists it in
 ## Responding to signals
 
 Check for signals between steps. CANCEL arrives only if the type has a grace
-period (`cancel_grace_s`):
+period (`cancel_grace_s`), PAUSE only with `supports_pause=True`:
 
 === "Python"
 
     ```python
-    if await reporter.poll() == CampaignDecision.CANCEL:
+    signal = await reporter.poll()
+    if signal == CampaignDecision.CANCEL:
         save_state()
         return
+    if signal == CampaignDecision.PAUSE:
+        save_state()
+        if await reporter.wait_for_resume() == CampaignDecision.CANCEL:
+            return
     ```
 
 === "Program"
 
     ```bash
-    [ "$(aucam-report signal)" = CANCEL ] && { save_state; exit 0; }
+    signal=$(aucam-report signal)    # PAUSE, RESUME, CANCEL or nothing
+    [ "$signal" = CANCEL ] && { save_state; exit 0; }
+    [ "$signal" = PAUSE ] && [ "$(aucam-report wait-resume)" = CANCEL ] && exit 0
     ```
 
 Give a grace period only to workflows that check for CANCEL. When the period is

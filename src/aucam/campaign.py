@@ -1247,7 +1247,16 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 frac * 100,
             )
 
-        for wf_id, decision in result.decisions.items():
+        decisions = dict(result.decisions)
+        for wf_id, inst in self._active.items():
+            if inst.cancel_mode is not None:
+                # It is being stopped: a PAUSE or RESUME now would overwrite the
+                # CANCEL it has not read yet.  The decision is moot either way.
+                inst.unsent_signal = None
+                continue
+            if inst.unsent_signal and decisions.get(wf_id) in (None, CampaignDecision.NOOP):
+                decisions[wf_id] = inst.unsent_signal
+        for wf_id, decision in decisions.items():
             inst = self._active.get(wf_id)
             if inst is None or inst.future.done():
                 continue
@@ -1274,6 +1283,24 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 await self._cancel(inst)
                 if not auto:
                     self._policy_cancels += 1
+            elif decision in (CampaignDecision.PAUSE, CampaignDecision.RESUME):
+                if inst.cancel_mode is not None:
+                    # A backend holds one signal per workflow, so this would
+                    # overwrite the CANCEL it has not read yet: the workflow
+                    # would wait for a RESUME that never comes and be killed at
+                    # the end of its grace period, having saved nothing.
+                    logger.info(
+                        f"[WORKFLOW-{wf_id}] {decision.value} ignored — it is being stopped"
+                    )
+                    continue
+                wfc = self._wf_config(inst.workflow_type)
+                if not wfc.supports_pause:
+                    logger.warning(
+                        f"[WORKFLOW-{wf_id}] {decision.value} ignored — "
+                        f"{inst.workflow_type!r} has supports_pause=False"
+                    )
+                else:
+                    await self._send_pause_or_resume(inst, decision, wfc.pause_timeout_s)
 
         if self._stopping:
             # It ended while a signal was sent.  A checkpoint written now could

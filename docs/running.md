@@ -149,6 +149,43 @@ AuCaM then sends CANCEL first, and stops the workflow only if it is still runnin
 after that many seconds. The workflow must
 [check for the signal](workflows.md#responding-to-signals).
 
+## Pausing a workflow
+
+`PAUSE` asks a running workflow to stop taking on new work; `RESUME` tells it to
+carry on. Set `supports_pause=True` on the type, and the workflow must
+[check for the signal](workflows.md#responding-to-signals) — without both, the
+signal is ignored and logged.
+
+**What pausing does not do.** A paused workflow keeps its slot in
+`max_concurrent_workflows` and keeps the resources it was given: AuCaM does not
+reclaim them, because only the workflow knows whether it has really let go of
+them. So a type charged from `resources` x run time goes on being charged at the
+full rate while it is paused, and the campaign gains no room to start anything
+else. **Pausing stops work, not spending.** To free a slot and its budget, cancel
+the workflow and launch another.
+
+**Use it to hold work while something is decided** — while a model is swapped,
+while an operator looks at a result, while a shared filesystem comes back — and
+then resume. For anything where the point is to spend the budget on something
+better, cancel instead.
+
+Two settings decide what happens if the workflow does not answer:
+
+- `pause_timeout_s` cancels a workflow that has not picked the signal up in that
+  many seconds. A workflow only sees a signal between its own steps, so this has
+  to be longer than a step — much longer on a cluster, where a step can run for
+  hours. Set too short, `PAUSE` becomes a cancel. `None`, the default, never
+  cancels for this.
+- `stale_timeout_s` does not apply while a workflow is paused: it has nothing to
+  report, and its clock starts again at `RESUME`.
+
+**A cancel wins.** Once a workflow is being stopped, `PAUSE` and `RESUME` for it
+are ignored, and so is one that an unreachable backend made AuCaM hold back. A
+data backend keeps one signal per workflow, so a pause sent during a grace period
+would overwrite the `CANCEL` the workflow has not read yet: it would wait for a
+resume that never comes, and be stopped at the end of the grace period having
+saved nothing.
+
 ## Checkpoint and restart
 
 Set `CampaignSpec.checkpoint_dir`, and AuCaM saves the campaign after every
@@ -205,5 +242,7 @@ What goes wrong most often, and the fix:
 | The campaign ends with `campaign_idle` too early | Raise `idle_exit_s`, or set it to `None` to never end for this reason |
 | The campaign ends with `spending_limit` right away | Lower the workflows' `spending_limit`, or raise the campaign's: one workflow may not be allowed more than the whole campaign |
 | Every workflow fails and is launched again | See the errors in `CampaignOutcome.failure_examples`, and set `max_consecutive_failures` to stop early |
+| PAUSE has no effect | Set `supports_pause=True`, and call `poll()` in the workflow. A workflow being cancelled ignores it |
+| A paused workflow still costs the same | It keeps its resources, so it is still charged for them. [Pausing stops work, not spending](#pausing-a-workflow) |
 | Cancelling takes as long as `cancel_grace_s` | Check for CANCEL in the workflow, or set its `cancel_grace_s` to 0 |
 | `llm_tokens` stays 0 | Report it from the workflow |
