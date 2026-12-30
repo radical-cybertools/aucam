@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+Upgrading from 0.2.0? See [Migrating from 0.2.0](https://radical-cybertools.github.io/aucam/migration/) for what the
+breaking changes below mean for a campaign, and what to change.
+
 ### Changed
 
 - **Breaking:** a campaign waits for all of its goals. With both `goal_type` /
@@ -245,7 +248,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `WorkflowResult.resource_profile` covers only the workflow's own node when it reports
   `node_id`. It averaged every node of the campaign.
 - IMPRESS campaign: a restart from a checkpoint keeps the designs found so far, which its goal
-  counts, and `--ladder` uses the short polling intervals of a quality run by default.
+  counts, and `--ladder` uses the short polling intervals of a quality run by default. Its
+  sweep script pins `--report-interval-s` to 1.0 s, so that the published table stays
+  comparable: `--ladder` becoming a quality run had silently taken the sweep's interval down
+  to 0.05 s, which changes the controller's view of a run.
 - A type whose first workflows were cheap no longer has all later ones cancelled. Their low
   cost became its spending limit, every normal workflow was cancelled at it, and a cancelled
   workflow teaches nothing, so that went on until the budget was used up. After such a cancel
