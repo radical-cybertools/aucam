@@ -175,6 +175,27 @@ class QualityController(MultiArmController):
         """Designs delivered so far, across every type (not runs that delivered)."""
         return sum(len(v) for v in self._good.values())
 
+    # ── Checkpoint ────────────────────────────────────────────────────────────
+
+    def state(self) -> dict:
+        """Also the designs delivered, with what each cost, and their quality.
+
+        Not `_runs`: a restart runs an interrupted workflow again, under a new id.
+        """
+        return {
+            **super().state(),
+            "good": {t: list(v) for t, v in self._good.items()},
+            "quality": {t: list(v) for t, v in self._quality.items()},
+            "decisions": self._decisions,
+        }
+
+    def restore(self, state) -> None:
+        super().restore(state)
+        if isinstance(state, dict):
+            self._good = self._per_type_lists(state.get("good"))
+            self._quality = self._per_type_lists(state.get("quality"))
+            self._decisions = int(state.get("decisions") or 0)
+
     # ── The decision ──────────────────────────────────────────────────────────
 
     def decide(self, obs: dict) -> PolicyResult:

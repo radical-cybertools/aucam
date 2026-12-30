@@ -126,6 +126,7 @@ def _correlate_events(
 
     node_id must be passed explicitly (from final_metrics["node_id"]) — TaskStarted
     events carry node_id=null so it cannot be derived from the event stream.
+    With it, only that node's samples count; without it, every node's do.
 
     This is an observation only.  A node's percentage does not say how many
     cores a workflow used, so nothing is charged from it.
@@ -153,6 +154,15 @@ def _correlate_events(
     end_t = end_t or (start_t + wall_s)
     window = [ru for ru in resource_updates if start_t <= ru["event_time"] <= end_t]
 
+    if node_id:
+        # Only its own node: averaging in the others would describe the machine,
+        # not the workflow.  Short names, since one side may give the full one.
+        # A sample that names no node is kept: nothing says it is another's.
+        own = str(node_id).split(".")[0]
+        window = [
+            ru for ru in window if not ru.get("node_id") or ru["node_id"].split(".")[0] == own
+        ]
+
     if not window:
         return {}
 
@@ -160,13 +170,10 @@ def _correlate_events(
     mem_vals = [ru.get("memory_percent") or 0.0 for ru in window]
     dur = end_t - start_t
 
-    # Which node(s) did this workflow run on?  Prefer explicit node_id; also
-    # collect any node_id fields present on ResourceUpdate events in the window.
-    wf_nodes: set[str] = {node_id} if node_id else set()
-    for ru in window:
-        nid = ru.get("node_id")
-        if nid:
-            wf_nodes.add(nid)
+    # The nodes these samples come from, else the one the workflow named.
+    wf_nodes = {ru["node_id"] for ru in window if ru.get("node_id")}
+    if not wf_nodes and node_id:
+        wf_nodes = {node_id}
 
     return {
         "start_time": start_t,

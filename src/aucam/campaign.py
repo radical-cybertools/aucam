@@ -8,7 +8,6 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from contextlib import suppress
 from typing import Any
 
 from . import _asyncflow
@@ -1749,26 +1748,19 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 await self._cancel(inst)
 
         if self._active:
-            futs = [inst.future for inst in list(self._active.values())]
-            try:
-                await asyncio.wait_for(
-                    asyncio.gather(*futs, return_exceptions=True),
-                    timeout=timeout,
-                )
-            except TimeoutError:
+            # asyncio.wait() leaves what is still running to _force_cancel(), which
+            # records it as forced; wait_for() would cancel it before that.
+            await asyncio.wait({i.future for i in self._active.values()}, timeout=timeout)
+            pending = [i for i in self._active.values() if not i.future.done()]
+            if pending:
                 # Grace periods longer than shutdown_timeout_s end here.
-                pending = [i for i in self._active.values() if not i.future.done()]
                 for inst in pending:
                     self._force_cancel(inst)
                 logger.warning(
                     f"[CM] {self.name}: {len(pending)} instance(s) did not exit within "
                     f"{timeout}s; cancelled"
                 )
-                with suppress(TimeoutError):
-                    await asyncio.wait_for(
-                        asyncio.gather(*[i.future for i in pending], return_exceptions=True),
-                        timeout=5.0,
-                    )
+                await asyncio.wait({i.future for i in pending}, timeout=5.0)
             # asyncio schedules done-callbacks via call_soon; yield once so they
             # fire before _save_checkpoint() reads the counters they update.
             await asyncio.sleep(0)

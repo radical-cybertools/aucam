@@ -838,7 +838,7 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         type=float,
         default=None,
         help="how often each IMPRESS workflow reports to AuCaM, seconds "
-        "(default 30.0; 1.0 with --multi-arm and 0.05 with --quality-bar, "
+        "(default 30.0; 1.0 with --multi-arm and 0.05 with --quality-bar or --ladder, "
         "so every cycle is seen)",
     )
 
@@ -913,7 +913,7 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         type=float,
         default=None,
         help="seconds between controller decisions (default from campaign.yaml; "
-        "0.1 with --quality-bar, so a run is stopped within a cycle)",
+        "0.1 with --quality-bar or --ladder, so a run is stopped within a cycle)",
     )
     p.add_argument(
         "--cost-cancel",
@@ -1021,7 +1021,8 @@ def main() -> int:
     if args.telemetry_dir:
         gcfg.telemetry.enabled = True
 
-    quality = args.multi_arm and args.quality_bar > 0
+    # Every --ladder arm is a quality run: run() gives it the default bar.
+    quality = args.multi_arm and (args.quality_bar > 0 or args.ladder is not None)
     if args.report_interval_s is None:
         # A quality run is steered per cycle, so it has to be seen per cycle.
         args.report_interval_s = 0.05 if quality else 1.0 if args.multi_arm else 30.0

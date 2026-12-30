@@ -200,6 +200,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   early, and again after a restart from a checkpoint.
 - A NaN or infinite score counts as no score in `CostCancelRule` and in `mean_score`. After a
   NaN, the rule cancelled a workflow however much it improved, and `mean_score` stayed NaN.
+- A scheduling policy whose `select()` returns a request twice no longer launches it twice.
+  One that returns a request it was not given is treated as failed, and the queue's order
+  decides that round; for an unknown workflow type, this used to end the campaign with a
+  `KeyError`.
+- A workflow stopped at `shutdown_timeout_s` during its grace period has `cancel="forced"`,
+  not `"graceful"`.
+- `WorkflowResult.resource_profile` covers only the workflow's own node when it reports
+  `node_id`. It averaged every node of the campaign.
+- IMPRESS campaign: a restart from a checkpoint keeps the designs found so far, which its goal
+  counts, and `--ladder` uses the short polling intervals of a quality run by default.
 - A type whose first workflows were cheap no longer has all later ones cancelled. Their low
   cost became its spending limit, every normal workflow was cancelled at it, and a cancelled
   workflow teaches nothing, so that went on until the budget was used up. After such a cancel
