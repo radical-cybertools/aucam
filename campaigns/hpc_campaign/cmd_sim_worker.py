@@ -54,7 +54,10 @@ def main() -> int:
             break
         # Check for a CM signal before each step; CANCEL (with a grace period):
         # stop here, keeping what was reported.
-        if reporter.poll_signal() == "CANCEL":
+        sig = reporter.poll_signal()
+        if sig == "PAUSE":
+            sig = reporter.wait_for_resume()
+        if sig == "CANCEL":
             break
 
         # Simulate score drift.

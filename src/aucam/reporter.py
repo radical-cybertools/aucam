@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import time
@@ -37,11 +38,17 @@ class WorkflowReport:
     returncode: int | None = None
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any], wf_id: str = "?") -> WorkflowReport:
+    def from_dict(
+        cls, data: Mapping[str, Any], wf_id: str = "?", problems: list[str] | None = None
+    ) -> WorkflowReport:
         """A report from stored data (Redis JSON, Dragon), cleaned.
 
         Unknown keys are ignored with a warning (a newer client may add some);
-        the fields are cleaned as in clean_report().
+        the fields are cleaned as in clean_report().  ``problems`` collects the
+        fields that had to be fixed, as it does there: a report that arrives
+        through a remote backend is cleaned here, and without this the campaign
+        would count nothing and ``CampaignOutcome.report_issues`` would always be
+        empty for Redis and Dragon.
         """
         known = {f.name for f in fields(cls)}
         extra = sorted(str(k) for k in data if k not in known)
@@ -51,7 +58,16 @@ class WorkflowReport:
         for name in known - {"wf_id", "score"}:
             if name in data:
                 setattr(report, name, data[name])
-        return clean_report(report)
+        found: list[str] = []
+        clean_report(report, found)
+        # A report from a remote backend is cleaned here, on the way in, so the
+        # campaign's own clean_report() would find nothing left to count.  What
+        # was fixed rides along on the report instead; it is not report data and
+        # dataclasses.asdict() leaves it out.
+        report.cleaned_fields = found
+        if problems is not None:
+            problems.extend(found)
+        return report
 
 
 # Metrics AuCaM reads as numbers or names; a wrong type would otherwise reach
@@ -214,11 +230,28 @@ class WorkflowReporter(ABC):
         """Non-blocking check for a pending CM signal.
 
         Consumes and returns the signal if one is waiting, or returns None.
-        The workflow should call this at the start of each iteration and act on
-        CampaignDecision.CANCEL by saving what it needs and returning (it then
-        has its type's cancel_grace_s before AuCaM cancels it).
+        The workflow should call this at the start of each iteration and act
+        on CampaignDecision.PAUSE by checkpointing then calling wait_for_resume(),
+        and on CampaignDecision.CANCEL by saving what it needs and returning
+        (it then has its type's cancel_grace_s before AuCaM cancels it).
         """
         ...
+
+    async def wait_for_resume(self) -> CampaignDecision:
+        """Block until the CM sends RESUME or CANCEL; return which one.
+
+        A paused workflow that gets CANCEL should save what it needs and return.
+        Yields to the event loop every 50 ms so the policy cycle can run.
+        Subclasses may override for a backend-native wait (e.g. Redis BLPOP).
+        Only meaningful after poll() returned PAUSE.
+        """
+        from .types import CampaignDecision  # noqa: PLC0415
+
+        while True:
+            sig = await self.poll()
+            if sig in (CampaignDecision.RESUME, CampaignDecision.CANCEL):
+                return sig
+            await asyncio.sleep(0.05)
 
 
 class LocalDictReporter(WorkflowReporter):

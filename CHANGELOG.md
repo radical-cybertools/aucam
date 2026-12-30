@@ -103,18 +103,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
-- **Breaking:** PAUSE and RESUME, with `WorkflowConfig.supports_pause`,
-  `WorkflowConfig.pause_timeout_s`, `WorkflowReporter.wait_for_resume()`,
-  `aucam_client.Reporter.wait_for_resume()`, the `aucam-report wait-resume` command and
-  `CampaignCheckpoint.paused_wf_ids`. A paused workflow kept its concurrency slot and its
-  budget hold, and one charged from `resources` x run time went on being charged at the
-  full rate while it sat idle, so pausing never freed what a reader would expect it to.
-  With `pause_timeout_s` set, a workflow whose step outlasted the timeout was cancelled
-  rather than paused, the opposite of what was asked for. The signal channel holds one
-  signal per workflow, so a PAUSE sent while a cancel's grace period ran overwrote the
-  CANCEL: the workflow never saw it and was killed without the chance to save. Stop a
-  workflow with CANCEL and start a new one instead. A checkpoint written before this
-  release still loads; `paused_wf_ids` is ignored.
 - **Breaking:** `WorkflowConfig.launch_cmd`, `env` and `task_description`. Run a
   program from a block, as a `@flow.executable_task`; see "Running a program" in
   the documentation. The variables that AuCaM set for the program are in
@@ -199,6 +187,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A PAUSE or RESUME is ignored for a workflow that is being cancelled, and one the data
+  backend could not take is dropped rather than retried at it. A backend keeps one signal
+  per workflow, so a pause sent during a grace period overwrote the CANCEL the workflow had
+  not read yet: it waited for a resume that never came and was stopped at the end of the
+  grace period, having saved nothing — exactly what the grace period is for.
+- A campaign ends when its goal can no longer be reached. A type whose every source was
+  set aside was reported as stranded only one level down, so in a chain A -> B -> D with A
+  set aside, D was never named; and a goal on a stranded type did not end the campaign, which
+  ran to its budget achieving nothing. Stranding now follows the whole chain, and a goal on a
+  stranded type ends the campaign as a goal on a quarantined one does.
+- `CampaignOutcome.report_issues` is filled with Redis and Dragon. A report from a remote
+  backend is cleaned as it is read, so the campaign's own cleaning found nothing left to
+  count and the field was always empty there. Each field is counted once per workflow, not
+  once per poll.
+- `aucam-report emit --score -1.2e+02` works. argparse read a negative number in scientific
+  notation as an option, and only `--score=-1.2e+02` got through.
+- `stop()` called before the campaign has started reports `exit_reason="signal"` instead of
+  `"unknown"`.
+- A workflow that reports only `llm_tokens`, or any dimension other than CPU and GPU hours,
+  is logged as an exact figure rather than an estimate from `resources` x run time. The log
+  line only; what is charged was always right.
+- A profiler's first CPU reading no longer counts as 0%. `psutil.cpu_percent()` measures
+  since the previous call and has no baseline on the first one, which dragged a short
+  block's average down.
+- A `StopIteration` from `decide()` is reported as the controller's error. A Future refuses
+  to carry one, so it surfaced as "StopIteration interacts badly with generators" from
+  AuCaM's own plumbing.
 - A workflow asked to stop gracefully has its CANCEL signal cleared from the data backend
   however the run then ended. A graceful cancel that ran out of its grace period, or that
   `shutdown_timeout_s` killed, has `"forced"` written over its mode before the signal is
@@ -246,6 +261,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   an outcome, or lost the other requests of that cycle.
 - A summary that cannot be written no longer costs the campaign its outcome, and
   `get_summary()` may return any keys.
+- With `pause_timeout_s`, a workflow that is paused a second time has the full time to react.
 - A request that waits for a dependency is launched after a restart whose spec no longer has
   that dependency. It waited forever.
 - `CampaignOutcome.model_usage` includes the usage from before a restart.
@@ -271,6 +287,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   order or get the default size. The error is logged and counted in `hook_errors`.
 - `CancelRule` works with a score that is a dict. It raised instead of cancelling, and
   the launches of that cycle were lost.
+- A PAUSE or RESUME that the data backend does not take is sent again in the next
+  policy cycle, unless the controller has decided something else for that workflow. It
+  used to be lost, together with that cycle's launch requests, new types and goals.
+- A paused workflow is no longer cancelled by `stale_timeout_s`, which starts again
+  with RESUME.
 - A workflow that the controller ends with `FINISH` counts as completed also when it
   passes one of its limits in the same policy cycle. It counted as cancelled.
 - A data backend that stops answering is logged as a warning, once a minute, and so is

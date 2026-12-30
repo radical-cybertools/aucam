@@ -2,7 +2,8 @@
 
     aucam-report emit [--score VALUE] [--metric KEY=VALUE]... [--metrics JSON]
                       [--iteration N]
-    aucam-report signal                 # prints CANCEL, or nothing
+    aucam-report signal                 # prints PAUSE, RESUME or CANCEL, or nothing
+    aucam-report wait-resume [--interval SECONDS]
     aucam-report done [--rc N]          # last: finished with exit code N
 
 Values are parsed as JSON when possible (``0.8``, ``true``, ``{"a": 1}``) and
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 
 from . import Reporter, ReporterConfigError
@@ -27,6 +29,19 @@ def _value(text: str):
         return text
 
 
+#: argparse decides whether a lone "-1.2" is a value or an option with its own
+#: pattern, which covers -12 and -1.2 but not -1.2e+02: that is read as an
+#: option and the command fails with "expected one argument".  Ours also accepts
+#: scientific notation, so a score may be written with or without "=".
+_NEGATIVE_NUMBER = re.compile(r"^-\d+$|^-\d*\.\d+$|^-\d*\.?\d+[eE][-+]?\d+$")
+
+
+def _accept_negative_numbers(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Let the parser read a negative number in any notation as a value."""
+    parser._negative_number_matcher = _NEGATIVE_NUMBER  # noqa: SLF001
+    return parser
+
+
 def _metric(text: str) -> tuple[str, object]:
     if "=" not in text:
         raise argparse.ArgumentTypeError(f"expected KEY=VALUE, got {text!r}")
@@ -35,11 +50,13 @@ def _metric(text: str) -> tuple[str, object]:
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="aucam-report", description="Report to AuCaM from a workflow's program."
+    p = _accept_negative_numbers(
+        argparse.ArgumentParser(
+            prog="aucam-report", description="Report to AuCaM from a workflow's program."
+        )
     )
     sub = p.add_subparsers(dest="cmd", required=True)
-    e = sub.add_parser("emit", help="send a report (score and metrics)")
+    e = _accept_negative_numbers(sub.add_parser("emit", help="send a report (score and metrics)"))
     e.add_argument("--score", type=_value, default=None, help="score (JSON or text)")
     e.add_argument(
         "--metric",
@@ -56,7 +73,9 @@ def _parser() -> argparse.ArgumentParser:
         help="metrics as a JSON object (merged with --metric)",
     )
     e.add_argument("--iteration", type=int, default=0)
-    sub.add_parser("signal", help="print a pending CANCEL signal, if any")
+    sub.add_parser("signal", help="print a pending PAUSE/RESUME/CANCEL signal, if any")
+    w = sub.add_parser("wait-resume", help="block until RESUME or CANCEL arrives; print which")
+    w.add_argument("--interval", type=float, default=1.0)
     d = sub.add_parser("done", help="send the final report: finished with exit code --rc")
     d.add_argument("--rc", type=int, default=0)
     return p
@@ -74,10 +93,12 @@ def main(argv: list[str] | None = None) -> int:
             rep.emit(score=args.score, metrics=metrics, iteration=args.iteration)
         elif args.cmd == "done":
             rep.done(args.rc)
-        else:
+        elif args.cmd == "signal":
             sig = rep.poll_signal()
             if sig:
                 print(sig)
+        else:
+            print(rep.wait_for_resume(args.interval))
     except (ReporterConfigError, TypeError) as exc:
         print(f"aucam-report: {exc}", file=sys.stderr)
         return 2

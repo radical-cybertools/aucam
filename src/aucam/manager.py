@@ -176,6 +176,11 @@ class CampaignManager:
                     raise  # run() itself was cancelled: propagate
                 if inst._exit_reason == "signal":
                     logger.info("[CM] %s: stopped by signal", spec.name)
+                elif inst._exit_reason == "unknown":
+                    # stop() landed before the campaign had started enough to
+                    # name a reason of its own: it still stopped by signal.
+                    inst._exit_reason = "signal"
+                    logger.info("[CM] %s: stopped by signal before it started", spec.name)
                 else:
                     logger.info("[CM] %s: signal received while it was ending", spec.name)
             finally:

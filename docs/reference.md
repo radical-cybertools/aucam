@@ -60,6 +60,8 @@ Every setting and result field. Classes and methods are in the
 | `max_start_wait_s` | `None` | Cancel a workflow whose first task has not started in time. Needs telemetry or an early report: without either, AuCaM cannot tell that it started |
 | `stale_timeout_s` | `None` | Cancel a workflow that stops reporting, after its first report. A pause does not count |
 | `cancel_grace_s` | spec's | Seconds to save and exit after CANCEL |
+| `supports_pause` | `False` | The workflow handles PAUSE and RESUME. [Pausing stops work, not spending](running.md#pausing-a-workflow) |
+| `pause_timeout_s` | `None` | Cancel a workflow that does not react to PAUSE in time. Longer than one of its steps, or PAUSE becomes a cancel |
 | `backends` | `[]` | Names of the [backends](workflows.md#choosing-a-backend) its tasks are routed to, checked before the start |
 | `survives_restart` | `False` | Its program may outlive AuCaM: [follow it](running.md#checkpoint-and-restart) after a restart |
 | `on_completion` | `None` | Plain function called with each `WorkflowResult`, for side effects |
@@ -91,9 +93,9 @@ Every setting and result field. Classes and methods are in the
 | `quarantined` | Types [set aside](running.md#when-a-type-is-set-aside), each with the reason |
 | `quarantine_dropped` | Queued requests dropped with them |
 | `uncharged` | Per type, what AuCaM could not charge it for: limited by the campaign, not reported and with no rate |
-| `stranded` | Types that can never run: every source of their dependency was set aside |
+| `stranded` | Types that can never run: every source of their dependency was set aside, or is itself stranded further up the chain |
 | `stop_reasons` | Per type, the [reasons](controller.md#what-the-controller-returns) the controller gave for `CANCEL` and `FINISH`, and how often each |
 | `controller_errors` | How often `decide()` failed or timed out |
-| `report_issues` | Reported values that AuCaM had to ignore |
+| `report_issues` | Reported values that AuCaM had to ignore, counted once per workflow and field |
 | `goals_without_data` | Goal metrics that never had a number, and why |
 | `failure_examples` | The first error of each workflow type |

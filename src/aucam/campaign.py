@@ -130,6 +130,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # field -> how many times.  Shown in the campaign summary so a
         # misreporting workflow is visible without reading the log.
         self._report_issues: dict[str, dict[str, int]] = {}
+        # (wf_id, field) already counted in _report_issues.
+        self._counted_report_issues: set[tuple[str, str]] = set()
         # Goal metric -> why it has no usable value (names the workflow types).
         self._goals_without_data: dict[str, str] = {}
         # Workflow type -> the first failure's error, one line.
@@ -900,6 +902,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             if report is not None and inst is not None:
                 problems: list[str] = []
                 report = clean_report(report, problems)
+                problems.extend(getattr(report, "cleaned_fields", ()))
                 self._note_report_problems(inst, problems)
                 # It reports, so it runs -- since it emitted that report, not
                 # since AuCaM read it: a policy cycle is policy_interval_s
@@ -1244,7 +1247,16 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 frac * 100,
             )
 
-        for wf_id, decision in result.decisions.items():
+        decisions = dict(result.decisions)
+        for wf_id, inst in self._active.items():
+            if inst.cancel_mode is not None:
+                # It is being stopped: a PAUSE or RESUME now would overwrite the
+                # CANCEL it has not read yet.  The decision is moot either way.
+                inst.unsent_signal = None
+                continue
+            if inst.unsent_signal and decisions.get(wf_id) in (None, CampaignDecision.NOOP):
+                decisions[wf_id] = inst.unsent_signal
+        for wf_id, decision in decisions.items():
             inst = self._active.get(wf_id)
             if inst is None or inst.future.done():
                 continue
@@ -1271,6 +1283,24 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 await self._cancel(inst)
                 if not auto:
                     self._policy_cancels += 1
+            elif decision in (CampaignDecision.PAUSE, CampaignDecision.RESUME):
+                if inst.cancel_mode is not None:
+                    # A backend holds one signal per workflow, so this would
+                    # overwrite the CANCEL it has not read yet: the workflow
+                    # would wait for a RESUME that never comes and be killed at
+                    # the end of its grace period, having saved nothing.
+                    logger.info(
+                        f"[WORKFLOW-{wf_id}] {decision.value} ignored — it is being stopped"
+                    )
+                    continue
+                wfc = self._wf_config(inst.workflow_type)
+                if not wfc.supports_pause:
+                    logger.warning(
+                        f"[WORKFLOW-{wf_id}] {decision.value} ignored — "
+                        f"{inst.workflow_type!r} has supports_pause=False"
+                    )
+                else:
+                    await self._send_pause_or_resume(inst, decision, wfc.pause_timeout_s)
 
         if self._stopping:
             # It ended while a signal was sent.  A checkpoint written now could
@@ -1537,11 +1567,19 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     GOAL_DATA_PATIENCE = 3
 
     def _note_report_problems(self, inst: _WorkflowInstance, problems: list[str]) -> None:
-        """Count fields AuCaM had to fix in a report, by workflow type."""
+        """Count fields AuCaM had to fix in a report, by workflow type.
+
+        Once per workflow and field: a remote backend builds the report afresh
+        on every poll, so the same bad value would otherwise be counted again
+        every policy cycle.
+        """
         if not problems:
             return
         per_type = self._report_issues.setdefault(inst.workflow_type, {})
         for field_name in problems:
+            if (inst.wf_id, field_name) in self._counted_report_issues:
+                continue
+            self._counted_report_issues.add((inst.wf_id, field_name))
             per_type[field_name] = per_type.get(field_name, 0) + 1
 
     def _goal_data_diagnosis(self, goal: Goal, obs: dict) -> str:

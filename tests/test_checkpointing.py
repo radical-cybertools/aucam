@@ -94,6 +94,7 @@ def test_checkpoint_json_roundtrip() -> None:
                 resources={"cpus": 2, "gpus": 4},
             )
         ],
+        paused_wf_ids=["test_camp.worker_a.abc123"],
         spent={"gpu_hours": 0.042},
         instances_run=3,
         completed=2,
@@ -114,6 +115,7 @@ def test_checkpoint_json_roundtrip() -> None:
     assert restored.queue[0].context == {"key": "val"}
     assert len(restored.active) == 1
     assert restored.active[0].resources == {"cpus": 2, "gpus": 4}
+    assert restored.paused_wf_ids == ["test_camp.worker_a.abc123"]
     assert restored.spent == {"gpu_hours": 0.042}
     assert restored.policy_cycles == 7
     assert restored.walltime_cancels == 1
@@ -367,22 +369,3 @@ def test_an_older_checkpoint_never_replaces_a_newer_one(tmp_path):
     inst._write_ckpt(2, path, newer)  # the final checkpoint
     inst._write_ckpt(1, path, older)  # a late cycle checkpoint
     assert read_checkpoint(path).policy_cycles == 9
-
-
-def test_a_checkpoint_from_before_pause_was_removed_still_loads() -> None:
-    """0.2.0 wrote paused_wf_ids; 0.3.0 has no such field.
-
-    An old checkpoint must still restore, with the unknown key dropped rather
-    than raising, or a campaign could not be resumed across the upgrade.
-    """
-    old = {
-        "campaign_name": "test_camp",
-        "paused_wf_ids": ["test_camp.worker_a.abc123"],
-        "spent": {"gpu_hours": 0.042},
-        "policy_cycles": 7,
-    }
-    restored = _from_json(old)
-    assert restored.campaign_name == "test_camp"
-    assert restored.spent == {"gpu_hours": 0.042}
-    assert restored.policy_cycles == 7
-    assert not hasattr(restored, "paused_wf_ids")
