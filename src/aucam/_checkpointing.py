@@ -50,6 +50,12 @@ class CheckpointMixin:
         active_records = [
             self._active_record(inst, now) for inst in self._active.values()
         ] + self._awaiting_resume
+        # A restart charges an active workflow's spent_so_far, so what its
+        # finished tasks were charged moves out of ``spent``: it counts once.
+        spent = self._allocator.spent(self.name)
+        for wf_id in self._active:
+            for key, amount in self._task_usage.get(wf_id, {}).items():
+                spent[key] = max(0.0, spent.get(key, 0.0) - amount)
         return CampaignCheckpoint(
             campaign_name=self.name,
             queue=queue_records,
@@ -59,7 +65,7 @@ class CheckpointMixin:
             dep_satisfied=list(self._dep_satisfied),
             dep_triggered=[list(k) for k in self._dep_triggered],
             dep_pending=[_request_record(r) for reqs in self._dep_pending.values() for r in reqs],
-            spent=self._allocator.spent(self.name),
+            spent=spent,
             instances_run=self._instances_run,
             completed=self._completed,
             cancelled=self._cancelled,
@@ -91,6 +97,10 @@ class CheckpointMixin:
 
     def _active_record(self, inst: _WorkflowInstance, now: float) -> ActiveWorkflowRecord:
         """A running workflow as a checkpoint record."""
+        so_far = self._spent_so_far(inst, now, self._spend_keys(inst))
+        # No less than its tasks were charged, if it reports less than that.
+        for key, amount in self._task_usage.get(inst.wf_id, {}).items():
+            so_far[key] = max(so_far.get(key, 0.0), amount)
         return ActiveWorkflowRecord(
             wf_id=inst.wf_id,
             workflow_type=inst.workflow_type,
@@ -98,7 +108,7 @@ class CheckpointMixin:
             request=_request_record(inst.request),
             spending_limit=dict(inst.spending_limit),
             resources=dict(inst.resources),
-            spent_so_far=self._spent_so_far(inst, now, self._spend_keys(inst)),
+            spent_so_far=so_far,
         )
 
     def _keep_interrupted(self, ckpt: CampaignCheckpoint) -> None:

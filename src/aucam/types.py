@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import numbers
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -298,3 +300,20 @@ class CampaignOutcome:
     # Why the controller stopped workflows (PolicyResult.reasons, for CANCEL and
     # FINISH): workflow type -> reason -> how many.
     stop_reasons: dict[str, dict[str, int]] = field(default_factory=dict)
+
+
+def _as_finite_float(value: Any) -> float | None:
+    """`value` as a finite float, or None if it cannot be one.
+
+    An int can be too large to convert to a float, and `math.isfinite` raises
+    OverflowError on such an int rather than returning False, so the
+    conversion is guarded instead of tested.  Any real number counts, NumPy
+    scalars included: np.float32 is not a float, unlike np.float64.
+    """
+    if not isinstance(value, numbers.Real):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return number if math.isfinite(number) else None

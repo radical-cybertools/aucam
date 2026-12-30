@@ -175,8 +175,10 @@ class CancelMixin:
             return False
         used = dict(self._allocator.spent(self.name))
         for inst in self._active.values():
+            # Its finished tasks are in ``spent`` already (task-level accounting).
+            charged = self._task_usage.get(inst.wf_id, {})
             for k, v in self._spent_so_far(inst, now, limits).items():
-                used[k] = used.get(k, 0.0) + v
+                used[k] = used.get(k, 0.0) + max(0.0, v - charged.get(k, 0.0))
         for key, limit in limits.items():
             if used.get(key, 0.0) > limit + 1e-12:
                 logger.info(

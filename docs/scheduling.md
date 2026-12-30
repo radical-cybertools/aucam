@@ -149,7 +149,8 @@ ADR policy does with its `value` factors, or replace these steps with its own
 `learn=False` on a type skips steps 2 and 3. A request whose amount does not fit
 what is left waits while other workflows run, and is dropped once nothing else
 runs; AuCaM never shrinks an amount to make it fit. Set `budget_floor` on a type
-to drop launches too small to do useful work.
+to drop launches too small to do useful work. When the type has learned that it
+costs less than its floor, its runs get the floor.
 
 ## AI policies
 

@@ -7,12 +7,12 @@ methods use the instance state that _CampaignInstance.__init__ sets up.
 from __future__ import annotations
 
 import json
-import numbers
 from collections.abc import Iterable
 from typing import Any
 
 from . import _asyncflow
 from ._campaign_support import (
+    _as_finite_float,
     _correlate_events,
     _reported_amount,
     _WorkflowInstance,
@@ -392,8 +392,10 @@ class AccountingMixin:
         for k, v in (spent or {}).items():
             if k != "wall_hours":
                 t["spent"][k] = t["spent"].get(k, 0.0) + float(v)
-        if rc == 0 and isinstance(result.final_score, numbers.Real):
-            t["score_sum"] += float(result.final_score)
+        # One NaN in the sum would make the type's mean score NaN for good.
+        score = _as_finite_float(result.final_score)
+        if rc == 0 and score is not None:
+            t["score_sum"] += score
             t["score_n"] += 1
 
     def _spend_keys(self, inst: _WorkflowInstance) -> set[str]:

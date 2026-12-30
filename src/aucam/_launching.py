@@ -264,6 +264,17 @@ class LaunchMixin:
             **self._usable_limit(default.spending_limit if default else {}),
             **named_limit,
         }
+        # What a type has learned can be below its budget_floor, because its runs
+        # cost less than the floor says a run needs.  The floor then sets the
+        # limit: dropped, the type could never run again.  An amount the request
+        # names is the controller's own, and is not raised.
+        for key, floor in wfc.budget_floor.items():
+            if key not in learned or key in ctx.requested.spending_limit:
+                continue
+            if spending_limit.get(key, 0.0) < floor:
+                if key in ctx.remaining and floor > ctx.remaining[key] + 1e-12:
+                    return None
+                spending_limit[key] = float(floor)
         return Allocation(spending_limit=spending_limit, resources=resources)
 
     def _read_allocation(
