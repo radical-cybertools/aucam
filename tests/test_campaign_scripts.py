@@ -256,3 +256,52 @@ def test_the_sweep_pins_the_report_interval_the_numbers_were_measured_at() -> No
     script = (CAMPAIGNS / "impress_campaign" / "run_experiments.sh").read_text()
     assert "--report-interval-s" in script
     assert 'REPORT_INTERVAL="${REPORT_INTERVAL:-1.0}"' in script
+
+
+# ── The HPC campaign's sim throttle ──────────────────────────────────────────
+
+
+def _sim_ctx(running: dict[str, int], history: list[WorkflowResult]) -> SchedulingContext:
+    return SchedulingContext(running, 8, 8, None, history, 0, "c")
+
+
+def _cancelled_sims(n: int = 8) -> list[WorkflowResult]:
+    """Enough cancelled sims to put the throttle over its rate threshold."""
+    return [_result("sim_worker", rc=-1) for _ in range(n)]
+
+
+def test_the_sim_throttle_starts_one_sim_when_none_is_running() -> None:
+    """The cap is 1, and nothing running is exactly when it has to hold."""
+    rule = _load("hpc_campaign", "scheduler")._adr_rule
+    sims = [LaunchRequest.make("sim_worker"), LaunchRequest.make("sim_worker_b")]
+    others = [LaunchRequest.make("analysis_worker")]
+    picked = rule(sims + others, _sim_ctx({}, _cancelled_sims()))
+    assert picked is not None, "the throttle deferred to the bandit, which may pick several"
+    assert [r.workflow_type for r in picked].count("sim_worker") <= 1
+    assert sum(1 for r in picked if r.workflow_type.startswith("sim_worker")) == 1
+    assert others[0] in picked, "non-sims are not held back"
+
+
+def test_the_sim_throttle_holds_every_sim_while_one_runs() -> None:
+    rule = _load("hpc_campaign", "scheduler")._adr_rule
+    sims = [LaunchRequest.make("sim_worker")]
+    others = [LaunchRequest.make("analysis_worker")]
+    picked = rule(sims + others, _sim_ctx({"sim_worker": 1}, _cancelled_sims()))
+    assert picked == others
+
+
+def test_the_sim_throttle_defers_while_the_sims_are_healthy() -> None:
+    rule = _load("hpc_campaign", "scheduler")._adr_rule
+    sims = [LaunchRequest.make("sim_worker")]
+    healthy = [_result("sim_worker") for _ in range(8)]
+    assert rule(sims, _sim_ctx({}, healthy)) is None
+
+
+# ── The command-line sim worker's spending look-ahead ───────────────────────
+
+
+def test_the_cmd_sim_worker_counts_its_cpus_in_the_look_ahead() -> None:
+    """A step costs its wall time x the CPUs held, as workflows.py charges it."""
+    source = (CAMPAIGNS / "hpc_campaign" / "cmd_sim_worker.py").read_text()
+    assert "cpus * sleep_s / 3600.0 > limit" in source
+    assert "spent() + sleep_s / 3600.0" not in source, "the CPU count is missing again"

@@ -24,6 +24,23 @@ PY="${PYTHON:-python}"
 mkdir -p results logs
 
 REPEATS="${REPEATS:-5}"
+
+# Whether to redraw the figures. The committed ones come from the full sweep the
+# README describes, and a spot check of one or two repeats would replace them
+# with
+# something no text refers to. "auto" draws only for a sweep of at least
+# FIGURES_MIN_REPEATS; FIGURES=1 always draws, FIGURES=0 never does.
+FIGURES="${FIGURES:-auto}"
+FIGURES_MIN_REPEATS="${FIGURES_MIN_REPEATS:-3}"
+
+draw_figures() {  # 0 (true) when the figures should be redrawn
+    case "$FIGURES" in
+        1) return 0 ;;
+        0) return 1 ;;
+    esac
+    [ "$REPEATS" -ge "$FIGURES_MIN_REPEATS" ]
+}
+
 CPUS="${CPUS:-8}"
 ARMS="${ARMS:-split pool flood steer rank0 rank full}"
 
@@ -83,5 +100,9 @@ case " $CPUS " in
 esac
 
 "$PY" summarize.py results
-"$PY" plot_results.py results --out figures --cpus "$FIGURE_CPUS" \
-    || echo "plot_results.py failed (pip install matplotlib?)"
+if draw_figures; then
+    "$PY" plot_results.py results --out figures --cpus "$FIGURE_CPUS" \
+        || echo "plot_results.py failed (pip install matplotlib?)"
+else
+    echo "figures not redrawn ($REPEATS repeat(s); FIGURES=1 to force)"
+fi

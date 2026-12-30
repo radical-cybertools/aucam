@@ -212,7 +212,11 @@ python plot_results.py                                        # redraw only
 ```
 
 `ARMS="cancel both_cancel"` runs a subset; add `KEEP_RESULTS=1` to append to an
-existing sweep. The results above are at `POLICY_INTERVAL=0.05`; without it the
+existing sweep.
+The figures are redrawn only for a sweep of at least three repeats, so a short
+spot check leaves the committed ones alone. `FIGURES=1` draws anyway, `FIGURES=0`
+never does.
+ The results above are at `POLICY_INTERVAL=0.05`; without it the
 sweep polls every 0.2 s, which gives the other column of the comparison. The
 sweep prints its configuration first — check `mock spread 6` and `policy every
 0.05 s`, and that no arm warns `issued ZERO FINISH/CANCEL

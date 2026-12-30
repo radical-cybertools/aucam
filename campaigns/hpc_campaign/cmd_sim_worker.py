@@ -50,7 +50,10 @@ def main() -> int:
     score = 0.5
     for step in range(n_iters):
         # Stay within the spending limit: stop before a step that would pass it.
-        if respect and spent() + sleep_s / 3600.0 > limit:
+        # A step costs its wall time x the CPUs held, as spent() charges it and as
+        # workflows.py does; without the CPUs it was under-counted by that factor
+        # and the worker overshot its limit.
+        if respect and spent() + cpus * sleep_s / 3600.0 > limit:
             break
         # Check for a CM signal before each step; CANCEL (with a grace period):
         # stop here, keeping what was reported.

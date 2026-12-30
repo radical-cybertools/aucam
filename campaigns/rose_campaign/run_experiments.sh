@@ -27,6 +27,23 @@ mkdir -p results logs figures summaries
 
 REPEATS="${REPEATS:-5}"
 
+# Whether to redraw the figures. The committed ones come from the full sweep the
+# README describes, and a spot check of one or two repeats would replace them
+# with
+# something no text refers to. "auto" draws only for a sweep of at least
+# FIGURES_MIN_REPEATS; FIGURES=1 always draws, FIGURES=0 never does.
+FIGURES="${FIGURES:-auto}"
+FIGURES_MIN_REPEATS="${FIGURES_MIN_REPEATS:-3}"
+
+draw_figures() {  # 0 (true) when the figures should be redrawn
+    case "$FIGURES" in
+        1) return 0 ;;
+        0) return 1 ;;
+    esac
+    [ "$REPEATS" -ge "$FIGURES_MIN_REPEATS" ]
+}
+
+
 # Archive any previous sweep first: results are averaged by filename, so a
 # run left over from older settings would quietly change the result.
 # KEEP_RESULTS=1 adds repeats to the existing sweep instead.
@@ -62,4 +79,8 @@ for i in $(seq 1 "$REPEATS"); do
     done
 done
 
-python plot_results.py
+if draw_figures; then
+    python plot_results.py
+else
+    echo "figures not redrawn ($REPEATS repeat(s); FIGURES=1 to force)"
+fi
