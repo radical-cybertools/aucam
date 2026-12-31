@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -305,3 +308,65 @@ def test_the_cmd_sim_worker_counts_its_cpus_in_the_look_ahead() -> None:
     source = (CAMPAIGNS / "hpc_campaign" / "cmd_sim_worker.py").read_text()
     assert "cpus * sleep_s / 3600.0 > limit" in source
     assert "spent() + sleep_s / 3600.0" not in source, "the CPU count is missing again"
+
+
+# ── The sweeps redraw their figures only from a full set of results ──────────
+
+SWEEPS = {
+    "rose": ("campaign-both", "{arm}-r{i}.json"),
+    "impress": ("both", "{arm}-r{i}.json"),
+    "impeccable": ("rank0", "{arm}-c8-s{i}.json"),
+}
+
+
+def _sweep(tmp_path, name: str, have: dict[str, int], **env) -> str:
+    """Run a sweep script with a stub Python that runs nothing and says when it plots."""
+    folder = tmp_path / name
+    (folder / "results").mkdir(parents=True)
+    shutil.copy(CAMPAIGNS / f"{name}_campaign" / "run_experiments.sh", folder)
+    for arm, n in have.items():
+        for i in range(1, n + 1):
+            (folder / "results" / SWEEPS[name][1].format(arm=arm, i=i)).write_text("{}")
+    stub = tmp_path / "python"
+    stub.write_text('#!/bin/sh\ncase "$1" in plot_results.py) echo PLOTTED ;; esac\n')
+    stub.chmod(0o755)
+    done = subprocess.run(
+        ["bash", str(folder / "run_experiments.sh")],
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "IMPECCABLE_DIR": str(tmp_path),
+            "KEEP_RESULTS": "1",
+            "REPEATS": "1",
+            **env,
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    return done.stdout + done.stderr
+
+
+def _figure_arms(name: str) -> list[str]:
+    script = (CAMPAIGNS / f"{name}_campaign" / "run_experiments.sh").read_text()
+    line = next(x for x in script.splitlines() if x.startswith("FIGURE_ARMS="))
+    return line.split('"')[1].split()
+
+
+@pytest.mark.parametrize("name", SWEEPS)
+def test_a_repeat_added_to_a_full_sweep_redraws(tmp_path, name) -> None:
+    assert "PLOTTED" in _sweep(tmp_path, name, dict.fromkeys(_figure_arms(name), 3))
+
+
+@pytest.mark.parametrize("name", SWEEPS)
+def test_a_sweep_of_one_arm_does_not_redraw(tmp_path, name) -> None:
+    arm = SWEEPS[name][0]
+    out = _sweep(tmp_path, name, {arm: 5}, REPEATS="5", ARMS=arm)
+    assert "PLOTTED" not in out
+    assert "figures not redrawn" in out
+
+
+@pytest.mark.parametrize("name", SWEEPS)
+def test_figures_can_be_forced_and_refused(tmp_path, name) -> None:
+    assert "PLOTTED" in _sweep(tmp_path / "a", name, {}, FIGURES="1")
+    full = dict.fromkeys(_figure_arms(name), 3)
+    assert "PLOTTED" not in _sweep(tmp_path / "b", name, full, FIGURES="0")

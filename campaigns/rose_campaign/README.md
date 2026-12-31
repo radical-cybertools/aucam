@@ -289,9 +289,9 @@ python summarize_results.py       # the numbers above
 python plot_results.py            # redraw without re-running
 ```
 
-The figures are redrawn only for a sweep of at least three repeats, so a short
-spot check leaves the committed ones alone. `FIGURES=1` draws anyway, `FIGURES=0`
-never does.
+The figures are redrawn only when `results/` holds at least three runs of every arm
+they show, so a spot check, or a sweep of some arms, leaves the committed ones alone.
+`FIGURES=1` draws anyway, `FIGURES=0` never does.
 
 One arm on its own: `python run_rose_baseline.py --seed 1`, or
 `python run_campaign.py --policy both --seed 1` (or `controller`, `bandit`).

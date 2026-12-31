@@ -27,22 +27,29 @@ mkdir -p results logs figures summaries
 
 REPEATS="${REPEATS:-5}"
 
-# Whether to redraw the figures. The committed ones come from the full sweep the
-# README describes, and a spot check of one or two repeats would replace them
-# with
-# something no text refers to. "auto" draws only for a sweep of at least
-# FIGURES_MIN_REPEATS; FIGURES=1 always draws, FIGURES=0 never does.
+# Whether to redraw the figures.  The committed ones come from the full sweep
+# the README describes, and a spot check would replace them with something no
+# text refers to.  "auto" draws only when results/ holds at least
+# FIGURES_MIN_REPEATS runs of every arm the figure shows, whichever sweep they
+# came from; FIGURES=1 always draws, FIGURES=0 never does.
 FIGURES="${FIGURES:-auto}"
 FIGURES_MIN_REPEATS="${FIGURES_MIN_REPEATS:-3}"
+FIGURE_ARMS="rose campaign-controller campaign-bandit campaign-both"
 
-draw_figures() {  # 0 (true) when the figures should be redrawn
+draw_figures() {  # 0 (true) when the figures should be redrawn; says why not
+    local arm n short=""
     case "$FIGURES" in
         1) return 0 ;;
-        0) return 1 ;;
+        0) echo "figures not redrawn (FIGURES=0)"; return 1 ;;
     esac
-    [ "$REPEATS" -ge "$FIGURES_MIN_REPEATS" ]
+    for arm in $FIGURE_ARMS; do
+        n="$(compgen -G "results/$arm-r*.json" | wc -l)"
+        [ "$n" -ge "$FIGURES_MIN_REPEATS" ] || short="$short $arm:$((n))"
+    done
+    [ -z "$short" ] && return 0
+    echo "figures not redrawn: fewer than $FIGURES_MIN_REPEATS runs of$short (FIGURES=1 to force)"
+    return 1
 }
-
 
 # Archive any previous sweep first: results are averaged by filename, so a
 # run left over from older settings would quietly change the result.
@@ -81,6 +88,4 @@ done
 
 if draw_figures; then
     python plot_results.py
-else
-    echo "figures not redrawn ($REPEATS repeat(s); FIGURES=1 to force)"
 fi

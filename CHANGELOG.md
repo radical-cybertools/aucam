@@ -240,6 +240,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   One that returns a request it was not given is treated as failed, and the queue's order
   decides that round; for an unknown workflow type, this used to end the campaign with a
   `KeyError`.
+- HPC campaign: the throttle starts one simulation at a time while most are being cancelled.
+  With none running it left the round to the bandit, which filled every free slot. And
+  `cmd_sim_worker` counts all of its CPUs when it checks whether the next step fits its
+  spending limit.
+- The ROSE, IMPRESS and IMPECCABLE sweep scripts redraw their figures only when `results/`
+  holds at least three runs of every arm shown, so a spot check no longer replaces the
+  published ones. `FIGURES=1` draws anyway, `FIGURES=0` never does.
 - A workflow stopped at `shutdown_timeout_s` during its grace period has `cancel="forced"`,
   not `"graceful"`.
 - `WorkflowResult.resource_profile` covers only the workflow's own node when it reports
