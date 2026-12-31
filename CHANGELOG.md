@@ -245,6 +245,14 @@ breaking changes below mean for a campaign, and what to change.
   `KeyError`.
 - A workflow stopped at `shutdown_timeout_s` during its grace period has `cancel="forced"`,
   not `"graceful"`.
+- ROSE campaign: a target's cpus are split between its learners by giving each the minimum
+  first and the rest by rank, so the best-ranked learner always gets the most. The cost of the
+  minimums used to come off the best-ranked learner alone, which with enough learners dropped
+  it below its neighbour. Every split changes a little, so the campaign's published table
+  needs a fresh sweep.
+- IMPECCABLE campaign: a `pose_decay` of 1 or more, or a `pose_refine` of 0 or less, is
+  refused instead of looping for ever with no error. Both come from the mini-app's workload
+  file, which an override can change.
 - `LocalDictBackend.delete_report` clears the workflow's signal too, as the Redis and Dragon
   backends always have. A signal left behind for a workflow that has gone was read by whatever
   was given its id next.
