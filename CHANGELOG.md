@@ -245,6 +245,9 @@ breaking changes below mean for a campaign, and what to change.
   `KeyError`.
 - A workflow stopped at `shutdown_timeout_s` during its grace period has `cancel="forced"`,
   not `"graceful"`.
+- `LocalDictBackend.delete_report` clears the workflow's signal too, as the Redis and Dragon
+  backends always have. A signal left behind for a workflow that has gone was read by whatever
+  was given its id next.
 - The CANCEL left for a program that survives a restart is no longer erased by the clearing of
   its own stale signal. Both were separate background writes, so whichever finished last won;
   the clear is now part of the same write, before the CANCEL. A campaign only lost the CANCEL
