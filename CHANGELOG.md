@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+Upgrading from 0.2.0? See [Migrating from 0.2.0](https://radical-cybertools.github.io/aucam/migration/) for what the
+breaking changes below mean for a campaign, and what to change.
+
 ### Changed
 
 - **Breaking:** a campaign waits for all of its goals. With both `goal_type` /
@@ -249,10 +252,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   published ones. `FIGURES=1` draws anyway, `FIGURES=0` never does.
 - A workflow stopped at `shutdown_timeout_s` during its grace period has `cancel="forced"`,
   not `"graceful"`.
+- ROSE campaign: a target's cpus are split between its learners by giving each the minimum
+  first and the rest by rank, so the best-ranked learner always gets the most. The cost of the
+  minimums used to come off the best-ranked learner alone, which with enough learners dropped
+  it below its neighbour. Every split changes a little, so the campaign's published table
+  needs a fresh sweep.
+- IMPECCABLE campaign: a `pose_decay` of 1 or more, or a `pose_refine` of 0 or less, is
+  refused instead of looping for ever with no error. Both come from the mini-app's workload
+  file, which an override can change.
+- `LocalDictBackend.delete_report` clears the workflow's signal too, as the Redis and Dragon
+  backends always have. A signal left behind for a workflow that has gone was read by whatever
+  was given its id next.
+- The CANCEL left for a program that survives a restart is no longer erased by the clearing of
+  its own stale signal. Both were separate background writes, so whichever finished last won;
+  the clear is now part of the same write, before the CANCEL. A campaign only lost the CANCEL
+  when the clear outlasted the other two writes, so a slower backend made it likelier.
 - `WorkflowResult.resource_profile` covers only the workflow's own node when it reports
   `node_id`. It averaged every node of the campaign.
 - IMPRESS campaign: a restart from a checkpoint keeps the designs found so far, which its goal
-  counts, and `--ladder` uses the short polling intervals of a quality run by default.
+  counts, and `--ladder` uses the short polling intervals of a quality run by default. Its
+  sweep script pins `--report-interval-s` to 1.0 s, so that the published table stays
+  comparable: `--ladder` becoming a quality run had silently taken the sweep's interval down
+  to 0.05 s, which changes the controller's view of a run.
 - A type whose first workflows were cheap no longer has all later ones cancelled. Their low
   cost became its spending limit, every normal workflow was cancelled at it, and a cancelled
   workflow teaches nothing, so that went on until the budget was used up. After such a cancel

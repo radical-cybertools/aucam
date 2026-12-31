@@ -116,6 +116,7 @@ nav:
   - Reference:
       - Configuration: reference.md
       - API: api/
+  - Migrating from 0.2.0: migration.md
   - Contributing: contributing.md
   - Changelog: changelog.md
 

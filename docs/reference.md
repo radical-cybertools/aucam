@@ -78,7 +78,7 @@ Every setting and result field. Classes and methods are in the
 | `over_budget` | Cancelled for spending past its own limit |
 | `cancel` | `"graceful"`, `"forced"`, or `None` if not cancelled |
 | `finished`, `reason` | Ended by the controller with `FINISH`, and the reason given for `FINISH` or `CANCEL` |
-| `resource_profile` | Measured CPU and memory use, when available |
+| `resource_profile` | Measured CPU and memory use on the node the workflow ran on, when available |
 
 ## CampaignOutcome
 

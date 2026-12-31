@@ -145,7 +145,11 @@ class LocalDictBackend:
         return self._store.get(wf_id)
 
     async def delete_report(self, wf_id: str) -> None:
+        # The signal goes with it, as on the HPC backends: delete_report
+        # retires the workflow, and a signal left for one that has gone is
+        # read by whatever is given its id next.
         self._store.pop(wf_id, None)
+        self._signals.pop(wf_id, None)
 
 
 # ---------------------------------------------------------------------------

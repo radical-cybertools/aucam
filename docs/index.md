@@ -41,3 +41,4 @@ its tasks on the allocation.
 - [Installation](installation.md) and [Quick start](quickstart.md)
 - [Concepts](concepts.md) — how the parts fit together, and why
 - [Science campaigns](campaigns.md) — what AuCaM adds in three examples
+- [Migrating from 0.2.0](migration.md) — if you have a campaign on the previous release
