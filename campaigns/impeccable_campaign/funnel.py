@@ -169,8 +169,22 @@ class Funnel:
     @property
     def fg_bias(self) -> float:
         """The pose bias an S3-FG set still carries once S2 has stopped: S2
-        stops at the first round that leaves <= ``pose_refine``."""
+        stops at the first round that leaves <= ``pose_refine``.
+
+        The loop below needs a decay that shrinks the bias towards a positive
+        floor, so both values are checked rather than left to hang: a
+        ``pose_decay`` of 1 or more, or a ``pose_refine`` of 0 or less, would
+        never reach the floor and the campaign would stop with no error at
+        all.  Both come from the mini-app's workload file, which this campaign
+        does not own, so an override is all it takes.
+        """
         c, b = self.cfg, self.cfg.pose_bias
+        if not 0.0 < c.pose_decay < 1.0 or c.pose_refine <= 0.0:
+            raise ValueError(
+                "the pose refinement would never finish: pose_decay must be above 0 and "
+                f"below 1 and pose_refine above 0, got pose_decay={c.pose_decay!r} and "
+                f"pose_refine={c.pose_refine!r}"
+            )
         while b * c.pose_decay > c.pose_refine:
             b *= c.pose_decay
         return b * c.pose_decay

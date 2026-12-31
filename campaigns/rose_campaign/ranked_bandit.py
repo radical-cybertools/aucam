@@ -12,10 +12,10 @@ adds the size, in ``size()``, when a slice is about to launch:
   (``context["rank_among"]``, ``context["share"]``);
 * the policy ranks those learners by their UCB — the mean reward of their
   slices plus an exploration bonus, counted among that target's slices — and
-  gives each ``weights[rank]`` of the share (normalised over the learners in
-  the round), so the best gets most and the others keep a little.  The
-  ranks do not change within a round (rewards arrive between rounds), so
-  the parts add up to the share;
+  gives each ``min_cpus``, then splits what is left by ``weights[rank]``
+  (normalised over the learners in the round), so the best gets most and the
+  others keep a little.  The ranks do not change within a round (rewards
+  arrive between rounds), so the parts add up to the share;
 * until every learner in the round has a reward, all get equal parts;
 * the slice's spending limit is scaled with its cpus.
 
@@ -67,22 +67,27 @@ class RankedBanditPolicy(BanditSchedulingPolicy):
         w += [self.weights[-1]] * (len(ranked) - len(w))
         return dict(zip(ranked, w, strict=True))
 
-    def fraction(self, arm: str, group: list[str]) -> float:
-        """The part of its target's share `arm` gets: its rank's weight."""
-        ranked = sorted(group, key=lambda g: (-self.rank_ucb(g, group), group.index(g)))
-        w = self._weights(ranked)
-        return w[arm] / sum(w.values())
-
     def parts(self, group: list[str], share: float) -> dict[str, float]:
         """Cpus for each learner in `group`, adding up to at most `share`:
-        its rank's part, at least ``min_cpus``, rounded down to 0.01 cpu;
-        what the minimum adds comes off the best-ranked learner's part."""
+        ``min_cpus`` each, then what is left by its rank's weight, rounded
+        down to 0.01 cpu.
+
+        The minimum comes first so that the order holds.  Taking what the
+        minimum costs off the best-ranked learner alone, as this did, could
+        drop it below its neighbour -- the inverse of what the ranking is for
+        -- once enough learners' minimums added up to more than the best
+        one's part.
+        """
         ranked = sorted(group, key=lambda g: (-self.rank_ucb(g, group), group.index(g)))
         w = self._weights(ranked)
         total = sum(w.values())
-        cpus = {g: max(self.min_cpus, share * w[g] / total) for g in ranked}
-        cpus[ranked[0]] -= sum(cpus.values()) - share
-        return {g: math.floor(max(self.min_cpus, c) * 100) / 100 for g, c in cpus.items()}
+        spare = share - self.min_cpus * len(ranked)
+        if spare <= 0:
+            # The share cannot give every learner the minimum.  An equal
+            # minimum each is the best there is, and it overshoots the share:
+            # more learners are being asked for than there are cpus.
+            return dict.fromkeys(ranked, self.min_cpus)
+        return {g: math.floor((self.min_cpus + spare * w[g] / total) * 100) / 100 for g in ranked}
 
     def size(self, request, ctx):
         alloc = super().size(request, ctx)
