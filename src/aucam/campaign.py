@@ -67,6 +67,17 @@ from .types import (
 )
 
 
+async def _wait_for_event(event: asyncio.Event, timeout: float) -> None:
+    """Wait until ``event`` is set; TimeoutError after ``timeout`` seconds.
+
+    Not asyncio.wait_for(): on Python 3.11 it returns normally, and the
+    cancellation is lost, if the task is cancelled just as the event is set.  A
+    stop() or a SIGTERM that came at such a moment was ignored.
+    """
+    async with asyncio.timeout(timeout):
+        await event.wait()
+
+
 async def _finish_despite_cancel(work: asyncio.Future) -> bool:
     """Wait until ``work`` is done, even if the waiting task is cancelled.
 
@@ -233,6 +244,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._policy_cancels = 0  # CANCEL from controller (not auto-cancel)
         self._auto_cancelled: set[str] = set()  # wf_ids auto-cancelled this policy cycle
         self._policy_cycles = 0
+        # Of those, the ones since this process started: _policy_cycles goes on
+        # counting across a restart.
+        self._cycles_this_run = 0
         self._exit_reason = "unknown"
 
         # Recent workflow results for SchedulingContext.history (newest last, capped).
@@ -523,9 +537,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 await self._shutdown(reason="spending_limit")
                 return
             # Exit when the campaign is idle (CampaignSpec.idle_exit_s): queue
-            # empty, nothing running, and at least one policy cycle has run (so
-            # the controller had a chance to add new requests before we give
-            # up).  Requests held by a dependency do not count: only a workflow
+            # empty, nothing running, and at least one policy cycle has run since
+            # AuCaM started, or restarted (so the controller had a chance to add
+            # new requests, or its workflow types again, before we give up).  Requests held by a dependency do not count: only a workflow
             # that finishes could release them, and none is running.  Not while a
             # policy cycle runs: its decide() may be about to launch something.
             idle_after = self.spec.idle_exit_after()
@@ -533,7 +547,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                 idle_after is not None
                 and not self._queue
                 and not self._active
-                and self._policy_cycles > 0
+                and self._cycles_this_run > 0
                 and self._goals_up_to_date()
             ):
                 if _idle_since is None:
@@ -549,7 +563,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             else:
                 _idle_since = None
             try:
-                await asyncio.wait_for(self._slot_event.wait(), timeout=2.0)
+                await _wait_for_event(self._slot_event, 2.0)
             except TimeoutError:
                 pass
 
@@ -767,6 +781,13 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             launched += 1
             return "launched"
 
+        if reserved is not None and not self._active:
+            # Nothing runs, so nothing will give budget back: the reserved
+            # request fits now or never.  It goes first, and if it does not fit
+            # the slot is kept no longer -- the others would be held for good.
+            _try(reserved)
+            reserved = None
+
         queued_ids = {id(r) for r in self._queue.candidates()}  # not launched or dropped
         # CRITICAL requests always go first, no policy consultation.
         for req in (r for r in critical if id(r) in queued_ids):
@@ -825,10 +846,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             # after the wait: one that completed during the last cycle must wake
             # this one, not wait for the next interval.
             try:
-                await asyncio.wait_for(
-                    self._completion_event.wait(),
-                    timeout=self.spec.policy_interval_s,
-                )
+                await _wait_for_event(self._completion_event, self.spec.policy_interval_s)
             except TimeoutError:
                 pass
             self._completion_event.clear()
@@ -1145,6 +1163,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
     async def _run_policy_cycle(self) -> None:
         self._policy_cycles += 1
+        self._cycles_this_run += 1
         now = time.time()
         live_reports = await self._collect_live_reports()
         for inst in self._active.values():
@@ -1684,6 +1703,21 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         """All goals are met (see _unmet_goals); True when there are none."""
         return not self._unmet_goals(obs)
 
+    def _goal_state(self, goal: Goal, obs: dict) -> tuple[float | None, bool]:
+        """The goal's value now, read as its `source` says, and whether it is met."""
+        value = None
+        # A goal with a count is about workflows, never the observation.
+        if goal.count == 1 and goal.source in ("auto", "observation"):
+            # Not a number: a built-in observation key such as "running"
+            # holds a dict, and comparing that to the threshold would
+            # raise inside the policy cycle.  Counts as no value.
+            value = _as_finite_float(obs.get(goal.metric))
+        if value is None and goal.source in ("auto", "recorded"):
+            value = self._recorded_value(goal)
+        if goal.count > 1:
+            return value, self._goal_hits.get(_goal_key(goal), 0) >= goal.count
+        return value, value is not None and goal.satisfied(value)
+
     def _unmet_goals(self, obs: dict) -> list[str]:
         """Names of the goals not met, each read as its `source` says (see Goal).
 
@@ -1693,20 +1727,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         unmet: list[str] = []
         no_data: dict[str, str] = {}
         for goal in self._goals:
-            value = None
-            # A goal with a count is about workflows, never the observation.
-            if goal.count == 1 and goal.source in ("auto", "observation"):
-                # Not a number: a built-in observation key such as "running"
-                # holds a dict, and comparing that to the threshold would
-                # raise inside the policy cycle.  Counts as no value.
-                value = _as_finite_float(obs.get(goal.metric))
-            if value is None and goal.source in ("auto", "recorded"):
-                value = self._recorded_value(goal)
-
-            if goal.count > 1:
-                met = self._goal_hits.get(_goal_key(goal), 0) >= goal.count
-            else:
-                met = value is not None and goal.satisfied(value)
+            value, met = self._goal_state(goal, obs)
             if met:
                 continue
             unmet.append(goal.name)

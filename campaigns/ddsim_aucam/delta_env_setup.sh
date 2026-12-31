@@ -33,9 +33,17 @@ export MKL_NUM_THREADS=1
 echo "VE           : ${VE}"
 echo "DDSIM_DIR    : ${DDSIM_DIR}"
 
-# When sourced: activate the VE and return (no VE creation).
+# When sourced: activate the VE if it exists, and always return here. Without the
+# VE, delta_sbatch.sh stops with "VE not found"; creating one inside a batch job
+# is not what anyone wants.
 # When executed directly: fall through to VE creation.
-[[ "${BASH_SOURCE[0]}" != "${0}" ]] && source "${VE}/bin/activate" && return 0
+if [[ "${BASH_SOURCE[0]}" != "${0}" ]]; then
+    if [ -f "${VE}/bin/activate" ]; then
+        # shellcheck source=/dev/null
+        source "${VE}/bin/activate"
+    fi
+    return 0
+fi
 
 if [ -d "${VE}" ]; then
     echo "VE already exists — skipping creation."

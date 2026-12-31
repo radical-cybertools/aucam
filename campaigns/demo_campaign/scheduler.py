@@ -109,9 +109,13 @@ def _backpressure(candidates, ctx) -> list | None:
     running_sims = ctx.running_by_type.get("fast_sim", 0) + ctx.running_by_type.get(
         "precise_sim", 0
     )
+    sims = [r for r in candidates if r.workflow_type in ("fast_sim", "precise_sim")]
+    others = [r for r in candidates if r.workflow_type not in ("fast_sim", "precise_sim")]
     if running_sims >= 1:
-        return [c for c in candidates if c.workflow_type not in ("fast_sim", "precise_sim")]
-    return None  # one sim slot free — let bandit pick normally
+        return others
+    # One sim may start, the first in the queue (as in hpc_campaign).  Deferring
+    # to the bandit here would let it fill every free slot with sims.
+    return others + sims[:1]
 
 
 def adr_policy() -> ADRSchedulingPolicy:

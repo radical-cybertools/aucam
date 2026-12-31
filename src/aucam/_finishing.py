@@ -692,11 +692,22 @@ class FinishMixin:
                     why,
                 )
 
+    def _count_goal_met(self) -> bool:
+        """The controller's goal_type / goal_n is reached."""
+        if vars(self.spec.controller).get("_goal_n") is None:
+            return False
+        try:
+            return not self._count_goal_pending()
+        except Exception:  # is_goal_reached() is the controller's own code
+            logger.warning("[CM] is_goal_reached() raised", exc_info=True)
+            return False
+
     def _end_if_goal_type(self, wf_type: str) -> None:
         """End the campaign when the goal needs the type that was set aside.
 
         Nothing else can reach the goal, so the campaign would run to its
-        budget achieving nothing.
+        budget achieving nothing.  A goal that is met already does not count: it
+        needs the type no more, and others may still be on their way.
         """
         if self._stopping:
             return
@@ -705,9 +716,11 @@ class FinishMixin:
         gone = set(self._quarantined) | set(self._stranded)
         needed = vars(self.spec.controller).get("_goal_type")
         blocked = {needed} & gone if needed else set()
+        if blocked and self._count_goal_met():
+            blocked = set()  # reached already: it needs no more runs
         for goal in self._goals or []:
             wanted = getattr(goal, "workflows", None)
-            if wanted and not set(wanted) - gone:
+            if wanted and not set(wanted) - gone and not self._goal_state(goal, self._last_obs)[1]:
                 blocked |= set(wanted) & gone
         if not blocked:
             return

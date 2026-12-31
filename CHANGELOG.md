@@ -190,6 +190,36 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Fixed
 
+- A `stop()` or a SIGTERM is no longer lost on Python 3.11 when it comes just as a workflow
+  finishes: `asyncio.wait_for()` swallowed the cancellation there, and the campaign ran on to
+  its end. A `stop()` called while `run()` is still starting telemetry is kept too, and ends
+  the campaign before it launches anything.
+- A campaign with `reserve_after_s` can no longer hang. When nothing ran any more and the
+  reserved request still did not fit, the slot was kept for it for good, and the requests of a
+  lower priority were held for ever. With nothing running, it now gets one try.
+- A restored campaign asks its controller at least once before it ends for being idle. With an
+  `idle_exit_s` shorter than `policy_interval_s` it could end first, with its checkpoint marked
+  finished, and drop the requests waiting for a type the controller adds.
+- A type that is set aside ends the campaign only if a goal still needs it. One that broke
+  after its `goal_n` or its `Goal` had been reached ended a campaign whose other goals were
+  still on their way, and a run that reached the goal without being chargeable ended it with
+  `goal_type_quarantined` instead of `goals_satisfied`.
+- A profiler takes its CPU baseline in each sampling thread, because psutil keeps one per
+  thread: only the first profiler of a process was right, and every later one still counted a
+  0% reading. A block shorter than the sampling interval is measured over its whole length.
+- IMPRESS campaign: `--spec` with `--wall-hours` has a budget. The flag cleared the configured
+  limits, and a single-spec run never worked out new ones, so it ran without any. Such a run
+  also follows `on_limit` and `max_waiting_tasks`, and a limit of 0 is a limit. A `wall_hours`
+  set in the configuration no longer discards the limits set beside it: they cap it.
+- IMPECCABLE campaign: a restart from a checkpoint goes on with the leads, measurements and
+  units it had, instead of from an empty funnel with a full pool.
+- ROSE campaign: a slice gets the spending limit the controller sized for it (`exact=True`).
+  Since a request's limit became a floor, what the type had learned from longer slices raised
+  it. The published sweep was measured before this change.
+- The demo campaign's backpressure rule starts one simulation at a time when most are being
+  cancelled. With none running it left the round to the bandit, which filled every free slot.
+- DDSim campaign: a batch job without its environment stops with "VE not found" instead of
+  building one inside the job.
 - A PAUSE or RESUME is ignored for a workflow that is being cancelled, and one the data
   backend could not take is dropped rather than retried at it. A backend keeps one signal
   per workflow, so a pause sent during a grace period overwrote the CANCEL the workflow had

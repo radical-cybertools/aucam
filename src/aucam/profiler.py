@@ -40,25 +40,20 @@ import threading
 import time
 from typing import Any
 
-_cpu_primed = False
+# psutil's shortest interval between two cpu_percent() calls that means anything.
+_MIN_INTERVAL_S = 0.1
 
 
 def _sample_cpu_mem() -> tuple[float | None, float | None]:
-    """CPU and memory use now, or (None, None) without psutil.
+    """CPU use since this thread's previous call and memory use now.
 
-    ``cpu_percent()`` measures since the previous call and returns 0.0 on the
-    first one, so a short block's average used to be dragged down by a reading
-    that means "no baseline yet" rather than "idle".  The first call primes it
-    and is not reported.
+    (None, None) without psutil.  psutil keeps the previous call per thread, and
+    a thread's first one returns 0.0, which means "no baseline yet", not "idle":
+    a sampling thread calls this once at its start and drops the result.
     """
-    global _cpu_primed
     try:
         import psutil  # noqa: PLC0415
 
-        if not _cpu_primed:
-            psutil.cpu_percent()  # sets the baseline; its 0.0 says nothing
-            _cpu_primed = True
-            return None, psutil.virtual_memory().percent
         return psutil.cpu_percent(), psutil.virtual_memory().percent
     except Exception:
         return None, None
@@ -70,6 +65,8 @@ class _ProfilerBase:
     def __init__(self, interval: float = 2.0) -> None:
         self._interval = interval
         self._samples: list[dict[str, float]] = []
+        # (cpu, memory) over a block that ended before its first sample.
+        self._short: tuple[float | None, float | None] = (None, None)
         self._start: float | None = None
         self._end: float | None = None
         self._node_id: str = os.uname().nodename
@@ -82,6 +79,7 @@ class _ProfilerBase:
     def _start_sampling(self) -> None:
         self._start = time.time()
         self._stop_flag.clear()
+        _sample_cpu_mem()  # the caller's baseline, for metrics read inside the block
         self._thread = threading.Thread(target=self._sample_loop, daemon=True)
         self._thread.start()
 
@@ -92,10 +90,16 @@ class _ProfilerBase:
         self._end = time.time()
 
     def _sample_loop(self) -> None:
+        _sample_cpu_mem()  # this thread's baseline
+        since = time.monotonic()
         while not self._stop_flag.wait(self._interval):
             cpu, mem = _sample_cpu_mem()
             if cpu is not None:
                 self._samples.append({"t": time.time(), "cpu": cpu, "mem": mem or 0.0})
+        if not self._samples:
+            cpu, mem = _sample_cpu_mem()
+            long_enough = time.monotonic() - since >= _MIN_INTERVAL_S
+            self._short = (cpu if long_enough else None, mem)
 
     # ------------------------------------------------------------------
     # Public
@@ -126,8 +130,9 @@ class _ProfilerBase:
                 n_samples=len(self._samples),
             )
         else:
-            # Block completed before the first sampling tick — one instant reading.
-            cpu, mem = _sample_cpu_mem()
+            # Block completed before the first sampling tick — one reading over
+            # all of it (no CPU figure if it was too short to measure).
+            cpu, mem = self._short if self._end is not None else _sample_cpu_mem()
             base.update(
                 cpu_percent_avg=cpu,
                 cpu_percent_peak=cpu,

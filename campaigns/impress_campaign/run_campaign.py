@@ -245,18 +245,14 @@ def build_spec(
     if scheduling_policy is None:
         scheduling_policy = BanditSchedulingPolicy(reward_fn=reward_fn)
 
-    spending: dict[str, float] = {}
-    for dim in ("cpu_hours", "gpu_hours"):
-        v = ccfg.budget.spending.get(dim)
-        if v is not None:
-            spending[dim] = v
-
     return CampaignSpec(
         name=name,
         budget=CampaignBudget(
             max_concurrent_workflows=ccfg.budget.max_concurrent,
             max_concurrency_per_workflow=ccfg.budget.max_concurrency_per_workflow,
-            spending=spending if spending else {},
+            spending=_spending_for(ccfg.budget),
+            on_limit=ccfg.budget.on_limit,
+            max_waiting_tasks=ccfg.budget.max_waiting_tasks,
         ),
         controller=ctrl,
         workflows=[wf_config],
@@ -282,7 +278,9 @@ def _spending_for(budget) -> dict[str, float]:
     dimension the config states caps that one tighter and wins.
     """
     stated = {
-        dim: float(v) for dim in ("cpu_hours", "gpu_hours") if (v := budget.spending.get(dim))
+        dim: float(v)
+        for dim in ("cpu_hours", "gpu_hours")
+        if (v := budget.spending.get(dim)) is not None
     }
     if not budget.wall_hours:
         return stated
@@ -961,8 +959,9 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
     p.add_argument(
         "--wall-hours",
         type=float,
-        default=ccfg.budget.wall_hours,
-        help="the allocation's wall time: the budget becomes capacity x wall_hours",
+        default=None,
+        help="the allocation's wall time: the budget becomes capacity x wall_hours, "
+        "in place of the limits campaign.yaml states",
     )
     p.add_argument(
         "--on-limit",
@@ -1068,7 +1067,8 @@ def main() -> int:
     ccfg.workflows.impress.score_floor = args.score_floor
     ccfg.budget.max_concurrent = args.max_concurrent
     ccfg.checkpoint_dir = args.checkpoint_dir
-    ccfg.budget.wall_hours = args.wall_hours
+    if args.wall_hours is not None:
+        ccfg.budget.wall_hours = args.wall_hours
     if args.wall_hours:
         # Asked for on the command line, the allocation IS the budget: drop the
         # figures campaign.yaml states, which would otherwise cap a dimension
