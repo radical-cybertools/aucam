@@ -434,13 +434,22 @@ class FinishMixin:
             self._record_metrics(_inst)
 
         if self.spec.data_backend is not None:
-            self._write_in_background(self._retire_report(_inst, cancelled=rc == -1))
+            # One task owns the order.  Two background writes would race, and
+            # the clear could land after the CANCEL that _retire_report writes
+            # last on purpose -- erasing the only thing that can stop an
+            # adopted program.
+            #
             # Whether the signal was sent, not how the run ended: a graceful
             # cancel that ran out of grace, or that the shutdown killed, has
             # "forced" written over its mode by then, and its signal would be
             # left behind for a workflow that no longer exists.
-            if _inst.signal_sent or _inst.cancel_mode == "graceful":
-                self._write_in_background(self.spec.data_backend.clear_signal(_inst.wf_id))
+            self._write_in_background(
+                self._retire_report(
+                    _inst,
+                    cancelled=rc == -1,
+                    clear_first=_inst.signal_sent or _inst.cancel_mode == "graceful",
+                )
+            )
 
         # Update scheduler policy, controller counters, and history.  The policy
         # learns from every workflow, whoever requested it: one launched by a
@@ -465,16 +474,22 @@ class FinishMixin:
         self._check_unchargeable(result, status, spend_source)
         self._count_failure(status)
 
-    async def _retire_report(self, inst: _WorkflowInstance, cancelled: bool) -> None:
+    async def _retire_report(
+        self, inst: _WorkflowInstance, cancelled: bool, clear_first: bool = False
+    ) -> None:
         """Remove a finished workflow's report from the data backend.
 
         A program followed after a restart has no task to cancel, so CANCEL is
         all that can stop it.  It is sent last, because removing the report
-        removes the signal too.  Not when AuCaM itself is stopping: the next
+        removes the signal too -- on the HPC backends; LocalDictBackend leaves
+        the signal, which is why the stale one is cleared here rather than
+        relied on to have gone.  Not when AuCaM itself is stopping: the next
         run follows the program again.
         """
         backend = self.spec.data_backend
         await backend.delete_report(inst.wf_id)
+        if clear_first:
+            await backend.clear_signal(inst.wf_id)
         if cancelled and inst.adopted_at is not None and inst.wf_id not in self._interrupted:
             await backend.write_signal(inst.wf_id, CampaignDecision.CANCEL)
 
