@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
+import time
 
 import pytest
 
@@ -194,16 +196,29 @@ def test_a_bad_field_from_a_remote_backend_is_counted_once() -> None:
 # ── F5: the first CPU reading is a baseline, not a measurement ──────────────
 
 
-def test_the_first_cpu_sample_is_not_reported_as_zero() -> None:
-    pytest.importorskip("psutil")
-    from aucam import profiler
+def test_no_profiler_reports_its_first_reading(monkeypatch) -> None:
+    """psutil has one baseline per thread, and every profiler samples in a new one."""
+    psutil = pytest.importorskip("psutil")
+    from aucam import TaskProfiler
 
-    profiler._cpu_primed = False
-    first, mem = profiler._sample_cpu_mem()
-    assert first is None, "the priming call must not be reported"
-    assert mem is not None
-    second, _ = profiler._sample_cpu_mem()
-    assert second is not None
+    seen = threading.local()
+
+    def cpu_percent() -> float:
+        first = not getattr(seen, "called", False)
+        seen.called = True
+        return 0.0 if first else 80.0
+
+    monkeypatch.setattr(psutil, "cpu_percent", cpu_percent)
+    for _ in range(3):
+        with TaskProfiler(interval=0.02) as prof:
+            time.sleep(0.1)
+        assert prof.metrics["n_samples"] >= 1
+        assert prof.metrics["cpu_percent_avg"] == 80.0
+        with TaskProfiler(interval=10.0) as prof:  # over before the first sample
+            time.sleep(0.15)
+            assert prof.metrics["cpu_percent_avg"] == 80.0  # read inside the block
+        assert prof.metrics["n_samples"] == 0
+        assert prof.metrics["cpu_percent_avg"] == 80.0
 
 
 # ── F6: stop() before the campaign could name a reason ─────────────────────

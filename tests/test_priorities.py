@@ -271,6 +271,9 @@ def test_a_lower_priority_request_is_held_while_a_slot_is_kept(monkeypatch):
         ran.append("w")
         await reporter.emit(score=1.0, metrics={"cpu_hours": 0.001})
 
+    async def busy(flow) -> None:
+        await asyncio.sleep(30.0)
+
     class Ask(CampaignController):
         rounds = 0
 
@@ -300,7 +303,15 @@ def test_a_lower_priority_request_is_held_while_a_slot_is_kept(monkeypatch):
                     launch_on_start=False,
                     spending_limit={"cpu_hours": 0.01},
                     cost_rate={"cpu_hours": 1.0},
-                )
+                ),
+                # Runs throughout: a slot is kept only while something runs that
+                # can give budget back (tests/test_sixth_scan.py has the rest).
+                WorkflowConfig(
+                    name="busy",
+                    workflow=busy,
+                    spending_limit={"cpu_hours": 0.1},
+                    cost_rate={"cpu_hours": 1.0},
+                ),
             ],
             policy_interval_s=0.02,
             reserve_after_s=0.0,
@@ -311,7 +322,9 @@ def test_a_lower_priority_request_is_held_while_a_slot_is_kept(monkeypatch):
     # request is of lower priority, so none may start.
     keep = LaunchRequest.make("other", HIGH)
     monkeypatch.setattr(
-        campaign_mod._CampaignInstance, "_reservation", lambda self, q, c, caps: keep
+        campaign_mod._CampaignInstance,
+        "_reservation",
+        lambda self, q, c, caps: keep if self._active else None,
     )
     out = asyncio.run(asyncio.wait_for(run_campaign(_spec()), timeout=30))
     assert ran == [], "a LOW request launched while a slot was kept for a HIGH one"

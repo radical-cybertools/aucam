@@ -168,6 +168,8 @@ class CampaignManager:
             start = time.monotonic()
             task = asyncio.create_task(inst.run(), name=f"campaign-{spec.name}")
             self._task = task
+            if self._signalled:
+                task.cancel()  # stop() was called while telemetry was starting
             installed = self._install_signal_handlers() if self._install_handlers else []
             try:
                 await task
@@ -213,7 +215,9 @@ class CampaignManager:
         ``run()`` returns the outcome with ``exit_reason="signal"``.  No-op
         when no campaign is running.
         """
-        if self._task is not None and not self._task.done():
+        if self._running and self._task is None:
+            self._signalled = True  # run() is still starting: it stops once it can
+        elif self._task is not None and not self._task.done():
             self._signalled = True
             self._task.cancel()
 

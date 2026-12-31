@@ -108,6 +108,11 @@ class ImpeccableController(CampaignController):
         self.launched: dict[tuple[int, str], int] = {}
         self.started: dict[tuple[int, str], int] = {}
         self.seen: set[str] = set()
+        # Reporting workflows, and those stopped since the last policy cycle
+        # though this controller did not stop them: (target, stage, compound).
+        # AuCaM runs them again after a restart (see state()).
+        self.live: dict[str, tuple[int, str, str | None]] = {}
+        self.stopped: list[tuple[int, str, str | None]] = []
         self.records: list[dict] = []
         self.timeline: list[dict] = []
 
@@ -133,6 +138,7 @@ class ImpeccableController(CampaignController):
         f = self.funnel
         obs["targets_with_lead"] = f.targets_with_lead
         obs["units_used"] = f.units_used
+        self.stopped.clear()  # the campaign went on without them
         for wf_id, report in (obs.get("live_reports") or {}).items():
             m = getattr(report, "metrics", None) or {}
             if wf_id in self.seen or m.get("target") is None or not m.get("stage"):
@@ -140,6 +146,7 @@ class ImpeccableController(CampaignController):
             self.seen.add(wf_id)
             key = (int(m["target"]), str(m["stage"]))
             self.started[key] = self.started.get(key, 0) + 1
+            self.live[wf_id] = (*key, (m.get("compounds") or [None])[0])
         snap = obs.get("queue_snapshot")
         self.timeline.append(
             {
@@ -180,7 +187,15 @@ class ImpeccableController(CampaignController):
                 continue
             key = (int(m["target"]), str(m["stage"]))
             out[key] = out.get(key, 0) + 1
+        waiting = getattr(obs.get("queue_snapshot"), "by_type", None) or {}
+        running = obs.get("running") or {}
+        if not waiting.get("fg") and not running.get("fg"):
+            self.in_fg.clear()  # likewise: nothing of it is in flight
         for key, n in self.launched.items():
+            if not waiting.get(key[1]) and not running.get(key[1]):
+                # None of the stage is queued or running: one that never
+                # reported (it failed at once, or was dropped) is not coming.
+                self.started[key] = n
             queued = n - self.started.get(key, 0)
             if queued > 0:
                 out[key] = out.get(key, 0) + queued
@@ -395,6 +410,10 @@ class ImpeccableController(CampaignController):
             key = (int(t), str(result.workflow_type))
             self.started[key] = self.started.get(key, 0) + 1
         self.records.append(rec)
+        self.live.pop(result.workflow_id, None)
+        if result.returncode == -1 and not rec["cut"] and t is not None:
+            first = (rec["compounds"] or [None])[0]
+            self.stopped.append((int(t), str(rec["stage"]), first))
         if rec["stage"] == "fg" and t is not None:
             for cid in rec["compounds"] or []:
                 self.in_fg.pop((int(t), cid), None)
@@ -410,6 +429,40 @@ class ImpeccableController(CampaignController):
             f.units_used,
             f.elapsed(),
         )
+
+    # ── checkpoint and restart ───────────────────────────────────────────────
+
+    def state(self) -> dict:
+        """The funnel, and what is queued or running, by (target, stage).
+
+        After a restart nothing runs: AuCaM queues again what was running, and
+        what stopping the campaign cancelled.  So all of it is saved as launched
+        and not started.
+        """
+        again = [*self.live.values(), *self.stopped]
+        waiting = {k: max(0, n - self.started.get(k, 0)) for k, n in self.launched.items()}
+        for t, stage, _ in again:
+            waiting[(t, stage)] = waiting.get((t, stage), 0) + 1
+        in_fg = set(self.in_fg) | {(t, cid) for t, stage, cid in again if stage == "fg" and cid}
+        return {
+            **super().state(),
+            "funnel": self.funnel.state(),
+            "waiting": [[t, stage, n] for (t, stage), n in waiting.items() if n],
+            "in_fg": sorted([t, cid] for t, cid in in_fg),
+            "cut": self.cut,
+            "records": self.records,
+        }
+
+    def restore(self, state) -> None:
+        if not isinstance(state, dict) or "funnel" not in state:
+            raise ValueError("the checkpoint does not hold the funnel; its results are lost")
+        self.funnel.restore(state["funnel"])
+        super().restore(state)
+        self.launched = {(int(t), stage): int(n) for t, stage, n in state["waiting"]}
+        self.started = {}
+        self.in_fg = {(int(t), cid): self.funnel.p_lead(int(t), cid) for t, cid in state["in_fg"]}
+        self.cut = dict(state["cut"])
+        self.records = list(state["records"])
 
     def get_summary(self) -> dict:
         f = self.funnel

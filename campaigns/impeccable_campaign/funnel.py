@@ -95,6 +95,60 @@ class Funnel:
     def elapsed(self) -> float:
         return 0.0 if self.t0 is None else time.monotonic() - self.t0
 
+    # ── checkpoint ───────────────────────────────────────────────────────────
+
+    # What a TargetState has learned (the mini-app's own attributes).
+    _TARGET_FIELDS = (
+        "budget_left",
+        "next_batch",
+        "screened",
+        "docked",
+        "docks",
+        "dock_exh",
+        "cg",
+        "rounds",
+        "fg",
+    )
+
+    def _identity(self) -> dict[str, Any]:
+        """What a saved funnel must share with this one to be continued."""
+        return {"seed": self.cfg.seed, "n_targets": self.n_targets, "pooled": self.pooled}
+
+    def state(self) -> dict[str, Any]:
+        """Everything a restarted campaign needs to go on, as JSON."""
+        return {
+            **self._identity(),
+            "pool_left": self.pool_left,
+            "elapsed": None if self.t0 is None else self.elapsed(),
+            "targets": {
+                str(t): {f: getattr(s, f) for f in self._TARGET_FIELDS}
+                for t, s in self.targets.items()
+            },
+            "claimed": [[t, stage, sorted(c)] for (t, stage), c in self.claimed.items()],
+            "batches_claimed": {str(t): n for t, n in self.batches_claimed.items()},
+            "leads": self.leads,
+            "jobs": self.jobs,
+            "tasks_by_tool": self.tasks_by_tool,
+        }
+
+    def restore(self, saved: dict[str, Any]) -> None:
+        """Load what ``state()`` returned, in place: the stage blocks hold this funnel."""
+        mine = self._identity()
+        if any(saved.get(k) != v for k, v in mine.items()):
+            theirs = {k: saved.get(k) for k in mine}
+            raise ValueError(f"the checkpoint is of another workload: {theirs}, not {mine}")
+        self.pool_left = float(saved["pool_left"])
+        if saved["elapsed"] is not None:
+            self.t0 = time.monotonic() - float(saved["elapsed"])
+        for t, values in saved["targets"].items():
+            for name in self._TARGET_FIELDS:
+                setattr(self.targets[int(t)], name, values[name])
+        self.claimed = {(int(t), stage): set(c) for t, stage, c in saved["claimed"]}
+        self.batches_claimed = {int(t): int(n) for t, n in saved["batches_claimed"].items()}
+        self.leads = dict(saved["leads"])
+        self.jobs = int(saved["jobs"])
+        self.tasks_by_tool = dict(saved["tasks_by_tool"])
+
     # ── units ────────────────────────────────────────────────────────────────
 
     def left(self, t: int) -> float:

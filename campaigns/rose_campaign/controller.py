@@ -353,6 +353,9 @@ class SliceController(CampaignController):
                         # Its own limit, sized to this slice (the bandit scales
                         # it with the cpus it gives): the one AuCaM would learn
                         # for the type comes from past slices of any size.
+                        # exact: otherwise it is a floor, which AuCaM raises to
+                        # that learned one.
+                        exact=True,
                         spending_limit={
                             "cpu_hours": round(
                                 cpus * n * self.cfg.controller.seconds_per_iteration / 3600, 4
