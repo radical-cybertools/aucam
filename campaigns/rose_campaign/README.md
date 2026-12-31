@@ -184,11 +184,11 @@ Five repeats of each arm, mean ± one standard deviation
 | | ROSE alone | controller | bandit | **both** |
 |---|---|---|---|---|
 | targets delivered | 30/30 | 30/30 | 30/30 | 30/30 |
-| time to all six, s | 492 ± 45 | 406 ± 42 (−17%) | 253 ± 33 (−49%) | **250 ± 51 (−49%)** |
-| cpu-hours | 1.34 ± 0.09 | 1.28 ± 0.14 (−5%) | 0.80 ± 0.11 (−40%) | **0.77 ± 0.16 (−42%)** |
-| simulations run | 8559 ± 597 | 9372 ± 963 (+9%) | 6681 ± 729 (−22%) | **6443 ± 1138 (−25%)** |
-| … by the learners that delivered | 1432 | 1713 | 1843 | 1845 |
-| … wasted | 7127 ± 498 | 7659 ± 784 (+7%) | 4838 ± 492 (−32%) | **4598 ± 901 (−35%)** |
+| time to all six, s | 492 ± 45 | 406 ± 42 (−17%) | 275 ± 44 (−44%) | **255 ± 27 (−48%)** |
+| cpu-hours | 1.34 ± 0.09 | 1.28 ± 0.14 (−5%) | 0.87 ± 0.15 (−35%) | **0.79 ± 0.10 (−41%)** |
+| simulations run | 8559 ± 597 | 9372 ± 963 (+9%) | 7447 ± 1029 (−13%) | **6761 ± 663 (−21%)** |
+| … by the learners that delivered | 1432 | 1713 | 1840 | 1822 |
+| … wasted | 7127 ± 498 | 7659 ± 784 (+7%) | 5607 ± 733 (−21%) | **4939 ± 450 (−31%)** |
 | validations failed | 12 of 42 | 1 of 31 | 0 of 30 | 0 of 30 |
 
 **The winning learners do about the same work in every arm**: some 1,400–1,900
@@ -199,9 +199,9 @@ everything else: the **wasted** simulations, run by every learner other than
 the one whose surrogate was delivered — the hopeless, the deceptive, and the
 runner-up, a good learner that lost the race. The figure stacks the two.
 
-Controller + bandit was the fastest arm, on the fewest cpu-hours and the
-fewest wasted simulations, in four of the five repeats; in the fifth the
-bandit alone led on all three. Every bandit and controller + bandit run
+Controller + bandit wasted the fewest simulations in every repeat, and was the
+fastest arm on the fewest cpu-hours in four of the five; in the fourth the
+bandit alone led on both. Every bandit and controller + bandit run
 (slowest: 329 s) finished before every ROSE-alone run (fastest: 450 s).
 
 - **The controller alone** is the algorithm-selection part, and it buys
@@ -213,22 +213,22 @@ bandit alone led on all three. Every bandit and controller + bandit run
   ROSE leaves a delivered target's cpus unused, the campaign moves them to
   the targets still open. But most of them go to learners that will never
   deliver, which is why it wastes *more* simulations than ROSE alone. The
-  kill rule is not infallible: over the ten runs it made 83 kills, and two —
-  `steep`/`uncertainty` and `smooth`/`hybrid`, both in controller + bandit
-  runs — were strategies that do reach their target's bar in other runs. Those
-  runs still delivered all six targets, as every run in every arm did, but two
-  kills in 83 landed on learners that could have won.
+  Over the ten runs it made 82 kills, every one of them on a learner that
+  never reaches its target's bar. An earlier sweep, before the cpus were split
+  by rank as they are now, had two kills land on strategies that do reach the
+  bar in other runs; giving the lower-ranked learners a little more leaves
+  enough of a curve for the fit to tell the two apart.
 - **The bandit** is most of the win. It gives each target's cpus to the
-  learners making progress — about half to the best — so the useless ones
-  run on slivers.
-- **Controller + bandit** is 1% faster than the bandit alone, with 4% fewer
-  cpu-hours and 5% fewer simulations wasted — a margin inside the scatter
-  between repeats, and the bandit alone was ahead in one of the five. The
-  bandit alone is fooled by
-  the deceptive learners: they start fastest, and it gives them 40% of all
+  learners making progress — about two fifths to the best — so the useless
+  ones run on slivers.
+- **Controller + bandit** is 7% faster than the bandit alone, with 9% fewer
+  cpu-hours and 12% fewer simulations wasted — a margin still inside the
+  scatter between repeats, and the bandit alone was ahead on time and
+  cpu-hours in one of the five. The bandit alone is fooled by
+  the deceptive learners: they start fastest, and it gives them 41% of all
   cpu time. The controller stops most of them, but late — it needs enough of
   a learner's errors to see it level off, so by then the learner has used
-  much of its cpu time. With both, deceptive learners still get 34%, and the
+  much of its cpu time. With both, deceptive learners still get 36%, and the
   hopeless ones, which the controller rarely catches, still get about a
   quarter, as with the bandit alone.
 - **Fewer false alarms.** Each error reading has a little noise. A learner
