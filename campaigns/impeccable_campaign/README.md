@@ -312,6 +312,10 @@ python summarize.py results
 python plot_results.py results --out figures
 ```
 
+The figures are redrawn only when `results/` holds at least three runs of every arm
+they show, so a spot check, or a sweep of some arms, leaves the committed ones alone.
+`FIGURES=1` draws anyway, `FIGURES=0` never does.
+
 Results land in `results/`, logs in `logs/`, the table in `summaries/`. The
 three figures shown above are written to `figures/`, all at one CPU count
 (`FIGURE_CPUS`, default 4, which is the capacity this README quotes), each

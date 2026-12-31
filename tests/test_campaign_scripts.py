@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -256,3 +259,114 @@ def test_the_sweep_pins_the_report_interval_the_numbers_were_measured_at() -> No
     script = (CAMPAIGNS / "impress_campaign" / "run_experiments.sh").read_text()
     assert "--report-interval-s" in script
     assert 'REPORT_INTERVAL="${REPORT_INTERVAL:-1.0}"' in script
+
+
+# ── The HPC campaign's sim throttle ──────────────────────────────────────────
+
+
+def _sim_ctx(running: dict[str, int], history: list[WorkflowResult]) -> SchedulingContext:
+    return SchedulingContext(running, 8, 8, None, history, 0, "c")
+
+
+def _cancelled_sims(n: int = 8) -> list[WorkflowResult]:
+    """Enough cancelled sims to put the throttle over its rate threshold."""
+    return [_result("sim_worker", rc=-1) for _ in range(n)]
+
+
+def test_the_sim_throttle_starts_one_sim_when_none_is_running() -> None:
+    """The cap is 1, and nothing running is exactly when it has to hold."""
+    rule = _load("hpc_campaign", "scheduler")._adr_rule
+    sims = [LaunchRequest.make("sim_worker"), LaunchRequest.make("sim_worker_b")]
+    others = [LaunchRequest.make("analysis_worker")]
+    picked = rule(sims + others, _sim_ctx({}, _cancelled_sims()))
+    assert picked is not None, "the throttle deferred to the bandit, which may pick several"
+    assert [r.workflow_type for r in picked].count("sim_worker") <= 1
+    assert sum(1 for r in picked if r.workflow_type.startswith("sim_worker")) == 1
+    assert others[0] in picked, "non-sims are not held back"
+
+
+def test_the_sim_throttle_holds_every_sim_while_one_runs() -> None:
+    rule = _load("hpc_campaign", "scheduler")._adr_rule
+    sims = [LaunchRequest.make("sim_worker")]
+    others = [LaunchRequest.make("analysis_worker")]
+    picked = rule(sims + others, _sim_ctx({"sim_worker": 1}, _cancelled_sims()))
+    assert picked == others
+
+
+def test_the_sim_throttle_defers_while_the_sims_are_healthy() -> None:
+    rule = _load("hpc_campaign", "scheduler")._adr_rule
+    sims = [LaunchRequest.make("sim_worker")]
+    healthy = [_result("sim_worker") for _ in range(8)]
+    assert rule(sims, _sim_ctx({}, healthy)) is None
+
+
+# ── The command-line sim worker's spending look-ahead ───────────────────────
+
+
+def test_the_cmd_sim_worker_counts_its_cpus_in_the_look_ahead() -> None:
+    """A step costs its wall time x the CPUs held, as workflows.py charges it."""
+    source = (CAMPAIGNS / "hpc_campaign" / "cmd_sim_worker.py").read_text()
+    assert "cpus * sleep_s / 3600.0 > limit" in source
+    assert "spent() + sleep_s / 3600.0" not in source, "the CPU count is missing again"
+
+
+# ── The sweeps redraw their figures only from a full set of results ──────────
+
+SWEEPS = {
+    "rose": ("campaign-both", "{arm}-r{i}.json"),
+    "impress": ("both", "{arm}-r{i}.json"),
+    "impeccable": ("rank0", "{arm}-c8-s{i}.json"),
+}
+
+
+def _sweep(tmp_path, name: str, have: dict[str, int], **env) -> str:
+    """Run a sweep script with a stub Python that runs nothing and says when it plots."""
+    folder = tmp_path / name
+    (folder / "results").mkdir(parents=True)
+    shutil.copy(CAMPAIGNS / f"{name}_campaign" / "run_experiments.sh", folder)
+    for arm, n in have.items():
+        for i in range(1, n + 1):
+            (folder / "results" / SWEEPS[name][1].format(arm=arm, i=i)).write_text("{}")
+    stub = tmp_path / "python"
+    stub.write_text('#!/bin/sh\ncase "$1" in plot_results.py) echo PLOTTED ;; esac\n')
+    stub.chmod(0o755)
+    done = subprocess.run(
+        ["bash", str(folder / "run_experiments.sh")],
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "IMPECCABLE_DIR": str(tmp_path),
+            "KEEP_RESULTS": "1",
+            "REPEATS": "1",
+            **env,
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    return done.stdout + done.stderr
+
+
+def _figure_arms(name: str) -> list[str]:
+    script = (CAMPAIGNS / f"{name}_campaign" / "run_experiments.sh").read_text()
+    line = next(x for x in script.splitlines() if x.startswith("FIGURE_ARMS="))
+    return line.split('"')[1].split()
+
+
+@pytest.mark.parametrize("name", SWEEPS)
+def test_a_repeat_added_to_a_full_sweep_redraws(tmp_path, name) -> None:
+    assert "PLOTTED" in _sweep(tmp_path, name, dict.fromkeys(_figure_arms(name), 3))
+
+
+@pytest.mark.parametrize("name", SWEEPS)
+def test_a_sweep_of_one_arm_does_not_redraw(tmp_path, name) -> None:
+    arm = SWEEPS[name][0]
+    out = _sweep(tmp_path, name, {arm: 5}, REPEATS="5", ARMS=arm)
+    assert "PLOTTED" not in out
+    assert "figures not redrawn" in out
+
+
+@pytest.mark.parametrize("name", SWEEPS)
+def test_figures_can_be_forced_and_refused(tmp_path, name) -> None:
+    assert "PLOTTED" in _sweep(tmp_path / "a", name, {}, FIGURES="1")
+    full = dict.fromkeys(_figure_arms(name), 3)
+    assert "PLOTTED" not in _sweep(tmp_path / "b", name, full, FIGURES="0")

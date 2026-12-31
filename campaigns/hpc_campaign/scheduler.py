@@ -41,6 +41,11 @@ def _adr_rule(candidates, ctx):
 
     Returns a filtered launch list when the rule fires, or None to defer
     to the bandit.
+
+    While the rule is firing the choice among sims is queue order, not the
+    bandit's ranking: returning a list bypasses the ranking altogether, and the
+    rule only fires because the bandit's recent picks are the ones being
+    cancelled.
     """
     recent_sims = [
         r
@@ -58,10 +63,14 @@ def _adr_rule(candidates, ctx):
     running_sims = ctx.running_by_type.get("sim_worker", 0) + ctx.running_by_type.get(
         "sim_worker_b", 0
     )
+    sims = [r for r in candidates if r.workflow_type in ("sim_worker", "sim_worker_b")]
+    non_sims = [r for r in candidates if r.workflow_type not in ("sim_worker", "sim_worker_b")]
     if running_sims >= 1:
-        non_sims = [r for r in candidates if r.workflow_type not in ("sim_worker", "sim_worker_b")]
-        return non_sims  # hold all new sims; only launch non-sim types
-    return None  # one sim slot free — let bandit pick normally
+        return non_sims  # the one slot is taken: hold every new sim
+    # Nothing is running, so the cap allows exactly one.  Deferring to the bandit
+    # here would let it pick several in the same cycle, which is the case the cap
+    # is for: at the start of the throttle, and after the last sim ends.
+    return non_sims + sims[:1]
 
 
 def make_policy(name: str) -> SchedulingPolicy:
