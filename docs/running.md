@@ -213,8 +213,11 @@ running:
   reports, but cannot stop it by force: a CANCEL reaches it only if it checks for
   signals. If no report arrives for
   `stale_timeout_s` (by default 60 s or three policy cycles, whichever is
-  longer), AuCaM assumes it was lost and starts it again. Such a program must end
+  longer), AuCaM assumes it was lost and starts it again. That time counts from the
+  restart, however long AuCaM was away. Such a program must end
   with `aucam-report done`, so that AuCaM knows it has finished.
+- A program that was [paused](#pausing-a-workflow) stays paused. The controller has
+  to send `RESUME`: `obs["paused"]` names the workflows that wait for one.
 
 Workflow types that the controller
 [added during the run](controller.md#adding-workflow-types) are not in the

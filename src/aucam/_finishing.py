@@ -17,6 +17,7 @@ from ._campaign_support import (
     _WorkflowInstance,
     logger,
 )
+from ._cancelling import _finished_itself
 from .reporter import clean_report
 from .types import (
     AllocationRecord,
@@ -478,7 +479,8 @@ class FinishMixin:
             self._write_in_background(
                 self._retire_report(
                     _inst,
-                    cancelled=rc == -1,
+                    # FINISH stops it too, though it counts as completed.
+                    stopped=rc == -1 or _inst.finish,
                     clear_first=_inst.signal_sent or _inst.cancel_mode == "graceful",
                 )
             )
@@ -508,7 +510,7 @@ class FinishMixin:
         self._count_failure(status)
 
     async def _retire_report(
-        self, inst: _WorkflowInstance, cancelled: bool, clear_first: bool = False
+        self, inst: _WorkflowInstance, stopped: bool, clear_first: bool = False
     ) -> None:
         """Remove a finished workflow's report from the data backend.
 
@@ -517,13 +519,19 @@ class FinishMixin:
         removes the signal too -- on the HPC backends; LocalDictBackend leaves
         the signal, which is why the stale one is cleared here rather than
         relied on to have gone.  Not when AuCaM itself is stopping: the next
-        run follows the program again.
+        run follows the program again.  Nor to one that has reported done: it
+        would never read it.
         """
         backend = self.spec.data_backend
         await backend.delete_report(inst.wf_id)
         if clear_first:
             await backend.clear_signal(inst.wf_id)
-        if cancelled and inst.adopted_at is not None and inst.wf_id not in self._interrupted:
+        if (
+            stopped
+            and inst.adopted_at is not None
+            and inst.wf_id not in self._interrupted
+            and not _finished_itself(inst)
+        ):
             await backend.write_signal(inst.wf_id, CampaignDecision.CANCEL)
 
     # Structural failure: the workflow failed having produced nothing — a bad

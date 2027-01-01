@@ -15,6 +15,8 @@ import json
 import time
 from pathlib import Path
 
+import pytest
+
 from aucam import (
     CampaignBudget,
     CampaignController,
@@ -230,3 +232,17 @@ def test_checkpoint_from_a_newer_version_is_set_aside(tmp_path: Path) -> None:
     outcome = _run(_spec(RunN(1), tmp_path))
     assert outcome.completed == {"sim": 1}  # a fresh run
     assert len(list(tmp_path.glob(f"life.v{CHECKPOINT_VERSION + 1}-*.json"))) == 1
+
+
+@pytest.mark.parametrize("text", ["{not json", '{"campaign_name": "life", "queue": [{"bad": 1}]}'])
+def test_an_unreadable_checkpoint_is_set_aside_not_overwritten(
+    tmp_path: Path, caplog, text
+) -> None:
+    path = checkpoint_path(str(tmp_path), "life")
+    path.write_text(text)
+    with caplog.at_level("ERROR"):
+        outcome = _run(_spec(RunN(1), tmp_path))
+    assert outcome.completed == {"sim": 1}  # a fresh run
+    (kept,) = tmp_path.glob("life.unreadable-*.json")
+    assert kept.read_text() == text
+    assert str(kept) in caplog.text

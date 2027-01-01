@@ -50,6 +50,7 @@ class CheckpointMixin:
         active_records = [
             self._active_record(inst, now) for inst in self._active.values()
         ] + self._awaiting_resume
+        paused = [rec.wf_id for rec in active_records if rec.wf_id in self._paused_ids]
         # A restart charges an active workflow's spent_so_far, so what its
         # finished tasks were charged moves out of ``spent``: it counts once.
         spent = self._allocator.spent(self.name)
@@ -61,7 +62,7 @@ class CheckpointMixin:
             queue=queue_records,
             added_workflows=sorted(self._added_types | self._types_to_add_again),
             active=active_records,
-            paused_wf_ids=[],  # populated by caller when needed
+            paused_wf_ids=paused,
             dep_satisfied=list(self._dep_satisfied),
             dep_triggered=[list(k) for k in self._dep_triggered],
             dep_pending=[_request_record(r) for reqs in self._dep_pending.values() for r in reqs],
@@ -128,6 +129,8 @@ class CheckpointMixin:
             for key, amount in ended.spent.items():
                 ckpt.spent[key] = max(0.0, ckpt.spent.get(key, 0.0) - amount)
             ckpt.active.append(rec)
+            if wf_id in self._paused_ids:
+                ckpt.paused_wf_ids.append(wf_id)
 
     def _checkpoint_path(self):
         if self.spec.checkpoint_dir is None:
@@ -266,6 +269,7 @@ class CheckpointMixin:
             self.enqueue(_request_from_record(rec))
 
         # Workflows that were active: follow those that still run, run the rest again
+        self._paused_ids = set(ckpt.paused_wf_ids or [])
         adopted = lost = 0
         for rec in ckpt.active:
             if rec.workflow_type in self._types_to_add_again and self._programs_may_outlive_us():
@@ -365,6 +369,8 @@ class CheckpointMixin:
             resources=rec.resources,
         )
         inst.adopted_at = time.time()
+        # Still waiting for its RESUME: its silence does not mean that it is lost.
+        inst.paused = rec.wf_id in self._paused_ids
         inst.mark_running(rec.started_at, source="the checkpoint")  # it was already running
         self._active[rec.wf_id] = inst
         self._wf_tags[rec.wf_id] = rec.wf_id
