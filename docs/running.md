@@ -90,6 +90,16 @@ If AuCaM runs inside a program that handles SIGINT and SIGTERM itself, use
 that program. Creating the engine installs handlers that shut it down, so set
 yours after it, with `loop.add_signal_handler()`, which replaces them.
 
+## A type that keeps failing
+
+A type whose workflows keep failing waits before AuCaM launches it again: not
+after its first failure in a row, then 1, 2, 4 … seconds after the launch of the
+run that failed, up to `max_relaunch_wait_s` (60). Workflows that run longer than
+the wait are not held up, and neither are other types. Its requests stay in the
+queue, so the campaign is not idle, and one success ends the wait. Set
+`max_relaunch_wait_s=0` to launch again at once, and `max_consecutive_failures` to
+end the campaign instead.
+
 ## When a type is set aside
 
 AuCaM stops launching a workflow type, and the campaign carries on with the

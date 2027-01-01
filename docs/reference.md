@@ -28,6 +28,7 @@ Every setting and result field. Classes and methods are in the
 | `decide_timeout_s` | `None` | Longest `decide()` may take before the built-in rules step in |
 | `idle_exit_s` | `"auto"` | End after this long idle. `"auto"`: 5 s or `policy_interval_s`, whichever is longer; `None`: never |
 | `max_consecutive_failures` | `None` | End after this many failed workflows in a row |
+| `max_relaunch_wait_s` | 60 | Longest a type that [keeps failing](running.md#a-type-that-keeps-failing) waits before its next launch; 0: no wait |
 | `min_cost_samples` | 3 | Successful workflows of a type before AuCaM uses what it learned |
 | `shutdown_timeout_s` | 120 | Longest to wait for running workflows at shutdown |
 | `age_threshold_s` | 300 | `NORMAL` requests that wait longer become `HIGH` |

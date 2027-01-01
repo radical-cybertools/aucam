@@ -36,7 +36,7 @@ from ._campaign_support import (  # noqa: F401 — also re-exported
 )
 from ._cancelling import CancelMixin, _finished_itself
 from ._checkpointing import CheckpointMixin
-from ._finishing import FinishMixin
+from ._finishing import FinishMixin, _RelaunchWait
 from ._launching import LaunchMixin
 from .budget import BudgetAllocator
 from .checkpoint import (
@@ -205,6 +205,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._finish_errors = 0  # workflows whose finish raised and were settled
         self._unknown_dropped = 0  # launch requests for unknown workflow types
         self._unknown_types: set[str] = set()
+        # Types that keep failing: when each may be launched again.
+        self._relaunch_waits: dict[str, _RelaunchWait] = {}
+        self._relaunch_logged: set[str] = set()
         self._growth_warned: set[str] = set()  # types held at the policy's max_growth
         self._limit_warned: set[str] = set()  # types with a request limit of 0 or less
         # Workflow types set aside because they failed structurally: type -> why.
@@ -575,9 +578,15 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             else:
                 _idle_since = None
             try:
-                await _wait_for_event(self._slot_event, 2.0)
+                await _wait_for_event(self._slot_event, self._next_look())
             except TimeoutError:
                 pass
+
+    def _next_look(self) -> float:
+        """Seconds until the scheduler looks again by itself: 2, or when a wait ends."""
+        now = time.monotonic()
+        waits = [w.due - now for w in self._relaunch_waits.values() if w.due > now]
+        return min(2.0, *waits) if waits else 2.0
 
     def _held_requests(self) -> dict[str, int]:
         """Launch requests that are not in the queue yet, per workflow type.
@@ -691,7 +700,14 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         if len(self._active) >= max_concurrent:
             return
 
-        all_candidates = self._queue.candidates()
+        # A type that keeps failing waits; its requests stay queued, whatever
+        # their priority.
+        now = time.monotonic()
+        all_candidates = [
+            r
+            for r in self._queue.candidates()
+            if (wait := self._relaunch_waits.get(r.workflow_type)) is None or wait.due <= now
+        ]
         if not all_candidates:
             return
         if self._has_refresh and any(

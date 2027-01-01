@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import _asyncflow
 from ._campaign_support import (
@@ -26,6 +26,30 @@ from .types import (
     WorkflowResult,
     WorkflowStatus,
 )
+
+
+class _RelaunchWait(NamedTuple):
+    """A failing type's wait before its next launch (times on the monotonic clock)."""
+
+    failures: int  # in a row, a round of runs launched together counting once
+    counted_at: float  # when the last of them was counted
+    due: float  # no launch before this
+
+
+def _next_wait(
+    before: _RelaunchWait | None, launched: float, now: float, most: float
+) -> _RelaunchWait:
+    """The wait after one more failure: none at first, then 1, 2, 4 … s up to ``most``.
+
+    It runs from the failed run's launch, so runs that take longer than the wait
+    are not held up.  A run launched before the last failure was counted belongs
+    to the same round and changes nothing.
+    """
+    if before is not None and launched < before.counted_at:
+        return before
+    failures = before.failures + 1 if before is not None else 1
+    wait = min(most, 2.0 ** min(failures - 2, 30)) if failures > 1 else 0.0
+    return _RelaunchWait(failures, now, launched + wait)
 
 
 class FinishMixin:
@@ -480,6 +504,7 @@ class FinishMixin:
         self._check_quarantine(result, status)
         self._ran_tasks.discard(_inst.wf_id)
         self._check_unchargeable(result, status, spend_source)
+        self._note_relaunch_wait(_inst, status)
         self._count_failure(status)
 
     async def _retire_report(
@@ -773,6 +798,28 @@ class FinishMixin:
                 said,
                 saw,
             )
+
+    def _note_relaunch_wait(self, inst: _WorkflowInstance, status: WorkflowStatus) -> None:
+        """Space out the launches of a type that keeps failing; a success ends the wait."""
+        wf_type = inst.workflow_type
+        if status == WorkflowStatus.COMPLETED:
+            self._relaunch_waits.pop(wf_type, None)
+        elif status == WorkflowStatus.FAILED and self.spec.max_relaunch_wait_s > 0:
+            before = self._relaunch_waits.get(wf_type)
+            now = time.monotonic()
+            wait = _next_wait(before, inst.launched_mono, now, self.spec.max_relaunch_wait_s)
+            self._relaunch_waits[wf_type] = wait
+            if wait.due > now and wf_type not in self._relaunch_logged:
+                self._relaunch_logged.add(wf_type)
+                logger.warning(
+                    "[CM] %s: %r keeps failing: it waits before it is launched again, %.3g s now "
+                    "and longer after every failure, up to %.3g s (max_relaunch_wait_s). "
+                    "Other types are not held up.",
+                    self.name,
+                    wf_type,
+                    wait.due - inst.launched_mono,
+                    self.spec.max_relaunch_wait_s,
+                )
 
     def _count_failure(self, status: WorkflowStatus) -> None:
         """Count failures in a row; end the campaign at max_consecutive_failures."""

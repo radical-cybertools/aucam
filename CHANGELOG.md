@@ -11,6 +11,10 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Changed
 
+- A workflow type that keeps failing waits before it is launched again: 1, 2, 4 … seconds after the
+  second failure in a row, up to `CampaignSpec.max_relaunch_wait_s` (60; 0 turns it off). Runs that
+  failed at once were launched again without a pause, about 90 times a second. A success ends the
+  wait, and other types are not held up.
 - Learned CPUs and GPUs stop at twice what the type declares (`SchedulingPolicy.max_growth`). The
   25 % margin was added again after every run of a workflow that uses all it is given: 4 CPUs
   became 11. A type measured to use more than twice still gets what it used.

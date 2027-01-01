@@ -449,6 +449,12 @@ class CampaignSpec(BaseModel):
     # A directory (existing, or a path ending in a separator) gets
     # "<campaign>_summary.txt" inside it; any other path is used as the file.
     summary_path: str | None = None
+    # A workflow type that keeps failing waits before it is launched again: not
+    # after its first failure in a row, then 1, 2, 4 ... seconds from the launch
+    # of the run that failed, up to this many.  A success ends it, and other
+    # types are not held up.  Without it, runs that fail at once are launched
+    # again as fast as the engine allows.  0: never wait.
+    max_relaunch_wait_s: float = 60.0
 
     # extra="forbid": an unknown field is a mistake, not something to ignore.
     # Pydantic's default silently discards it, so a typo or a renamed setting
@@ -500,7 +506,12 @@ class CampaignSpec(BaseModel):
         self._check_every_type_can_start(names)
         if not (_non_negative(self.policy_interval_s) and self.policy_interval_s > 0):
             raise ValueError(f"policy_interval_s must be > 0, got {self.policy_interval_s!r}")
-        for name in ("shutdown_timeout_s", "age_threshold_s", "cancel_grace_s"):
+        for name in (
+            "shutdown_timeout_s",
+            "age_threshold_s",
+            "cancel_grace_s",
+            "max_relaunch_wait_s",
+        ):
             if not _non_negative(getattr(self, name)):
                 raise ValueError(f"{name} must be a number >= 0, got {getattr(self, name)!r}")
         if self.reserve_after_s is not None and not _non_negative(self.reserve_after_s):
