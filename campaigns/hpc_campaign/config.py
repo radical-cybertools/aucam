@@ -121,6 +121,7 @@ class CampaignConfig:
     workflows: WorkflowsConfig = field(default_factory=WorkflowsConfig)
     policy_interval_s: float = 0.5
     shutdown_timeout_s: float = 10.0
+    max_consecutive_failures: int | None = 3
     checkpoint_dir: str | None = None
     # Where AuCaM writes the end-of-campaign summary: a directory (the working
     # directory by default) gets "<campaign>_summary.txt", any other path is
@@ -236,6 +237,7 @@ def load_campaign(path: str | Path) -> CampaignConfig:
         ),
         policy_interval_s=float(d.get("policy_interval_s", 0.5)),
         shutdown_timeout_s=float(d.get("shutdown_timeout_s", 10.0)),
+        max_consecutive_failures=d.get("max_consecutive_failures", 3),
         checkpoint_dir=d.get("checkpoint_dir"),
         summary_path=d.get("summary_path", "."),
     )

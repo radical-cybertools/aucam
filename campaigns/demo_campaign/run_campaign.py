@@ -549,6 +549,7 @@ def build_spec(
         scheduling_policy=policy,  # None → new BanditSchedulingPolicy per campaign
         policy_interval_s=0.5,
         shutdown_timeout_s=10.0,
+        max_consecutive_failures=3,
         summary_path=summary_path,
     )
 

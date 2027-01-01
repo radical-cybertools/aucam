@@ -46,5 +46,6 @@ stages:
 
 policy_interval_s: 1.0
 shutdown_timeout_s: 120.0
+max_consecutive_failures: 10   # end the campaign after 10 failed runs in a row
 checkpoint_dir: "${IMPECCABLE_RUN_DIR}/checkpoints"
 summary_path: "summaries"
