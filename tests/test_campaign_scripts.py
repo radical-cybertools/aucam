@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -11,10 +12,18 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from aucam import CampaignOutcome, SchedulingContext, WorkflowResult
+from aucam import (
+    CampaignBudget,
+    CampaignOutcome,
+    CampaignSpec,
+    SchedulingContext,
+    WorkflowConfig,
+    WorkflowResult,
+)
 from aucam.queue import QueueSnapshot
 from aucam.types import LaunchRequest
 
+from .engine import run_campaign
 from .test_demo_and_ddsim_cpus import CAMPAIGNS, _load
 
 # ── The exit code of run_campaign.py ──────────────────────────────────────────
@@ -98,7 +107,8 @@ def _restarted(make, *results):
     for result in results:
         old.on_complete(result)
     new.restore(json.loads(json.dumps(old.state())))  # as through a checkpoint
-    assert new.state() == old.state()
+    clock = "elapsed_s"  # goes on while this test runs
+    assert {**new.state(), clock: 0} == {**old.state(), clock: 0}
     return old, new
 
 
@@ -141,6 +151,161 @@ def test_impress_keeps_its_designs_over_a_restart(monkeypatch) -> None:
     assert old.results() == new.results() == 3
     # What a design costs, which its stop rules compare with.
     assert new._reference_cost() == pytest.approx(0.2)
+
+
+# ── impress: the goal counts every type ───────────────────────────────────────
+
+
+def test_impress_goes_on_when_its_first_type_is_set_aside() -> None:
+    """Results count across the types, so one that keeps failing ends nothing."""
+    mod = _load("impress_campaign", "controller")
+
+    async def fails(flow) -> None:
+        raise RuntimeError("no such target")
+
+    async def works(flow, reporter) -> None:
+        await reporter.emit(score=0.5)
+
+    def config(name: str, workflow) -> WorkflowConfig:
+        return WorkflowConfig(name=name, workflow=workflow, spending_limit={"cpu_hours": 1.0})
+
+    spec = CampaignSpec(
+        name="impress",
+        budget=CampaignBudget(2, 2),
+        controller=mod.MultiArmController(["high", "marginal"], goal_n=12, in_flight_per_type=1),
+        workflows=[config("high", fails), config("marginal", works)],
+        policy_interval_s=0.02,
+        shutdown_timeout_s=5.0,
+    )
+    out = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30))
+    assert out.exit_reason == "goals_satisfied"
+    assert out.completed["marginal"] >= 12
+
+
+def test_impress_credits_results_of_every_type(monkeypatch) -> None:
+    controller = _load("impress_campaign", "controller").MultiArmController(["high", "marginal"])
+
+    def done(wf_type: str, score: float, rc: int = 0) -> float:
+        return controller.progress(
+            WorkflowResult(f"c.{wf_type}.1", wf_type, rc, 1.0, final_score=score)
+        )
+
+    assert done("high", 0.5) == done("marginal", 0.5) == 1.0
+    assert done("high", 0.0) == done("marginal", 0.5, rc=1) == 0.0
+
+    mod = _load("impress_campaign", "quality")
+    monkeypatch.setattr(mod, "satisfying_designs", lambda metrics: metrics.get("n", 0))
+    quality = mod.QualityController(
+        ["high", "marginal"], bars={}, quality_bar=0.5, goal_n=4, no_design=1.0, patience=1.0
+    )
+    run = WorkflowResult("c.marginal.1", "marginal", 0, 1.0, final_metrics={"n": 3})
+    assert quality.progress(run) == 3.0
+
+
+def test_impress_telemetry_is_kept_over_a_restart(tmp_path) -> None:
+    mod = _load("impress_campaign", "controller")
+    path = tmp_path / "telemetry.jsonl"
+
+    def make():
+        return mod.MultiArmController(["high"], telemetry_path=str(path))
+
+    def events() -> list[dict]:
+        return [json.loads(line) for line in path.read_text().splitlines()]
+
+    old = make()
+    old._t0 -= 100.0  # it ran for 100 s
+    old.record({"event": "before"})
+    state = json.loads(json.dumps(old.state()))
+    new = make()
+    new.restore(state)
+    new.record({"event": "after"})
+    assert [e["event"] for e in events()] == ["before", "after"]
+    assert events()[1]["t"] >= events()[0]["t"] >= 100.0  # one clock for both
+
+    fresh = make()  # a campaign that starts from nothing replaces the file
+    fresh.record({"event": "fresh"})
+    assert [e["event"] for e in events()] == ["fresh"]
+
+
+def test_impress_sets_up_its_log_before_it_writes_to_it(monkeypatch) -> None:
+    mod = _load("impress_campaign", "run_campaign")
+    seen: list[str] = []
+
+    async def run(*a) -> int:
+        return 0
+
+    monkeypatch.setattr(mod, "run", run)
+    monkeypatch.setattr(mod, "_setup_logging", lambda *a: seen.append("setup"))
+    monkeypatch.setattr(mod.logger, "info", lambda *a: seen.append("line"))
+    monkeypatch.setenv("IMPRESS_A_MOCK_SPREAD", "6")
+    monkeypatch.setattr(sys, "argv", ["run_campaign.py", "--multi-arm"])
+    monkeypatch.chdir(CAMPAIGNS / "impress_campaign")
+    assert mod.main() == 0
+    assert seen[0] == "setup" and "line" in seen
+
+
+# ── A campaign whose runs all fail stops ──────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "campaign",
+    ["ddsim_aucam", "hpc_campaign", "impress_campaign", "rose_campaign", "impeccable_campaign"],
+)
+def test_every_campaign_config_stops_after_failures_in_a_row(campaign, monkeypatch) -> None:
+    config = _load(campaign, "config")
+    monkeypatch.setitem(sys.modules, config.__name__, config)  # its loader looks types up
+    files = sorted((CAMPAIGNS / campaign / "campaign_configs").glob("campaign*.yaml"))
+    assert files
+    for path in files:
+        assert (config.load_campaign(str(path)).max_consecutive_failures or 0) > 0, path.name
+
+
+@pytest.mark.parametrize("path", sorted(CAMPAIGNS.glob("*/run_campaign.py")), ids=str)
+def test_every_campaign_spec_sets_the_stop(path) -> None:
+    source = path.read_text()
+    assert source.count("return CampaignSpec(") + source.count("spec = CampaignSpec(") == (
+        source.count("max_consecutive_failures=")
+    )
+
+
+# ── impeccable: times are compared on the seeds both arms finished ────────────
+
+
+def test_impeccable_pairs_an_arm_only_with_seeds_it_finished(capsys) -> None:
+    def run(time_s: float, met: bool = True, units: float = 100.0) -> dict:
+        return {
+            "impeccable": {
+                "goal_met": met,
+                "time_to_goal_s": time_s if met else None,
+                "units_total": units,
+            }
+        }
+
+    runs = {
+        ("split", 4.0): {1: run(2.0), 2: run(2.0), 3: run(8.0, units=400.0)},
+        # Twice as slow on both seeds it finished; seed 3 it did not.
+        ("steer", 4.0): {1: run(4.0), 2: run(4.0), 3: run(0, met=False, units=400.0)},
+        # Never ran seed 3: its units are compared on the two it has.
+        ("rank0", 4.0): {1: run(2.0), 2: run(2.0)},
+    }
+    _load("impeccable_campaign", "summarize").paired(runs)
+    rows = {line.split()[0]: line for line in capsys.readouterr().out.splitlines() if line}
+    assert "2/3" in rows["steer"] and "2.00x" in rows["steer"] and "1.00x" in rows["steer"]
+    assert rows["rank0"].count("1.00x") == 2
+
+
+@pytest.mark.parametrize(
+    "script", sorted(CAMPAIGNS.glob("*/delta_env_setup.sh")), ids=lambda p: p.parent.name
+)
+def test_delta_environments_hold_a_copy_of_python(script) -> None:
+    """Dragon resolves links: with a linked Python its workers leave the environment."""
+    made = [
+        x.strip()
+        for x in script.read_text().splitlines()
+        if x.strip().startswith("python3 -m venv")
+    ]
+    assert made
+    assert all("--copies" in x for x in made if "BOLTZ" not in x), made
 
 
 # ── impress: how often a run is looked at ─────────────────────────────────────

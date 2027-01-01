@@ -11,6 +11,8 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Changed
 
+- The HPC and demo campaigns end after 3 failed runs in a row, and ROSE and IMPECCABLE after 10
+  (`max_consecutive_failures`).
 - **Breaking:** a campaign waits for all of its goals. With both `goal_type` /
   `goal_n` and `Goal` objects from `goals()`, whichever was reached first used to
   end it, with `exit_reason="goals_satisfied"` and the other goal unmet. The count
@@ -190,6 +192,15 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Fixed
 
+- IMPRESS campaign: a workflow type that is set aside no longer ends a `--multi-arm` campaign
+  because it is listed first, and the results of every type count as progress. `--multi-arm` uses
+  `max_consecutive_failures`, a restart adds to the telemetry file instead of replacing it, and
+  the lines about the mock reach the log.
+- DDSim campaign: a run that ends without a prediction reports no score. It reported one between
+  0 and 1, which could be listed as the best.
+- IMPECCABLE campaign: the paired times of `summarize.py` compare the seeds both arms finished.
+- ROSE and IMPECCABLE campaigns on Delta: the environments hold a copy of Python, which Dragon
+  needs. Make an existing one again.
 - A `stop()` or a SIGTERM is no longer lost on Python 3.11 when it comes just as a workflow
   finishes: `asyncio.wait_for()` swallowed the cancellation there, and the campaign ran on to
   its end. A `stop()` called while `run()` is still starting telemetry is kept too, and ends
