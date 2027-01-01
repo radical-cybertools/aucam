@@ -549,3 +549,16 @@ def test_figures_can_be_forced_and_refused(tmp_path, name) -> None:
     assert "PLOTTED" in _sweep(tmp_path / "a", name, {}, FIGURES="1")
     full = dict.fromkeys(_figure_arms(name), 3)
     assert "PLOTTED" not in _sweep(tmp_path / "b", name, full, FIGURES="0")
+
+
+# ── impeccable: what --stage-cpus is ──────────────────────────────────────────
+
+
+def test_impeccable_readme_makes_no_claim_about_capacity() -> None:
+    """Nothing limits the CPUs the campaign uses at once, so no result is about them."""
+    folder = CAMPAIGNS / "impeccable_campaign"
+    readme = " ".join((folder / "README.md").read_text().split()).lower()
+    for claim in ("whole allocation", "capacity", "cpu count", "at 2 cpus", "at 8 cpus"):
+        assert claim not in readme, claim
+    source = (folder / "run_campaign.py").read_text()
+    assert '"--stage-cpus"' in source and '"--cpus"' in source  # the old name still works

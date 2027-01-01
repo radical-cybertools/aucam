@@ -1,4 +1,4 @@
-"""Tabulate run_experiments.sh: one row per arm and CPU count, means ± SD over seeds.
+"""Tabulate run_experiments.sh: one row per arm and CPUs per stage, means ± SD over seeds.
 
     python summarize.py results
 
@@ -29,9 +29,9 @@ ORDER = ("split", "pool", "flood", "steer", "rank0", "rank", "full")
 
 #: Run, but not shown.  Both are measured and both earn a sentence in the
 #: README rather than a row.  `rank` is `rank0` plus cancelling a hopeless
-#: `fg` run, which moves no target on any seed at any CPU count.  `full` is
+#: `fg` run, which moves no target on any seed.  `full` is
 #: `rank0` plus this directory's scheduling policy, which ties `rank0` on
-#: targets, campaigns and units at every CPU count and loses to it on `fg`
+#: targets, campaigns and units and loses to it on `fg`
 #: runs; its one advantage is wall time, and wall time here is tasks sleeping
 #: a mock duration, so the campaign does not claim it.  `--all` shows both.
 HIDDEN = frozenset({"rank", "full"})

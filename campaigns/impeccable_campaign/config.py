@@ -1,7 +1,7 @@
 """Configuration, loaded from campaign_configs/*.yaml.
 
 global.yaml is how AuCaM itself runs; campaign.yaml (laptop) and
-campaign_hpc.yaml (Delta) hold the capacity, the goal, the controller and
+campaign_hpc.yaml (Delta) hold the budget, the goal, the controller and
 scheduler settings, the stage workflow types and the IMPECCABLE workload.
 
 The funnel's numbers -- library, stage errors, costs, caps, the per-target

@@ -78,8 +78,7 @@ def build_spec(name: str, ccfg: CampaignConfig, *, summary_path: str | None = No
     policy = make_policy(ccfg.scheduler, cap)
 
     def fixed(stage: str) -> dict:
-        """A stage's fixed resources under --scheduler fifo, never more than the
-        campaign's capacity: a workflow asking for more could never start."""
+        """A stage's fixed resources under --scheduler fifo, up to --stage-cpus."""
         res = dict(ccfg.stages[stage].resources or {})
         if res.get("cpus") is not None:
             res["cpus"] = min(float(res["cpus"]), cap)
@@ -170,10 +169,12 @@ def _parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.ArgumentParser
     )
     p.add_argument("--targets", type=int, default=None, help="override the workload's target count")
     p.add_argument(
+        "--stage-cpus",
         "--cpus",
+        dest="cpus",
         type=float,
         default=ccfg.budget.capacity.get("cpus"),
-        help="the campaign's CPU capacity",
+        help="the most CPUs one stage workflow gets; it does not limit the campaign",
     )
     p.add_argument("--seed", type=int, default=None, help="the run seed: picks the target")
     p.add_argument("--time-scale", type=float, default=ccfg.impeccable.time_scale)

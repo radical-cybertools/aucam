@@ -11,6 +11,9 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Changed
 
+- IMPECCABLE campaign: `--cpus` is now `--stage-cpus`, the most CPUs one stage workflow gets. The
+  old name still works. It never limited the CPUs in use at once, so the README no longer draws
+  conclusions from it.
 - The HPC and demo campaigns end after 3 failed runs in a row, and ROSE and IMPECCABLE after 10
   (`max_consecutive_failures`).
 - **Breaking:** a campaign waits for all of its goals. With both `goal_type` /

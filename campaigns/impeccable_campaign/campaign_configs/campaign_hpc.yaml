@@ -21,6 +21,8 @@ scheduler: impeccable
 budget:
   max_concurrent: 64
   max_concurrency_per_workflow: 32
+  # The most CPUs one stage workflow gets.  Not a limit on the campaign: the
+  # engine decides how many tasks run at once.
   capacity:
     cpus: 64
   spending:
