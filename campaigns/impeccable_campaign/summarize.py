@@ -46,7 +46,10 @@ def ms(xs, fmt="{:.1f}"):
 
 
 def paired(runs, base: str = "split", hide=frozenset()) -> None:
-    """Every arm against the baseline, on the seeds the baseline finished."""
+    """Every arm against the baseline, on the seeds the baseline finished.
+
+    The times are averaged over the seeds both finished.
+    """
     cpus_list = sorted({c for _, c in runs})
     head = (
         f"{'arm':6s} {'cpus':>4s} {'n':>3s} {'time s':>13s} {'vs base':>8s} "
@@ -60,8 +63,6 @@ def paired(runs, base: str = "split", hide=frozenset()) -> None:
         seeds = [s for s, r in bs.items() if r["impeccable"]["goal_met"]]
         if not seeds:
             continue
-        bt = st.mean([bs[s]["impeccable"]["time_to_goal_s"] for s in seeds])
-        bu = st.mean([bs[s]["impeccable"]["units_total"] for s in seeds])
         for arm in [a for a in ORDER if (a, cpus) in runs and a not in hide] + sorted(
             {a for a, c in runs if c == cpus and a not in ORDER and a not in hide}
         ):
@@ -69,12 +70,14 @@ def paired(runs, base: str = "split", hide=frozenset()) -> None:
             got = [s for s in seeds if s in rs]
             if not got:
                 continue
-            t = [
-                rs[s]["impeccable"]["time_to_goal_s"]
-                for s in got
-                if rs[s]["impeccable"]["goal_met"]
-            ]
+            # Each ratio is over the same seeds on both sides: the hard seeds are
+            # slow for every arm, so one the arm did not finish must not count
+            # in the baseline's time either.
+            both = [s for s in got if rs[s]["impeccable"]["goal_met"]]
+            t = [rs[s]["impeccable"]["time_to_goal_s"] for s in both]
             u = [rs[s]["impeccable"]["units_total"] for s in got]
+            bt = st.mean([bs[s]["impeccable"]["time_to_goal_s"] for s in both]) if both else None
+            bu = st.mean([bs[s]["impeccable"]["units_total"] for s in got])
             # `n` counts the seeds the time column averages, not the seeds
             # compared: an arm that did not finish one of them is timed on
             # fewer, and len(got) would overstate that sample.
