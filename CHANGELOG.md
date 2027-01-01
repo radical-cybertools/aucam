@@ -192,6 +192,8 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Fixed
 
+- IMPRESS campaign: the even split shares out every free slot one type at a time. With several
+  free at once it gave two to the same type.
 - IMPRESS campaign: a workflow type that is set aside no longer ends a `--multi-arm` campaign
   because it is listed first, and the results of every type count as progress. `--multi-arm` uses
   `max_consecutive_failures`, a restart adds to the telemetry file instead of replacing it, and

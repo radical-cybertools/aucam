@@ -244,6 +244,20 @@ def test_impress_sets_up_its_log_before_it_writes_to_it(monkeypatch) -> None:
     assert seen[0] == "setup" and "line" in seen
 
 
+def test_the_even_split_covers_every_type_in_one_round() -> None:
+    policy = _load("impress_campaign", "scheduler").make_policy("even", reward_fn=None)
+    types = ["high", "marginal", "dead"]
+    queue = [LaunchRequest.make(t) for t in types for _ in range(2)]
+
+    def picked(slots: int, running: dict[str, int] | None = None) -> list[str]:
+        ctx = SchedulingContext(running or {}, slots, 9, None, [], 0, "c")
+        return [r.workflow_type for r in policy.select(queue, ctx)]
+
+    assert picked(4) == ["high", "marginal", "dead", "high"]
+    assert picked(3, {"high": 1}) == ["marginal", "dead"]
+    assert sorted(picked(9)) == sorted(types * 2)
+
+
 # ── A campaign whose runs all fail stops ──────────────────────────────────────
 
 
