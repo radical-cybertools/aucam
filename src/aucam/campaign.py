@@ -220,6 +220,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # Workflows cancelled only because AuCaM or its engine stopped, by wf_id:
         # the final checkpoint keeps them (see _keep_interrupted).
         self._interrupted: dict[str, ActiveWorkflowRecord] = {}
+        # Workflows told to PAUSE and not yet to RESUME, for the checkpoint.  By id,
+        # not read off the instances: one that stopping AuCaM interrupted has none.
+        self._paused_ids: set[str] = set()
         # Checkpoints: sequence of the latest one built and written (see _write_ckpt).
         self._ckpt_seq = 0
         self._ckpt_written = 0
@@ -1211,6 +1214,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # controller with its own observe() has it too: LaunchRule reads it.
         obs["held_requests"] = self._held_requests()
         obs.setdefault("quarantined", dict(self._quarantined))  # and this one
+        # paused: wf_ids waiting for a RESUME.  After a restart it is the only
+        # thing that tells a controller which of them it still has to resume.
+        obs.setdefault("paused", [wf_id for wf_id, i in self._active.items() if i.paused])
         try:
             result, decided_by = await self._decide(obs)
         finally:
@@ -1792,7 +1798,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # period, at once otherwise.
         for inst in list(self._active.values()):
             if not inst.future.done() and inst.cancel_mode is None:
-                await self._cancel(inst)
+                if inst.adopted_at is not None and inst.wf_id in self._interrupted:
+                    # The next run follows its program again, so it gets no CANCEL.
+                    self._force_cancel(inst)
+                else:
+                    await self._cancel(inst)
 
         if self._active:
             # asyncio.wait() leaves what is still running to _force_cancel(), which
@@ -1931,6 +1941,16 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                     kept,
                 )
                 ckpt = None
+            elif ckpt is None and ckpt_path.exists():
+                # It is there but cannot be read.  Kept, because the new run
+                # would overwrite the only record of what was spent.
+                kept = archive_checkpoint(ckpt_path, "unreadable")
+                logger.error(
+                    "[CM] %s: the checkpoint cannot be read — starting from scratch, with "
+                    "nothing spent; it is now %s",
+                    self.name,
+                    kept,
+                )
             if ckpt is not None:
                 self._restore_from_checkpoint(ckpt)
                 restored = True

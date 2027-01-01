@@ -94,7 +94,8 @@ class CampaignCheckpoint:
     # Active workflows at checkpoint time
     active: list[ActiveWorkflowRecord] = field(default_factory=list)
 
-    # wf_ids that were paused (PAUSE signal sent, RESUME not yet sent)
+    # wf_ids, of those in ``active``, that were paused (PAUSE signal sent, RESUME
+    # not yet sent): a restart that follows one goes on waiting for its RESUME
     paused_wf_ids: list[str] = field(default_factory=list)
 
     # DAG dependency unlock state: target workflow types whose lock was already

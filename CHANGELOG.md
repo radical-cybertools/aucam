@@ -140,6 +140,7 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Added
 
+- `obs["paused"]`: the workflows waiting for a `RESUME`, also after a restart.
 - `CampaignOutcome.stop_reasons`: why the controller stopped workflows, per type and with
   how often. The summary file shows it, and now also the types that were set aside, with
   the requests dropped with them, and the types that could never run.
@@ -190,6 +191,17 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Fixed
 
+- After a restart, a program of a type with `survives_restart` that died while AuCaM was away
+  is run again however long that was. If its last report was older than `stale_timeout_s`, it
+  was cancelled and its work was dropped.
+- A paused program stays paused over a restart, until the controller sends `RESUME`. AuCaM
+  took its silence for a lost workflow, sent it CANCEL and ran it again from the beginning.
+- FINISH stops a program that AuCaM follows after a restart. It counted as completed, but was
+  never told to stop.
+- Stopping AuCaM no longer sends CANCEL to a program it follows after a restart whose type
+  has a grace period: the next run follows it again.
+- A checkpoint that cannot be read is moved aside as `<name>.unreadable-<time>.json`, with an
+  error in the log. The new run used to overwrite it, and with it the record of what was spent.
 - A `stop()` or a SIGTERM is no longer lost on Python 3.11 when it comes just as a workflow
   finishes: `asyncio.wait_for()` swallowed the cancellation there, and the campaign ran on to
   its end. A `stop()` called while `run()` is still starting telemetry is kept too, and ends
