@@ -290,8 +290,8 @@ class MultiArmController(CampaignController):
         ]
         super().__init__(
             launch=workflow_types,
-            goal_type=workflow_types[0],  # counted across all types in is_goal_reached()
-            goal_n=goal_n,
+            # No goal_type: the goal is counted over every type (is_goal_reached).
+            # With one, AuCaM ends the campaign when that type is set aside.
             rules=rules,
         )
         self._types = workflow_types
@@ -304,10 +304,10 @@ class MultiArmController(CampaignController):
         self._cycle = 0
 
         self._tel_path = Path(telemetry_path) if telemetry_path else None
+        # Opened at the first event, which comes after restore(): a campaign that
+        # goes on from a checkpoint adds to the file, a new one replaces it.
         self._tel_fh = None
-        if self._tel_path:
-            self._tel_path.parent.mkdir(parents=True, exist_ok=True)
-            self._tel_fh = open(self._tel_path, "w")  # noqa: SIM115
+        self._tel_mode = "w"
 
     # ── Goal ──────────────────────────────────────────────────────────────────
 
@@ -324,16 +324,27 @@ class MultiArmController(CampaignController):
     def is_goal_reached(self) -> bool:
         return self.results() >= self._goal_n
 
+    def progress(self, result: WorkflowResult) -> float:
+        """What this run added to results(), whichever type it is."""
+        score = result.final_score
+        return float(result.returncode == 0 and isinstance(score, (int, float)) and score > 0.0)
+
     # ── Checkpoint ────────────────────────────────────────────────────────────
 
     def state(self) -> dict:
-        """The counters, and the scores that results() counts toward the goal."""
-        return {**super().state(), "scores": {t: list(v) for t, v in self._scores.items()}}
+        """The counters, the scores that results() counts toward the goal, and the clock."""
+        return {
+            **super().state(),
+            "scores": {t: list(v) for t, v in self._scores.items()},
+            "elapsed_s": self._elapsed(),
+        }
 
     def restore(self, state) -> None:
         super().restore(state)
         if isinstance(state, dict):
             self._scores = self._per_type_lists(state.get("scores"))
+            self._t0 = time.monotonic() - float(state.get("elapsed_s") or 0.0)
+            self._tel_mode = "a"
 
     def _per_type_lists(self, saved) -> dict[str, list[float]]:
         """Saved numbers per workflow type, with an entry for every type."""
@@ -500,6 +511,11 @@ class MultiArmController(CampaignController):
         self._write_event({**event, "t": self._elapsed()})
 
     def _write_event(self, event: dict) -> None:
-        if self._tel_fh:
-            self._tel_fh.write(json.dumps(event) + "\n")
-            self._tel_fh.flush()
+        if self._tel_path is None:
+            return
+        if self._tel_fh is None:
+            self._tel_path.parent.mkdir(parents=True, exist_ok=True)
+            self._tel_fh = open(self._tel_path, self._tel_mode)  # noqa: SIM115
+            self._tel_mode = "a"  # get_summary() closes it; anything later is added
+        self._tel_fh.write(json.dumps(event) + "\n")
+        self._tel_fh.flush()
