@@ -20,6 +20,7 @@ from aucam import (
     PolicyResult,
     SchedulingPolicy,
     WorkflowConfig,
+    WorkflowDependency,
 )
 
 from .engine import run_campaign
@@ -267,3 +268,65 @@ def test_launch_rule_still_works_beside_a_cancel_rule_on_dict_scores() -> None:
 
     outcome = _run(Three(rules=rules), sim)
     assert outcome.cancelled["sim"] >= 3 and outcome.controller_errors == 0
+
+
+# ── An observe() that returns nothing, and a request used twice ───────────────
+
+
+@pytest.mark.parametrize("returned", [None, [], "obs"])
+def test_observe_that_returns_no_dict_is_an_error_not_a_lost_cycle(returned, caplog) -> None:
+    class Forgets(CampaignController):
+        def observe(self, **kw):
+            super().observe(**kw)
+            return returned
+
+    with caplog.at_level(logging.WARNING, logger="aucam"):
+        outcome = _run(Forgets(launch=["sim"], goal_type="sim", goal_n=2), quick)
+    assert outcome.exit_reason == "goals_satisfied" and outcome.completed == {"sim": 2}
+    assert outcome.controller_errors > 0
+    assert "observe() returned" in caplog.text
+
+
+class _SameThrice(CampaignController):
+    """Asks for three runs with one request object."""
+
+    def __init__(self, over: int = 1, **kw) -> None:
+        super().__init__(**kw)
+        self.request, self.over, self.n = LaunchRequest.make("sim"), over, 0
+
+    def decide(self, obs: dict) -> PolicyResult:
+        self.n += 1
+        done = self.completed.get("sim", 0) >= 3
+        return PolicyResult(
+            launch_requests=[self.request] * (3 // self.over) if self.n <= self.over else [],
+            terminate=done,
+        )
+
+
+@pytest.mark.parametrize("over", [1, 3])
+def test_one_request_object_asked_for_three_times_runs_three_times(over) -> None:
+    outcome = _run(_SameThrice(over), quick, {"launch_on_start": False})
+    assert outcome.completed == {"sim": 3}
+
+
+def test_one_request_object_held_by_a_dependency_runs_as_often_as_asked() -> None:
+    def config(name: str, **kw) -> WorkflowConfig:
+        return WorkflowConfig(
+            name=name,
+            workflow=quick,
+            spending_limit={"cpu_hours": 1.0},
+            resources={"cpus": 1},
+            **kw,
+        )
+
+    spec = CampaignSpec(
+        name="held",
+        budget=CampaignBudget(1, 1),
+        controller=_SameThrice(),
+        workflows=[config("first"), config("sim", launch_on_start=False)],
+        dependencies=[WorkflowDependency("first", "sim")],
+        policy_interval_s=0.02,
+        idle_exit_s=0.5,
+    )
+    outcome = asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=30))
+    assert outcome.completed["sim"] == 3

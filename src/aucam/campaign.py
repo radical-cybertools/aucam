@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import math
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, MutableMapping
 from typing import Any
 
 from . import _asyncflow
@@ -368,11 +369,20 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             self._quarantine_dropped += 1
             return
         self._warn_unusable_limit(request)
+        if self._is_waiting(request):
+            # The same object again, as in [request] * 3: one more run.  The queue
+            # tells its requests apart by identity, so it needs one of its own.
+            request = dataclasses.replace(request, context=dict(request.context))
         if wf_type in self._dep_satisfied:
             self._queue.push(request)
             self._slot_event.set()
         else:
             self._dep_pending.setdefault(wf_type, []).append(request)
+
+    def _is_waiting(self, request: LaunchRequest) -> bool:
+        """Is this very object queued, or held by a dependency, already?"""
+        held = self._dep_pending.get(request.workflow_type, ())
+        return any(r is request for r in (*self._queue.candidates(), *held))
 
     # ── Internals ────────────────────────────────────────────────────────────
 
@@ -748,12 +758,18 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             # up only to be immediately rejected inside (e.g. IMPRESS gate 5), so
             # we drop it here before it starts.
             wfc = self._wf_config(req.workflow_type)
+            left = self._budget_left()
             for dim, floor_val in wfc.budget_floor.items():
                 if alloc.spending_limit.get(dim, 0.0) < floor_val - 1e-12:
                     self._queue.remove_request(req)
                     self._unfit_logged.discard(id(req))
                     self._unfit_dropped += 1
-                    dropped += 1
+                    if floor_val > left.get(dim, math.inf) + 1e-12:
+                        # Only then is it the campaign's budget that is spent.
+                        # A floor above what the type is given says nothing
+                        # about what is left: others may run, and so may this
+                        # type when a request names enough for it.
+                        dropped += 1
                     logger.info(
                         f"[SCHEDULER-{self.name}] DROP {req.workflow_type}: "
                         f"spending_limit[{dim}]="
@@ -1071,7 +1087,10 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         """Call the controller's observe(); on an error use the base observe()."""
         ctrl = self.spec.controller
         try:
-            return ctrl.observe(**kwargs)
+            obs = ctrl.observe(**kwargs)
+            if not isinstance(obs, MutableMapping):
+                raise TypeError(f"observe() returned {type(obs).__name__}, not a dict")
+            return obs
         except Exception as exc:
             self._controller_errors += 1
             logger.warning(

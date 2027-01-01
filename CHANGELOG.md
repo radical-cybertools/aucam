@@ -190,6 +190,13 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Fixed
 
+- A request dropped because its type's `budget_floor` is above what the type is given no longer
+  ends the campaign with `spending_limit` while there is budget left: it could end before
+  `decide()` was ever asked. It ends for its budget only when what is left is below the floor.
+- An `observe()` that returns something other than a dict counts as a controller error, and the
+  built-in one is used. Every cycle failed before, with `controller_errors` at 0.
+- A `LaunchRequest` object that is asked for again while it waits, as in `[request] * 3`, gives
+  one run each time. All but one of them were lost.
 - A `stop()` or a SIGTERM is no longer lost on Python 3.11 when it comes just as a workflow
   finishes: `asyncio.wait_for()` swallowed the cancellation there, and the campaign ran on to
   its end. A `stop()` called while `run()` is still starting telemetry is kept too, and ends
