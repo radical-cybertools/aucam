@@ -16,7 +16,9 @@ module load anaconda3_cpu >/dev/null 2>&1 || true
 : "${ROSE_VENV:=$HOME/ve/rose-campaign}"
 if [ ! -d "$ROSE_VENV" ]; then
     echo "creating $ROSE_VENV"
-    python3 -m venv "$ROSE_VENV"
+    # --copies: Dragon resolves links, and with a linked python its workers
+    # would start the system one, outside this environment.
+    python3 -m venv --copies "$ROSE_VENV"
 fi
 # shellcheck disable=SC1091
 source "$ROSE_VENV/bin/activate"

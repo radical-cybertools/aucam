@@ -16,7 +16,9 @@ module load anaconda3_cpu >/dev/null 2>&1 || true
 : "${IMPECCABLE_VENV:=$HOME/ve/impeccable-campaign}"
 if [ ! -d "$IMPECCABLE_VENV" ]; then
     echo "creating $IMPECCABLE_VENV"
-    python3 -m venv "$IMPECCABLE_VENV"
+    # --copies: Dragon resolves links, and with a linked python its workers
+    # would start the system one, outside this environment.
+    python3 -m venv --copies "$IMPECCABLE_VENV"
 fi
 # shellcheck disable=SC1091
 source "$IMPECCABLE_VENV/bin/activate"
