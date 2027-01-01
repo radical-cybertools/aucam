@@ -23,6 +23,7 @@ from ._campaign_support import (
 from .checkpoint import (
     ActiveWorkflowRecord,
     CampaignCheckpoint,
+    SavedRecords,
     checkpoint_path,
     known_fields,
     write_checkpoint,
@@ -82,7 +83,7 @@ class CheckpointMixin:
             type_resource_stats=self._type_resource_stats,
             type_totals=self._type_totals,
             type_raised={"spending": self._type_raised},
-            allocations=[dataclasses.asdict(r) for r in self._allocations],
+            allocations=SavedRecords.of(self._allocation_rows()),
             pending_credit=dict(self._pending_credit),
             goals=[dataclasses.asdict(g) for g in self._goals],
             metric_range={k: list(v) for k, v in self._metric_range.items()},
@@ -226,6 +227,7 @@ class CheckpointMixin:
             for r in ckpt.allocations
         ]
         self._alloc_by_id = {r.workflow_id: r for r in self._allocations}
+        self._alloc_rows = []
         self._pending_credit = dict(ckpt.pending_credit)
         raised = ckpt.type_raised or {}
         self._type_raised = {k: dict(v) for k, v in (raised.get("spending") or {}).items()}

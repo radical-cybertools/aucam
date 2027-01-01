@@ -18,6 +18,7 @@ from ._campaign_support import (
     logger,
 )
 from ._cancelling import _finished_itself
+from .checkpoint import SavedRecord
 from .reporter import clean_report
 from .types import (
     AllocationRecord,
@@ -129,6 +130,12 @@ class FinishMixin:
         for rec in self._allocations:
             rec.pending = rec.workflow_id in open_ids and not self._done
         return list(self._allocations)
+
+    def _allocation_rows(self) -> list[SavedRecord]:
+        """The history as it is saved and shown, each record converted once."""
+        for rec in self._allocations[len(self._alloc_rows) :]:
+            self._alloc_rows.append(SavedRecord(rec, changing=("credit", "pending")))
+        return self._alloc_rows
 
     def _on_done(self, fut: asyncio.Future, _inst: _WorkflowInstance) -> None:
         """Account for a finished workflow: status, spending, result, hooks.
@@ -341,6 +348,7 @@ class FinishMixin:
             final_metrics,
             extra_keys,
             _inst.reported_spend,
+            events_from=_inst.events_from,
         )
         if rc == 0 and _inst.spending_limit:
             # It finished, so it was not cancelled at its limit (T2) -- but a

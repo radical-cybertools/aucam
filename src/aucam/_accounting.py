@@ -60,6 +60,7 @@ class AccountingMixin:
         final_metrics: dict,
         extra_keys: Iterable[str] = (),
         reported_spend: dict[str, float] | None = None,
+        events_from: int = 0,
     ) -> tuple[dict[str, float], dict]:
         """Compute actual spending and observability profile for one completed workflow.
 
@@ -106,7 +107,9 @@ class AccountingMixin:
         node_id = final_metrics.get("node_id") or final_metrics.get("node") or None
         if telemetry is not None:
             try:
-                prof = self._correlate_from_jsonl(wf_id, wall_s, telemetry, node_id=node_id)
+                prof = self._correlate_from_jsonl(
+                    wf_id, wall_s, telemetry, node_id=node_id, events_from=events_from
+                )
             except Exception:
                 logger.debug("[CM] JSONL correlation failed for %s", wf_id, exc_info=True)
         if not prof:
@@ -122,6 +125,7 @@ class AccountingMixin:
         wall_s: float,
         telemetry: Any,
         node_id: str | None = None,
+        events_from: int = 0,
     ) -> dict:
         """Find the block's time window and average its ResourceUpdate samples.
 
@@ -132,13 +136,16 @@ class AccountingMixin:
         immediately in _on_done, before the background JSONL writer has flushed.
         Post-hoc path (when event_log is absent):
         reads from the settled JSONL file on disk.
+
+        ``events_from`` is how long the log was when the workflow was launched:
+        nothing before that is about it.
         """
         # ── Live path: in-memory event log (always current, no flush race) ──────
         event_log = _asyncflow.event_log(telemetry)
         if event_log:
 
             def _iter_log():
-                for ev in event_log:
+                for ev in event_log[events_from:]:
                     yield {
                         "event_type": getattr(ev, "event_type", None),
                         "event_time": getattr(ev, "event_time", None),

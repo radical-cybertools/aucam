@@ -11,6 +11,9 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Changed
 
+- A long campaign no longer slows down with every workflow that finished: its history is converted
+  once for `obs["allocations"]` and the checkpoint, and each telemetry event is read once. The
+  checkpoint holds one line per finished workflow and reads the same.
 - A workflow type that keeps failing waits before it is launched again: 1, 2, 4 … seconds after the
   second failure in a row, up to `CampaignSpec.max_relaunch_wait_s` (60; 0 turns it off). Runs that
   failed at once were launched again without a pause, about 90 times a second. A success ends the

@@ -327,6 +327,7 @@ class _WorkflowInstance:
         "workflow_type",
         "future",
         "started_at",
+        "events_from",
         "charge_rate",
         "last_report",
         "metric_best",
@@ -370,6 +371,7 @@ class _WorkflowInstance:
         self.workflow_type = workflow_type
         self.future = future
         self.started_at = started_at
+        self.events_from = 0  # length of the telemetry's event log at its launch
         self.request = request
         self.last_report: Any = None
         # This workflow's own [min, max] per metric over all of its reports.

@@ -394,6 +394,7 @@ class LaunchMixin:
         )
 
         self._wf_tags[wf_id] = wf_id
+        events_from = len(_asyncflow.event_log(self._telemetry))
         charge_rate = _charge_rate(resources, wfc.cost_rate)
         future = self._make_future(wfc, wf_id, request.context, limit, resources, charge_rate)
         inst = _WorkflowInstance(
@@ -410,6 +411,7 @@ class LaunchMixin:
         # so for a type that limits that wait the run clock starts at the
         # launch and its first task event or report corrects it.
         inst.awaits_real_start = wfc.max_start_wait_s is not None
+        inst.events_from = events_from
         self._active[wf_id] = inst
         # A workflow holds its spending limit against the campaign's (like a
         # reservation): it can never spend more.

@@ -43,6 +43,7 @@ from .checkpoint import (
     CHECKPOINT_VERSION,
     FINISHED_EXIT_REASONS,
     ActiveWorkflowRecord,
+    SavedRecord,
     archive_checkpoint,
     read_checkpoint,
     serialize_checkpoint,
@@ -275,6 +276,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # per finished workflow, and credit waiting for workflows not finished.
         self._allocations: list[AllocationRecord] = []
         self._alloc_by_id: dict[str, AllocationRecord] = {}
+        self._alloc_rows: list[SavedRecord] = []  # _allocations as dicts and JSON
         self._pending_credit: dict[str, float] = {}
         # Per-type peak CPUs / GPUs in use at once, successful workflows:
         # {workflow_type: {key: {"n": int, "mean": float}}}
@@ -284,6 +286,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
         # Last telemetry snapshot — updated each policy cycle, used by _drain_queue.
         self._last_telemetry: TelemetrySnapshot = TelemetrySnapshot()
+        self._events_read = 0  # how much of the event log _node_latest holds
+        self._node_latest: dict[str, NodeResources] = {}  # per "{backend}/{node_id}"
 
         # Task-level accounting (requested resources × duration from AsyncFlow
         # task events).  _wf_tags maps an asyncflow.workflow_id tag (the wf_id,
@@ -1006,9 +1010,13 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             )
             self._unread_since = None
 
+    def _allocation_dicts(self) -> list[dict]:
+        """obs["allocations"]: a dict for each record, the controller's to change."""
+        self._allocation_history()  # sets ``pending``
+        return [dict(row.data()) for row in self._allocation_rows()]
+
     def _collect_telemetry(self) -> TelemetrySnapshot:
         running_wall_s = {wf_id: inst.run_seconds() for wf_id, inst in self._active.items()}
-        node_resources: dict[str, NodeResources] = {}
         # wf_id → "{backend}/{node_id}", from the node_id a workflow reports.
         wf_node: dict[str, str] = {}
 
@@ -1016,27 +1024,33 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         if telemetry is not None:
             try:
                 event_log = _asyncflow.event_log(telemetry)
-                # Latest ResourceUpdate per node.
-                seen: set[str] = set()
-                for ev in reversed(event_log):
-                    if ev.event_type != _asyncflow.RESOURCE_UPDATE:
-                        continue
-                    key = f"{ev.backend}/{ev.node_id}"
-                    if key not in seen:
-                        seen.add(key)
-                        node_resources[key] = NodeResources(
-                            backend=ev.backend,
-                            node_id=ev.node_id,
-                            cpu_percent=getattr(ev, "cpu_percent", 0.0),
-                            memory_percent=getattr(ev, "memory_percent", 0.0),
-                            gpu_percent=getattr(ev, "gpu_percent", 0.0),
-                            disk_read_bytes=getattr(ev, "disk_read_bytes", 0.0),
-                            disk_write_bytes=getattr(ev, "disk_write_bytes", 0.0),
-                            net_sent_bytes=getattr(ev, "net_sent_bytes", 0.0),
-                            net_recv_bytes=getattr(ev, "net_recv_bytes", 0.0),
-                        )
+                # Latest ResourceUpdate per node, from the events since the last
+                # cycle: the log holds every event since the telemetry started.
+                if len(event_log) < self._events_read:
+                    self._events_read = 0  # another log
+                    self._node_latest = {}
+                new = event_log[self._events_read :]
+                self._events_read += len(new)
+                latest = {
+                    f"{ev.backend}/{ev.node_id}": ev
+                    for ev in new
+                    if ev.event_type == _asyncflow.RESOURCE_UPDATE
+                }
+                for key, ev in latest.items():
+                    self._node_latest[key] = NodeResources(
+                        backend=ev.backend,
+                        node_id=ev.node_id,
+                        cpu_percent=getattr(ev, "cpu_percent", 0.0),
+                        memory_percent=getattr(ev, "memory_percent", 0.0),
+                        gpu_percent=getattr(ev, "gpu_percent", 0.0),
+                        disk_read_bytes=getattr(ev, "disk_read_bytes", 0.0),
+                        disk_write_bytes=getattr(ev, "disk_write_bytes", 0.0),
+                        net_sent_bytes=getattr(ev, "net_sent_bytes", 0.0),
+                        net_recv_bytes=getattr(ev, "net_recv_bytes", 0.0),
+                    )
             except Exception:
                 logger.debug("[CM] Failed to read Rhapsody resource events", exc_info=True)
+        node_resources = dict(self._node_latest)
 
         # Per-workflow live consumption — from reported metrics or wall_s fallback.
         running_consumption: dict[str, dict[str, float]] = {}
@@ -1217,7 +1231,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             queue_snapshot=self._queue.snapshot(),
             budget=self._budget_view(),
             # allocations: the allocation history (AllocationRecord as dicts).
-            allocations=[dataclasses.asdict(r) for r in self._allocation_history()],
+            allocations=self._allocation_dicts(),
             running=self._running_by_type(),
             live_reports=live_reports,
             telemetry=telemetry,
