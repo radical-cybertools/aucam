@@ -1,0 +1,11 @@
+# Made up: every number here. Change them to fit your runs.
+recipe: aqcat25          # <- the one line you change to use another recipe
+structures: structures   # folder with one .vasp file per structure
+labels_wanted: 4         # the goal: stop after this many labels
+max_tries: 2             # give up on a structure after this many failed runs
+run:                     # what one DFT run gets
+  cpus: 8
+  cpu_hours: 1.0         # AuCaM cancels a run that spends more than this
+budget:                  # limits for the whole campaign
+  at_once: 3             # runs at the same time
+  cpu_hours: 50.0

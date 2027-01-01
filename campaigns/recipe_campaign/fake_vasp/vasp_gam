@@ -1,0 +1,9 @@
+#!/bin/bash
+# A pretend VASP for testing. It does NO physics.
+# It waits half a second and hands back one recorded calculation (from quacc's own tests),
+# so every structure gets the same energy. Never use its numbers for anything.
+here="$(cd "$(dirname "$0")" && pwd)"
+sleep 0.5
+# structures/bad.vasp is there to test failures: this line makes VASP "crash" on it.
+grep -q "9\.401" POSCAR && exit 1
+for f in CONTCAR OUTCAR vasprun.xml; do gzip -dc "$here/recorded/$f.gz" > "$f"; done

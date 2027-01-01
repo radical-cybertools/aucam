@@ -1,0 +1,17 @@
+# The 11 recipes quacc lists for MLIP datasets (VASP ones).
+# Made up: the short names on the left, such as aqcat25.
+# From quacc: recipe = the function's real address, and the inputs ediff and level.
+# params: extra inputs that recipe needs, or that match the dataset better.
+aqcat25:  {recipe: quacc.recipes.vasp.aqcat.aqcat25_static_job}
+oc20:     {recipe: quacc.recipes.vasp.fairchem.oc20_static_job}
+oc22:     {recipe: quacc.recipes.vasp.fairchem.oc22_static_job}
+# quacc's default here is for test data; its docs say to pass ediff 1e-4 to match the training data.
+oc25:     {recipe: quacc.recipes.vasp.fairchem.oc25_static_job, params: {ediff: 1.0e-4}}
+omat24:   {recipe: quacc.recipes.vasp.fairchem.omat_static_job}
+omc25:    {recipe: quacc.recipes.vasp.fairchem.omc_static_job}
+odac23:   {recipe: quacc.recipes.vasp.fairchem.odac23_static_job}
+odac25:   {recipe: quacc.recipes.vasp.fairchem.odac25_static_job}
+# the only recipe with a second required input: PBE, r2SCAN or HSE06.
+matpes:   {recipe: quacc.recipes.vasp.matpes.matpes_static_job, params: {level: PBE}}
+mp_aloe:  {recipe: quacc.recipes.vasp.mp_aloe.mp_aloe_static_job}
+mp_relax: {recipe: quacc.recipes.vasp.mp_legacy.mp_relax_set_job}   # MPtrj, WBM, sAlex, MatterSim
