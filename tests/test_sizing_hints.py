@@ -8,8 +8,19 @@ its type.
 
 from __future__ import annotations
 
-from aucam import LaunchRequest, SchedulingPolicy
+import asyncio
+import logging
+
+from aucam import (
+    CampaignBudget,
+    CampaignController,
+    CampaignSpec,
+    LaunchRequest,
+    SchedulingPolicy,
+    WorkflowConfig,
+)
 from aucam.scheduler import Allocation, SizingContext
+from tests.engine import run_campaign
 
 
 def _ctx(**kw) -> SizingContext:
@@ -91,3 +102,72 @@ def test_the_starting_values_still_apply_before_anything_is_learned():
     assert alloc is not None
     assert alloc.spending_limit["cpu_hours"] == 2.0
     assert alloc.resources["cpus"] == 4.0
+
+
+# ── Resources: how far learning may raise them ────────────────────────────────
+
+
+def _cpus(peak: float, start: float | None = 4, policy=None) -> float:
+    ctx = _ctx(
+        learned_resources={"cpus": peak},
+        start=Allocation(resources={} if start is None else {"cpus": start}),
+    )
+    return (policy or SchedulingPolicy()).size(LaunchRequest.make("w"), ctx).resources["cpus"]
+
+
+def test_a_run_that_uses_all_it_gets_stops_growing_at_twice_the_start():
+    given = [4.0]
+    for _ in range(20):
+        given.append(_cpus(peak=given[-1]))  # it used everything it was given
+    assert given[1] == 5.0 and given[-1] == max(given) == 8.0
+
+
+def test_measured_use_is_given_even_above_twice_the_start():
+    """Runs that used 12 need 12, whatever was declared; only the margin is left out."""
+    assert _cpus(peak=12) == 12.0
+    assert _cpus(peak=11.5) == 12.0
+
+
+def test_a_steady_use_is_sized_as_before():
+    assert _cpus(peak=2) == 3.0
+    assert _cpus(peak=4) == 5.0
+
+
+def test_growth_can_be_set_and_needs_a_declared_start():
+    policy = SchedulingPolicy()
+    policy.max_growth = 4.0
+    assert _cpus(peak=8, policy=policy) == 10.0
+    assert _cpus(peak=8, start=None) == 10.0
+
+
+def test_reaching_the_most_it_may_grow_to_is_said_once(caplog):
+    async def greedy(flow, reporter, context) -> None:
+        await reporter.emit(metrics={"cpus_in_use": context["resources"]["cpus"]})
+        given.append(context["resources"]["cpus"])
+
+    async def steady(flow, reporter) -> None:
+        await reporter.emit(metrics={"cpus_in_use": 2})
+
+    given: list[float] = []
+
+    def config(name: str, workflow) -> WorkflowConfig:
+        return WorkflowConfig(
+            name=name,
+            workflow=workflow,
+            resources={"cpus": 2},
+            spending_limit={"cpu_hours": 1.0},
+        )
+
+    for name, workflow in (("greedy", greedy), ("steady", steady)):
+        spec = CampaignSpec(
+            name=name,
+            budget=CampaignBudget(1, 1),
+            controller=CampaignController(launch=["w"], goal_type="w", goal_n=40),
+            workflows=[config("w", workflow)],
+            policy_interval_s=0.02,
+        )
+        with caplog.at_level(logging.WARNING, logger="aucam"):
+            asyncio.run(asyncio.wait_for(run_campaign(spec), timeout=60))
+        said = [r for r in caplog.messages if "max_growth" in r]
+        assert len(said) == 1, name  # greedy says it, steady adds nothing
+    assert max(given) == 4.0

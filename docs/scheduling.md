@@ -124,7 +124,12 @@ So, per dimension, the first of these that applies:
     - resources: the most CPUs and GPUs the workflow reported using at once
       (`cpus_in_use` / `gpus_in_use`), averaged over those workflows, **+ 25 %**
       and rounded up. A type whose workflows report neither is never resized,
-      and keeps what it declares;
+      and keeps what it declares. The 25 % takes a type to at most **twice** its
+      starting value: a workflow that uses all it is given would otherwise get
+      more after every run, without end. Runs that used more than twice still
+      get what they used. AuCaM says once when a type is held there; declare
+      more in `resources` if it needs it, or set `max_growth` on the scheduling
+      policy;
 3. after a workflow of the type was cancelled for spending past its limit, that
    limit **+ 25 %**, or the starting value if that is larger (spending limits
    only). This also replaces a learned limit in step 2 that turned out too low;

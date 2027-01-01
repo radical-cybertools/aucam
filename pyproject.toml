@@ -99,6 +99,8 @@ dev = [
     "anyio>=4.0.0",
     # Redis tests (tests/test_aucam_client.py) run against an in-process fake
     "fakeredis>=2.20",
+    # The telemetry tests start the engine's telemetry
+    "rhapsody-py[telemetry]>=0.2.0",
     # rose_campaign's workflows import it, so the acceptance tests need it to
     # build that campaign's spec
     "numpy>=1.24",

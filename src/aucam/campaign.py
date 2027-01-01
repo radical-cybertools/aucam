@@ -205,6 +205,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._finish_errors = 0  # workflows whose finish raised and were settled
         self._unknown_dropped = 0  # launch requests for unknown workflow types
         self._unknown_types: set[str] = set()
+        self._growth_warned: set[str] = set()  # types held at the policy's max_growth
         self._limit_warned: set[str] = set()  # types with a request limit of 0 or less
         # Workflow types set aside because they failed structurally: type -> why.
         # Not checkpointed, so a restart gives every type another chance.
@@ -296,6 +297,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # telemetry is on (_tracking_tasks).
         self._task_states: dict[str, tuple[str, str]] = {}
         self._tracking_tasks = False
+        self._subscription: _asyncflow.Subscription | None = None
         # Said once when the engine tags task events but omits their resources.
         self._warned_no_task_resources = False
         # Cost estimate set at launch (its limit), per running
@@ -1432,7 +1434,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         much as one that declares ``cost_rate={"gpu_hours": N}``.
         """
         return any(
-            "gpu_hours" in _charge_rate(w.resources, w.cost_rate) for w in self.spec.workflows
+            "gpu_hours" in _charge_rate(w.resources, w.cost_rate) for w in self._workflows.values()
         )
 
     def _update_load(self, telemetry: Any, tasks: dict | None) -> None:
@@ -1908,14 +1910,19 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
     # ── Entry point ──────────────────────────────────────────────────────────
 
+    def stop_listening(self) -> None:
+        """End the telemetry subscription: the run is over, the telemetry may not be."""
+        if self._subscription is not None:
+            self._subscription.close()
+
     async def run(self) -> None:
         logger.info(f"[CM] Campaign {self.name}: starting")
         self._warn_limits_over_budget(self.spec.workflows)
         self._warn_floor_over_limit(self.spec.workflows)
 
         # Task-level accounting needs AsyncFlow telemetry (enable_telemetry=True).
-        if _asyncflow.subscribe(self._telemetry, self._on_task_event):
-            self._tracking_tasks = True
+        self._subscription = _asyncflow.subscribe(self._telemetry, self._on_task_event)
+        self._tracking_tasks = self._subscription is not None
 
         # Attempt checkpoint recovery before any workflows are launched.
         restored = False

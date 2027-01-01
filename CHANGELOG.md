@@ -11,6 +11,14 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Changed
 
+- Learned CPUs and GPUs stop at twice what the type declares (`SchedulingPolicy.max_growth`). The
+  25 % margin was added again after every run of a workflow that uses all it is given: 4 CPUs
+  became 11. A type measured to use more than twice still gets what it used.
+- A `CampaignSpec` is refused when it can not work: an amount in `spending_limit`, `cost_rate`,
+  `resources` or `budget_floor` that is negative, NaN or infinite, a `pause_timeout_s` of 0 or less,
+  a NaN or infinite `idle_exit_s` (use `None` for never), and workflow types that can never start
+  because they depend only on each other.
+- The `dev` extra installs the telemetry packages, which the test suite needs.
 - **Breaking:** a campaign waits for all of its goals. With both `goal_type` /
   `goal_n` and `Goal` objects from `goals()`, whichever was reached first used to
   end it, with `exit_reason="goals_satisfied"` and the other goal unmet. The count
@@ -190,6 +198,17 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Fixed
 
+- Telemetry that does not start is a warning, and the campaign runs without it. The next run on
+  that engine no longer takes the half-started telemetry for the driver's own.
+- An engine that runs several campaigns with its telemetry on no longer keeps every finished one
+  in memory.
+- CPU and GPU hours that a workflow does not report, on an engine that measures its tasks, are what
+  the tasks measured in `WorkflowResult.spent` too. They were `resources` x run time there, and
+  did not add up to what the campaign was charged.
+- The GPU utilization is read when only a type added during the campaign uses GPUs.
+- `ADRController`: an unknown launch priority is NORMAL, with a warning. The whole decision was
+  lost, its cancels too.
+- `LLMSchedulingPolicy` reads a reply with braces inside its strings.
 - A request dropped because its type's `budget_floor` is above what the type is given no longer
   ends the campaign with `spending_limit` while there is budget left: it could end before
   `decide()` was ever asked. It ends for its budget only when what is left is below the floor.

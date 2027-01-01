@@ -341,9 +341,8 @@ class FinishMixin:
         task_level = _inst.wf_id in self._task_level
         # Any dimension the workflow reported is an exact figure; a report that
         # carries only llm_tokens used to be logged as an estimate.
-        reported = any(final_metrics.get(k) is not None for k in contribution) or any(
-            final_metrics.get(k) is not None for k in ("cpu_hours", "gpu_hours")
-        )
+        hours = ("cpu_hours", "gpu_hours")
+        reported = any(final_metrics.get(k) is not None for k in (*contribution, *hours))
         other = {k: v for k, v in contribution.items() if k not in ("cpu_hours", "gpu_hours")}
         if not task_level:
             self._allocator.record(self.name, contribution)
@@ -361,7 +360,16 @@ class FinishMixin:
             spend_method = "exact"
             spend_source = "wf_reported"
             if task_level:
-                self._compare_spend_sources(_inst, contribution)
+                # Hours it did not report are what its tasks measured, which is
+                # what the campaign was charged, not resources x run time.
+                said = {
+                    k: contribution[k]
+                    for k in hours
+                    if k in contribution and final_metrics.get(k) is not None
+                }
+                measured = self._task_usage.get(_inst.wf_id, {})
+                actual_spent = {**measured, **other, **said}
+                self._compare_spend_sources(_inst, said)
         elif task_level:
             # .get(): a workflow can be marked task-level (TaskCreated) and
             # end before any task was charged (cancelled mid-task, zero
@@ -749,8 +757,8 @@ class FinishMixin:
         workflow's author fix it.
         """
         measured = dict(self._task_usage.get(_inst.wf_id, {}))
-        for key in ("cpu_hours", "gpu_hours"):
-            said, saw = float(reported.get(key) or 0.0), float(measured.get(key) or 0.0)
+        for key in reported:
+            said, saw = float(reported[key] or 0.0), float(measured.get(key) or 0.0)
             if saw <= 0.0 and said <= 0.0:
                 continue
             scale = max(saw, said)

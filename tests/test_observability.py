@@ -334,3 +334,28 @@ def test_event_driven_policy_wakeup() -> None:
         f"Campaign took {elapsed:.2f}s — event-driven wake not firing "
         f"(policy_interval_s=10.0 would require >10 s without it)"
     )
+
+
+def test_a_gpu_type_added_during_the_campaign_counts_as_gpu_use() -> None:
+    from aucam.budget import BudgetAllocator  # noqa: PLC0415
+    from aucam.campaign import _CampaignInstance  # noqa: PLC0415
+
+    def config(name: str, **resources: float) -> WorkflowConfig:
+        return WorkflowConfig(
+            name=name,
+            workflow=quick_worker,
+            spending_limit={"cpu_hours": 1.0},
+            resources=resources,
+        )
+
+    spec = CampaignSpec(
+        name="gpus",
+        budget=CampaignBudget(1, 1),
+        controller=CampaignController(),
+        workflows=[config("cpu", cpus=1)],
+    )
+    inst = _CampaignInstance(spec=spec, allocator=BudgetAllocator(), flow=None)
+    assert not inst._campaign_uses_gpus
+    added = config("gpu", gpus=1)
+    inst._workflows[added.name] = added  # as PolicyResult.add_workflows does
+    assert inst._campaign_uses_gpus

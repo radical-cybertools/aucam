@@ -84,7 +84,7 @@ def test_gpu_utilization_follows_the_effective_rate():
             ],
         )
         cm = _CampaignInstance.__new__(_CampaignInstance)
-        cm.spec = spec
+        cm._workflows = {w.name: w for w in spec.workflows}
         return _CampaignInstance._campaign_uses_gpus.fget(cm)
 
     assert uses_gpus(resources={"cpus": 4, "gpus": 2}) is True

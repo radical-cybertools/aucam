@@ -187,6 +187,7 @@ class CampaignManager:
                     logger.info("[CM] %s: signal received while it was ending", spec.name)
             finally:
                 self._remove_signal_handlers(installed)
+                inst.stop_listening()
 
             outcome = self._outcome(
                 spec, inst, time.monotonic() - start, allocator.close(spec.name)
