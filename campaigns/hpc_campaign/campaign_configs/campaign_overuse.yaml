@@ -49,5 +49,6 @@ workflows:
 
 policy_interval_s: 0.1        # check spending often, so the cancel lands close to the limit
 shutdown_timeout_s: 10.0
+max_consecutive_failures: 3   # end the campaign after 3 failed runs in a row
 checkpoint_dir: ~
 summary_path: "."   # the campaign summary is written here as <campaign>_summary.txt (~ = nowhere)

@@ -75,7 +75,7 @@ class ImpeccablePolicy(SchedulingPolicy):
         base = super().size(request, ctx)
         if base is None:
             return None
-        # The CPUs this campaign says it has.  AuCaM tracks the budget and
+        # The most CPUs a stage gets (--stage-cpus).  AuCaM tracks the budget and
         # does not report what is free: the engine's backend places the tasks
         # and decides what its nodes hold.
         free = self.capacity

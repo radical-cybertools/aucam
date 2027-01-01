@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # IMPECCABLE with and without AuCaM: the same target, the same stage rules,
-# the same evidence per compound, the same CPUs -- only what AuCaM decides
+# the same evidence per compound, the same units -- only what AuCaM decides
 # differs.  Repeated over seeds (each seed is another target protein).
 #
-#   ./run_experiments.sh                    # 5 seeds, 8 CPUs
+#   ./run_experiments.sh                    # 5 seeds, up to 8 CPUs per stage
 #   REPEATS=10 CPUS="2 4 8" ./run_experiments.sh
 #
 #   split  the mini-app: a coordinator and 120 units per target, no lending
@@ -12,7 +12,7 @@
 #   steer  + one compound at a time per target (a search), still the fixed threshold
 #   rank0  + AuCaM promotes by P(lead) instead of the fixed threshold
 #   rank   + the controller cancels fg runs that cannot pay off
-#   full   + AuCaM scheduler: closest-to-a-lead first, CPUs sized to what is free
+#   full   + AuCaM scheduler: closest-to-a-lead first, CPUs sized to what is queued
 #
 # Every arm has the same units, the same stage rules and the same evidence, and
 # ends with a confirmed lead for every target.  Results in results/, logs in logs/,
@@ -49,6 +49,8 @@ draw_figures() {  # 0 (true) when the figures should be redrawn; says why not
     return 1
 }
 
+# The most CPUs one stage workflow gets, one sweep for each.  It does not limit
+# how many run at once, so the sweeps are not a comparison of capacities.
 CPUS="${CPUS:-8}"
 ARMS="${ARMS:-split pool flood steer rank0 rank full}"
 
@@ -84,7 +86,7 @@ for cpus in $CPUS; do
       printf '%s  %-20s ' "$(date +%T)" "$tag"
       # shellcheck disable=SC2046
       if "$PY" run_campaign.py --name "$tag" $(args_for "$arm") --seed "$seed" \
-          --cpus "$cpus" --summary '' \
+          --stage-cpus "$cpus" --summary '' \
           --results-out "results/$tag.json" > "logs/$tag.log" 2>&1; then
         grep -oE "'targets_with_lead': [0-9]+|'units_total': [0-9.]+|'time_to_goal_s': [0-9.]+" \
             "logs/$tag.log" | tr '\n' ' '
@@ -97,10 +99,10 @@ for cpus in $CPUS; do
   done
 done
 
-# The capacity the figures are drawn at, which is the one the README quotes.
-# Not the first of CPUS: reordering that list would redraw the figures at
-# another capacity and leave the README describing numbers no figure shows.
-# Falls back to the first capacity swept, for a sweep that skips this one.
+# The sweep the figures are drawn from, which is the one the README quotes.
+# Not the first of CPUS: reordering that list would redraw the figures from
+# another sweep and leave the README describing numbers no figure shows.
+# Falls back to the first one swept, for a sweep that skips this one.
 FIGURE_CPUS="${FIGURE_CPUS:-4}"
 case " $CPUS " in
     *" $FIGURE_CPUS "*) ;;

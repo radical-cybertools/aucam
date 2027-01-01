@@ -1,4 +1,4 @@
-"""Tabulate run_experiments.sh: one row per arm and CPU count, means ± SD over seeds.
+"""Tabulate run_experiments.sh: one row per arm and CPUs per stage, means ± SD over seeds.
 
     python summarize.py results
 
@@ -29,9 +29,9 @@ ORDER = ("split", "pool", "flood", "steer", "rank0", "rank", "full")
 
 #: Run, but not shown.  Both are measured and both earn a sentence in the
 #: README rather than a row.  `rank` is `rank0` plus cancelling a hopeless
-#: `fg` run, which moves no target on any seed at any CPU count.  `full` is
+#: `fg` run, which moves no target on any seed.  `full` is
 #: `rank0` plus this directory's scheduling policy, which ties `rank0` on
-#: targets, campaigns and units at every CPU count and loses to it on `fg`
+#: targets, campaigns and units and loses to it on `fg`
 #: runs; its one advantage is wall time, and wall time here is tasks sleeping
 #: a mock duration, so the campaign does not claim it.  `--all` shows both.
 HIDDEN = frozenset({"rank", "full"})
@@ -46,7 +46,10 @@ def ms(xs, fmt="{:.1f}"):
 
 
 def paired(runs, base: str = "split", hide=frozenset()) -> None:
-    """Every arm against the baseline, on the seeds the baseline finished."""
+    """Every arm against the baseline, on the seeds the baseline finished.
+
+    The times are averaged over the seeds both finished.
+    """
     cpus_list = sorted({c for _, c in runs})
     head = (
         f"{'arm':6s} {'cpus':>4s} {'n':>3s} {'time s':>13s} {'vs base':>8s} "
@@ -60,8 +63,6 @@ def paired(runs, base: str = "split", hide=frozenset()) -> None:
         seeds = [s for s, r in bs.items() if r["impeccable"]["goal_met"]]
         if not seeds:
             continue
-        bt = st.mean([bs[s]["impeccable"]["time_to_goal_s"] for s in seeds])
-        bu = st.mean([bs[s]["impeccable"]["units_total"] for s in seeds])
         for arm in [a for a in ORDER if (a, cpus) in runs and a not in hide] + sorted(
             {a for a, c in runs if c == cpus and a not in ORDER and a not in hide}
         ):
@@ -69,12 +70,14 @@ def paired(runs, base: str = "split", hide=frozenset()) -> None:
             got = [s for s in seeds if s in rs]
             if not got:
                 continue
-            t = [
-                rs[s]["impeccable"]["time_to_goal_s"]
-                for s in got
-                if rs[s]["impeccable"]["goal_met"]
-            ]
+            # Each ratio is over the same seeds on both sides: the hard seeds are
+            # slow for every arm, so one the arm did not finish must not count
+            # in the baseline's time either.
+            both = [s for s in got if rs[s]["impeccable"]["goal_met"]]
+            t = [rs[s]["impeccable"]["time_to_goal_s"] for s in both]
             u = [rs[s]["impeccable"]["units_total"] for s in got]
+            bt = st.mean([bs[s]["impeccable"]["time_to_goal_s"] for s in both]) if both else None
+            bu = st.mean([bs[s]["impeccable"]["units_total"] for s in got])
             # `n` counts the seeds the time column averages, not the seeds
             # compared: an arm that did not finish one of them is timed on
             # fewer, and len(got) would overstate that sample.

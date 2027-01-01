@@ -443,6 +443,7 @@ def build_multi_arm_spec(
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
         checkpoint_dir=ccfg.checkpoint_dir,
+        max_consecutive_failures=ccfg.max_consecutive_failures,
         summary_path=summary_path,
         # Wrapped so the figures can show WHICH type the scheduler picked and when —
         # the launch order and the exploration behind it live only in the scheduler.
@@ -1016,6 +1017,7 @@ def main() -> int:
 
     gcfg.engine = args.engine if args.engine != "default" else gcfg.engine
     gcfg.verbose = args.verbose
+    _setup_logging(logging.DEBUG if gcfg.verbose else logging.INFO, args.aucam_log)
     gcfg.telemetry.dir = args.telemetry_dir
     if args.telemetry_dir:
         gcfg.telemetry.enabled = True
@@ -1079,8 +1081,6 @@ def main() -> int:
         ccfg.budget.spending["cpu_hours"] = args.spending_cpu_hours
     if args.spending_gpu_hours is not None:
         ccfg.budget.spending["gpu_hours"] = args.spending_gpu_hours
-
-    _setup_logging(logging.DEBUG if gcfg.verbose else logging.INFO, args.aucam_log)
 
     return asyncio.run(run(gcfg, ccfg, args.spec, args))
 

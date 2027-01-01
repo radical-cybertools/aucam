@@ -21,6 +21,8 @@ scheduler: impeccable
 budget:
   max_concurrent: 64
   max_concurrency_per_workflow: 32
+  # The most CPUs one stage workflow gets.  Not a limit on the campaign: the
+  # engine decides how many tasks run at once.
   capacity:
     cpus: 64
   spending:
@@ -46,5 +48,6 @@ stages:
 
 policy_interval_s: 1.0
 shutdown_timeout_s: 120.0
+max_consecutive_failures: 10   # end the campaign after 10 failed runs in a row
 checkpoint_dir: "${IMPECCABLE_RUN_DIR}/checkpoints"
 summary_path: "summaries"

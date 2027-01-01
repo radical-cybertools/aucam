@@ -487,8 +487,6 @@ def build_spec(
         budget=CampaignBudget(
             max_concurrent_workflows=max_concurrent,
             max_concurrency_per_workflow=2,
-            # The CPUs the demo may use at once; a sim starts only if its CPUs
-            # (fast_sim 1, precise_sim 2) fit what is free.
             spending={"cpu_hours": 0.05},  # per-campaign spending cap
         ),
         controller=ShowcaseController(
@@ -549,6 +547,7 @@ def build_spec(
         scheduling_policy=policy,  # None → new BanditSchedulingPolicy per campaign
         policy_interval_s=0.5,
         shutdown_timeout_s=10.0,
+        max_consecutive_failures=3,
         summary_path=summary_path,
     )
 

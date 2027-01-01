@@ -175,6 +175,10 @@ class QualityController(MultiArmController):
         """Designs delivered so far, across every type (not runs that delivered)."""
         return sum(len(v) for v in self._good.values())
 
+    def progress(self, result: WorkflowResult) -> float:
+        """The designs this run added to results()."""
+        return float(satisfying_designs(result.final_metrics or {}))
+
     # ── Checkpoint ────────────────────────────────────────────────────────────
 
     def state(self) -> dict:

@@ -65,19 +65,26 @@ class EvenSplitPolicy(SchedulingPolicy):
         # however the controller happens to have ordered the queue.  Launched is
         # what has finished plus what runs: a request selected here may still have
         # to wait for budget, and is then selected again and again.
-        for req in sorted(
-            candidates,
-            key=lambda r: (
-                self._finished.get(r.workflow_type, 0) + ctx.running_by_type.get(r.workflow_type, 0)
-            ),
-        ):
-            if len(selected) >= slots:
+        # Each pick counts at once, or a round with several free slots would give
+        # them all to one type.
+        waiting = list(candidates)
+        while len(selected) < slots:
+            fits = [
+                i
+                for i, r in enumerate(waiting)
+                if running.get(r.workflow_type, 0) < ctx.cap(r.workflow_type)
+            ]
+            if not fits:
                 break
-            wf_type = req.workflow_type
-            if running.get(wf_type, 0) < ctx.cap(wf_type):
-                selected.append(req)
-                running[wf_type] = running.get(wf_type, 0) + 1
+            req = waiting.pop(min(fits, key=lambda i: self._launched(waiting[i], running)))
+            selected.append(req)
+            running[req.workflow_type] = running.get(req.workflow_type, 0) + 1
         return selected
+
+    def _launched(self, request: LaunchRequest, running: dict[str, int]) -> int:
+        """Launches of this request's type so far: what has finished plus what runs."""
+        wf_type = request.workflow_type
+        return self._finished.get(wf_type, 0) + running.get(wf_type, 0)
 
     def on_outcome(self, request: LaunchRequest, result: WorkflowResult) -> None:
         wf_type = request.workflow_type

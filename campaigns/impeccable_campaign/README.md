@@ -111,8 +111,8 @@ In the arms below the queue runs in order (AuCaM's `FIFOSchedulingPolicy`).
 This directory also ships a policy of its own (`scheduler.py`, `ImpeccablePolicy`,
 the `full` arm), which orders the queue by `P(lead)` and gives each `fg` run
 a single CPU so its results arrive one at a time. It is measured and not
-shown: it ties the arm below on targets, campaigns and units at every CPU
-count and uses more `fg` runs, and its one advantage is wall time, which here
+shown: it ties the arm below on targets, campaigns and units and uses more
+`fg` runs, and its one advantage is wall time, which here
 is tasks sleeping a mock duration. Moving units towards a promising target is
 the controller's job, and that is where the result comes from.
 
@@ -133,17 +133,15 @@ is the effect of that one change.
 
 ## Results
 
-10 seeds (each a different set of 4 targets), 40 targets in all per row. The
-CPU count is the campaign's whole allocation (`capacity` in its own YAML). A
-stage asks for up to 4 CPUs (`dock`), 2 (`cg`, `fg`) or 1 (`ml1`), and never
-more than the campaign has.
+10 seeds (each a different set of 4 targets), 40 targets in all per row. One
+stage workflow runs on up to 4 CPUs (`dock`), 2 (`cg`, `fg`) or 1 (`ml1`).
+What the arms share, and what limits them, is the budget of 480 units: the
+CPUs in use at once are not limited, and no result here is about them.
 
 Measured on 29 December 2026.
 
-Everything below is at 4 CPUs, and nothing in it turns on that. Across 2, 4
-and 8 the mini-app finishes 4 or 5 campaigns and misses 7, 7 and 6 targets,
-AuCaM finishes 9 or 10 and misses at most 1 (`summaries/sweep.txt`). Capacity
-buys concurrency, not leads.
+Everything below is the sweep with at most 4 CPUs for a stage.
+`summaries/sweep.txt` holds it with the sweeps at 2 and 8.
 
 | arm | campaigns finished | targets with a lead | units spent | false leads |
 |---|---|---|---|---|
@@ -172,8 +170,7 @@ AuCaM finds 6 of them.
 
 A campaign counts only when all 4 of its targets have a lead. The mini-app's
 7 misses fall in 6 of its 10 campaigns, so it finishes 4. AuCaM misses one
-target and finishes 9. `steer`, on the fixed threshold, finds that target, and
-so does `rank0` itself at 2 CPUs, where it leaves none behind at all.
+target and finishes 9. `steer`, on the fixed threshold, finds that target.
 
 Both spend about the same: 319 units of 480 against 311. The difference is
 where the units go. The mini-app spends the full 120 on each target it
@@ -208,10 +205,8 @@ its chemistry comes from the seed and the target's index, never from the arm
 (`target_seed(run_seed, t)`) — so the 40 can be compared one at a time rather
 than as two averages. Compared that way AuCaM gains 6 and loses **0**: it
 never trades one target away to win another. An exact McNemar test gives
-p = 0.031; at 2 CPUs it gains 7 and takes every one of the 40 (p = 0.016), and
-at 8 CPUs it gains 5 (p = 0.063). With 10 seeds the arms differ on too few
-targets to do better than that, so the evidence is the strict dominance rather
-than the p-value.
+p = 0.031. With 10 seeds the arms differ on too few targets to do better than
+that, so the evidence is the strict dominance rather than the p-value.
 
 Three of the arms are worth a sentence. The rest sit inside the noise.
 
@@ -254,8 +249,8 @@ AuCaM converts units into leads about a seventh better than the mini-app, and
 shared budget buys three extra leads, but it buys them by spending more, and
 only the steering arms make the spending pay.
 
-**The budget is what binds, not the CPUs**, so the last figure plots leads
-against units spent: every arm is handed the same 480, and whichever curve is
+**The budget is what binds**, so the last figure plots leads against units
+spent: every arm is handed the same 480, and whichever curve is
 higher has more leads for the same spend. Each step sits at the spend
 recorded when that lead was confirmed, so the curve is exact rather than
 sampled. The mini-app's goes flat with budget still unspent; AuCaM's keeps
@@ -307,7 +302,7 @@ cd campaigns/impeccable_campaign
 python run_campaign.py --mode split --no-pool     # the mini-app
 python run_campaign.py --mode steer               # AuCaM
 
-REPEATS=10 CPUS="2 4 8" ./run_experiments.sh      # the sweep, the table, the figures
+REPEATS=10 CPUS="2 4 8" ./run_experiments.sh      # the sweeps, the table, the figures
 python summarize.py results
 python plot_results.py results --out figures
 ```
@@ -317,13 +312,13 @@ they show, so a spot check, or a sweep of some arms, leaves the committed ones a
 `FIGURES=1` draws anyway, `FIGURES=0` never does.
 
 Results land in `results/`, logs in `logs/`, the table in `summaries/`. The
-three figures shown above are written to `figures/`, all at one CPU count
-(`FIGURE_CPUS`, default 4, which is the capacity this README quotes), each
-with the CSV of the values it draws. None has a
+three figures shown above are written to `figures/`, all from one of the sweeps
+(`FIGURE_CPUS`, default 4, which is the one this README quotes), each with the
+CSV of the values it draws. None has a
 time axis, for the reason given above.
 
 `campaign_configs/campaign.yaml` holds the knobs: `p_admit`, `fg_slots`,
-`ready_keep`, `p_cancel`, the CPU capacity and `time_scale` (tasks sleep their
+`ready_keep`, `p_cancel`, the most CPUs a stage gets and `time_scale` (tasks sleep their
 stage's duration × this instead of burning a kernel).
 
 ## Where each piece lives
@@ -336,7 +331,7 @@ stage's duration × this instead of burning a kernel).
 | `workflows.py` | `make_stage_block(stage, …)` — the block AuCaM launches for one stage, and the reporting inside it. | the workflow boundary |
 | `config.py` | the dataclasses behind `campaign_configs/*.yaml`, and where the mini-app is imported from (`IMPECCABLE_DIR`). | knobs |
 | `run_campaign.py` | one campaign: builds the spec, runs it, writes `results/<arm>-c<cpus>-s<seed>.json`. | one run |
-| `run_experiments.sh` | the sweep: every arm × CPU count × seed, then `summarize.py` and `plot_results.py`. | the experiment |
+| `run_experiments.sh` | the sweep: every arm × CPUs per stage × seed, then `summarize.py` and `plot_results.py`. | the experiment |
 | `summarize.py` | the results tables from `results/*.json`; `HIDDEN` is the set of arms measured but not shown, with the reason beside it. | the numbers |
 | `plot_results.py` | the three figures and a CSV beside each. | the figures |
 

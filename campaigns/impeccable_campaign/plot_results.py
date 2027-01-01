@@ -9,14 +9,13 @@ values it draws beside it:
   02_units.png        what the fg runs bought: first leads, duplicates, nothing
   03_leads_per_unit.png   targets with a lead against units spent
 
-All three are drawn at one CPU count (``--cpus``, default 4).  Leads and
-units barely move with capacity -- ``split`` reaches 33 of 40 targets and
-spends 310.5 units at 2, 4 and 8 alike -- so a panel per count drew the same
-bars three times.  There is no figure against time: an arm that abandons a
+All three are drawn from one sweep: ``--cpus`` is the most CPUs it gave a
+stage, 4 by default.  It is not a limit on the campaign, so the sweeps are not
+compared with each other.  There is no figure against time: an arm that abandons a
 target stops sooner because it gave up, so seconds flatter whoever gives up
 first.  The campaign is scored in units, and the wall-clock comparison that
-is fair -- the same seeds finished by both arms -- is a table in the README,
-not a figure.
+is fair -- the same seeds finished by both arms -- is a table in
+summaries/sweep.txt, not a figure.
 
 Needs matplotlib (pip install matplotlib); the campaign itself does not.
 """
@@ -233,7 +232,7 @@ def fig_leads(runs, out: Path, cpus: float) -> None:
     _header(
         fig,
         "The goal is a lead for every target, not more leads",
-        f"at {cpus:.0f} CPUs.  top: campaigns that got all {tot // n_seed if n_seed else 4}.\n"
+        f"up to {cpus:.0f} CPUs per stage.  top: campaigns that got all {tot // n_seed if n_seed else 4}.\n"
         "middle: the same result counted as what is still missing.\n"
         "bottom: leads per unit spent - no time axis to argue about",
         [Patch(color=BASE, label="the mini-app"), Patch(color=ADDED, label="AuCaM")],
@@ -379,8 +378,8 @@ def fig_units(runs, out: Path, cpus: float) -> None:
     _header(
         fig,
         "What the expensive stage bought",
-        f"at {cpus:.0f} CPUs, summed over the seeds.  top: fg runs, solid where\n"
-        "the run found a target's FIRST lead.  middle: leads that landed on a\n"
+        f"up to {cpus:.0f} CPUs per stage, summed over the seeds.  top: fg runs, solid\n"
+        "where the run found a target's FIRST lead.  middle: leads that landed on a\n"
         "target already solved.  bottom: units spent, against every unit there was",
         [Patch(color=BASE, label="the mini-app"), Patch(color=ADDED, label="AuCaM")],
         ncol=2,
@@ -459,8 +458,8 @@ def fig_leads_per_unit(runs, out: Path, cpus: float) -> None:
     _header(
         fig,
         "Leads for the budget spent",
-        f"at {cpus:.0f} CPUs.  the same 4 x 120 units in every arm, so whichever\n"
-        "curve is higher has more leads for the same spend; the intermediate\n"
+        f"up to {cpus:.0f} CPUs per stage.  the same 4 x 120 units in every arm, so\n"
+        "whichever curve is higher has more leads for the same spend; the intermediate\n"
         "rungs are drawn faintly between them",
         [Patch(color=BASE, label="the mini-app"), Patch(color=ADDED, label="AuCaM, steered")],
         ncol=2,
@@ -479,7 +478,7 @@ def main() -> int:
     )
     p.add_argument("results", nargs="?", default="results")
     p.add_argument("--out", default="figures")
-    p.add_argument("--cpus", type=float, default=4.0, help="the capacity the figures show")
+    p.add_argument("--cpus", type=float, default=4.0, help="the sweep to draw: CPUs per stage")
     p.add_argument("--note", default="", help="text stamped on every figure's footer")
     a = p.parse_args()
     global NOTE
