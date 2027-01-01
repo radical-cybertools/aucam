@@ -141,7 +141,7 @@ def test_impress_keeps_its_designs_over_a_restart(monkeypatch) -> None:
 
     def make():
         return mod.QualityController(
-            ["high", "dead"], bars={}, quality_bar=0.5, goal_n=4, no_design=1.0, patience=1.0
+            ["high", "dead"], bars={}, goal_n=4, no_design=1.0, patience=1.0
         )
 
     result = WorkflowResult(
@@ -196,7 +196,7 @@ def test_impress_credits_results_of_every_type(monkeypatch) -> None:
     mod = _load("impress_campaign", "quality")
     monkeypatch.setattr(mod, "satisfying_designs", lambda metrics: metrics.get("n", 0))
     quality = mod.QualityController(
-        ["high", "marginal"], bars={}, quality_bar=0.5, goal_n=4, no_design=1.0, patience=1.0
+        ["high", "marginal"], bars={}, goal_n=4, no_design=1.0, patience=1.0
     )
     run = WorkflowResult("c.marginal.1", "marginal", 0, 1.0, final_metrics={"n": 3})
     assert quality.progress(run) == 3.0

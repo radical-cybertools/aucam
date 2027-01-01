@@ -36,7 +36,7 @@ workflows:
     # n_iters_b is auto-derived as max(3, n_iters // 3) — not set here
     stale_timeout_s: 60.0
     spending_limit:
-      cpu_hours:  0.0003      # room for 2 CPUs: only the resource check fires
+      cpu_hours:  0.0003      # room for the 2 CPUs it really uses
     respect_limit: true
     resources:
       cpus: 1

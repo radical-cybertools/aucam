@@ -342,7 +342,6 @@ class ShowcaseController(CampaignController):
             goal_n=goal_analyses,
         )
         self._best: float | None = None
-        self._cancel_threshold = cancel_threshold
         self._refine = refine
         self._to_add: list[WorkflowConfig] = []  # made in on_complete(), added in decide()
         self._n_added = 0

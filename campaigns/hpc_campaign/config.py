@@ -63,7 +63,6 @@ class ControllerConfig:
 class BudgetConfig:
     max_concurrent: int = 4
     max_concurrency_per_workflow: int = 2
-    # The allocation's total resources (e.g. {"cpus": 4}); required.
     cpu_hours: float | None = None  # soft spending cap; None = unlimited
     gpu_hours: float | None = None
 

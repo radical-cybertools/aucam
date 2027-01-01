@@ -58,6 +58,8 @@ def _log_budget(budget: dict, warn_fraction: float, already_warned: bool) -> boo
         part = f"{dim}: {used:.4f}/{limit:.4f} ({100 * (used / limit if limit else 0):.1f}%)"
         if rate := burn.get(dim, {}).get("rate_per_hour", 0.0):
             part += f" @{rate:.4f}/h"
+        if (eta := burn.get(dim, {}).get("hours_to_limit")) is not None:
+            part += f" eta={eta:.2f}h"
         parts.append(part)
     if parts:
         logger.info("[BUDGET] %s", "  |  ".join(parts))
@@ -169,40 +171,7 @@ class ImpressController(CampaignController):
     ) -> dict:
         """Log live budget and score state each policy cycle."""
         budget = budget or {}
-        burn = budget.get("burn", {})
-        spent_map = budget.get("spent", {})
-        limits = budget.get("limits", {})
-
-        # Budget line (only when something is in flight or spent)
-        if spent_map or limits:
-            parts = []
-            for dim in ("cpu_hours", "gpu_hours"):
-                if dim not in limits:
-                    continue
-                used = spent_map.get(dim, 0.0)
-                limit = limits[dim]
-                frac = used / limit if limit else 0.0
-                b = burn.get(dim, {})
-                rate = b.get("rate_per_hour", 0.0)
-                eta = b.get("hours_to_limit")
-                part = f"{dim}: {used:.4f}/{limit:.4f} ({100 * frac:.1f}%)"
-                if rate:
-                    part += f" @{rate:.4f}/h"
-                if eta is not None:
-                    part += f" eta={eta:.2f}h"
-                parts.append(part)
-            if parts:
-                logger.info("[BUDGET] %s", "  |  ".join(parts))
-
-        # One-time warning when budget is mostly consumed
-        if not self._budget_warned and limits:
-            fracs = [spent_map.get(d, 0.0) / limits[d] for d in limits if limits.get(d)]
-            if fracs and max(fracs) >= self._budget_warn_fraction:
-                self._budget_warned = True
-                logger.warning(
-                    "[BUDGET] WARNING: %.0f%% of budget consumed — approaching limit",
-                    100 * max(fracs),
-                )
+        self._budget_warned = _log_budget(budget, self._budget_warn_fraction, self._budget_warned)
 
         # Live score summary from running workflows
         by_type = budget.get("by_type", {}).get(self.WORKFLOW_TYPE, {})

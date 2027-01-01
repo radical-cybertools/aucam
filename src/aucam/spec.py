@@ -214,7 +214,7 @@ class WorkflowConfig(BaseModel):
             )
         if isinstance(data, dict) and "block" in data:
             raise ValueError("block was renamed: use workflow=")
-        # Unknown fields are ignored, so these would otherwise vanish silently.
+        # Unknown fields are refused anyway; these get told what replaced them.
         gone = [
             k
             for k in ("launch_cmd", "env", "task_description")
@@ -423,8 +423,8 @@ class CampaignSpec(BaseModel):
     # to carry that knowledge over.
     scheduling_policy: Any | None = None
     # End the campaign after it has been idle this many seconds: queue empty,
-    # no workflows running or paused, no requests held by dependencies, and at
-    # least one policy cycle run.  "auto" (default) = max(5 s,
+    # no workflows running or paused, and at least one policy cycle run.
+    # Requests held by a dependency do not keep it open.  "auto" (default) = max(5 s,
     # policy_interval_s), so decide() gets at least one cycle to add work;
     # None = never end an idle campaign (it ends by goals, terminate, the
     # spending limit or a signal).

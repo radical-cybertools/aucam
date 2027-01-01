@@ -524,9 +524,8 @@ class FinishMixin:
 
         A program followed after a restart has no task to cancel, so CANCEL is
         all that can stop it.  It is sent last, because removing the report
-        removes the signal too -- on the HPC backends; LocalDictBackend leaves
-        the signal, which is why the stale one is cleared here rather than
-        relied on to have gone.  Not when AuCaM itself is stopping: the next
+        removes the signal too.  A backend may leave it, so the old one is
+        cleared first.  Not when AuCaM itself is stopping: the next
         run follows the program again.  Nor to one that has reported done: it
         would never read it.
         """
@@ -568,9 +567,9 @@ class FinishMixin:
     def _check_quarantine(self, result: WorkflowResult, status: WorkflowStatus) -> None:
         """Set a workflow type aside once it has failed structurally twice.
 
-        A broken type would otherwise be launched again every cycle until the
-        budget ran out, because the only backstop (max_consecutive_failures)
-        ends the whole campaign and is off by default.
+        A broken type would otherwise be launched again until the budget ran
+        out, or until max_consecutive_failures, which is off by default, ended
+        the whole campaign.
         """
         wf_type = result.workflow_type
         if status == WorkflowStatus.COMPLETED:

@@ -397,7 +397,6 @@ def build_multi_arm_spec(
         ctrl = QualityController(
             workflow_types=list(_WF_SPECS),
             bars=bars,
-            quality_bar=quality_bar,
             goal_n=ccfg.controller.goal_n,
             no_design=no_design,
             patience=patience,

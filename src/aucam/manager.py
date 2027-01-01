@@ -112,7 +112,6 @@ class CampaignManager:
         self._running = False
         self._signalled = False
         # The running campaign and its task (None between runs).
-        self._instance: _CampaignInstance | None = None
         self._task: asyncio.Task | None = None
 
     async def run(self, spec: CampaignSpec) -> CampaignOutcome:
@@ -164,7 +163,6 @@ class CampaignManager:
                 telemetry=telemetry,
                 telemetry_dir=self._telemetry_checkpoint_dir,
             )
-            self._instance = inst
             start = time.monotonic()
             task = asyncio.create_task(inst.run(), name=f"campaign-{spec.name}")
             self._task = task
@@ -204,7 +202,6 @@ class CampaignManager:
             except Exception:
                 logger.warning("[CM] stopping asyncflow telemetry failed", exc_info=True)
             finally:
-                self._instance = None
                 self._task = None
                 self._running = False
                 self._restore_signal_handlers(host_handlers)

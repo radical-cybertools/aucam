@@ -120,7 +120,6 @@ class QualityController(MultiArmController):
         workflow_types: list[str],
         *,
         bars: dict[str, float],
-        quality_bar: float,
         goal_n: int,
         no_design: float,
         patience: float,
@@ -139,7 +138,6 @@ class QualityController(MultiArmController):
             in_flight_per_type=in_flight_per_type,
         )
         self._bars = bars
-        self._bar = quality_bar
         self._no_design = no_design
         self._patience = patience
         self._stops = stops

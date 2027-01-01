@@ -21,7 +21,6 @@ from ._campaign_support import (  # noqa: F401 — also re-exported
     _DecideTimeoutError,
     _fold_report,
     _goal_key,
-    _jsonable,
     _node_utilization,
     _reported_amount,
     _request_from_record,
@@ -561,8 +560,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             # Exit when the campaign is idle (CampaignSpec.idle_exit_s): queue
             # empty, nothing running, and at least one policy cycle has run since
             # AuCaM started, or restarted (so the controller had a chance to add
-            # new requests, or its workflow types again, before we give up).  Requests held by a dependency do not count: only a workflow
-            # that finishes could release them, and none is running.  Not while a
+            # new requests, or its workflow types again, before we give up).
+            # Requests held by a dependency do not count: only a workflow that
+            # finishes could release them, and none is running.  Not while a
             # policy cycle runs: its decide() may be about to launch something.
             idle_after = self.spec.idle_exit_after()
             if (
@@ -843,19 +843,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # so a cheaper request can take the slot.
         pending = [r for r in normal if id(r) in queued_ids]
         while pending and len(self._active) < max_concurrent:
-            ctx = SchedulingContext(
-                running_by_type=self._running_by_type(),
-                max_concurrency=max_concurrent,
-                max_concurrency_per_type=self.spec.budget.max_concurrency_per_workflow,
-                max_running_by_type=dict(caps),  # a copy: caps is what _try() checks
-                telemetry=self._last_telemetry,
-                history=list(self._history),
-                policy_cycles=self._policy_cycles,
-                campaign_name=self.name,
-                budget_remaining_fraction=1.0 - self._allocator.spending_fraction(self.name),
-                budget_left=self._budget_left(),
-            )
-            selected = self._select(pending, ctx)
+            selected = self._select(pending, self._scheduling_context(max_concurrent))
             if not selected:
                 break
             outcomes = []
