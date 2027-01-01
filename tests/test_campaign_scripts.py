@@ -479,6 +479,24 @@ def test_the_sim_throttle_defers_while_the_sims_are_healthy() -> None:
     assert rule(sims, _sim_ctx({}, healthy)) is None
 
 
+# ── The HPC campaign after a restart ─────────────────────────────────────────
+
+
+def test_the_hpc_campaign_does_not_wait_for_programs_it_cannot_hear() -> None:
+    """Every run starts its own Redis or Dragon store.
+
+    A program left over from the last run reports to the old one, so following it
+    means waiting for reports that never come, with its budget held.
+    """
+    config = _load("hpc_campaign", "config")
+    path = CAMPAIGNS / "hpc_campaign" / "campaign_configs" / "campaign_hpc.yaml"
+    spec = _load("hpc_campaign", "run_campaign").build_spec(
+        name="c", ccfg=config.load_campaign(path), use_cmd_worker=True
+    )
+    assert "cmd_sim_worker" in {w.name for w in spec.workflows}
+    assert [w.name for w in spec.workflows if w.survives_restart] == []
+
+
 # ── The command-line sim worker's spending look-ahead ───────────────────────
 
 

@@ -195,6 +195,8 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Fixed
 
+- HPC campaign: after a restart, an interrupted `cmd_sim_worker` is queued again at once. AuCaM
+  waited for its reports, which go to the data store of the run before, and charged the wait.
 - IMPRESS campaign: the even split shares out every free slot one type at a time. With several
   free at once it gave two to the same type.
 - IMPRESS campaign: a workflow type that is set aside no longer ends a `--multi-arm` campaign
