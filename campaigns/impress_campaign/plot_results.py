@@ -119,8 +119,8 @@ def draw(runs: dict[str, list[dict]], out: pathlib.Path) -> None:
     means = [m or 0.0 for m, _ in good]
     errs = [s for _, s in good]
     # Coloured by SCHEDULING POLICY, not by "baseline vs addition": the result
-    # is that the three bandit arms stand well above the three even-split ones
-    # and the controller setting moves nothing within either group.
+    # is that the three bandit arms stand well above the three even-split ones,
+    # and the controller setting moves less within either group.
     _bandit = {"scheduler", "both_cancel", "both"}
     colors = [ADDED if k in _bandit else BASE for k, _ in present]
     ax1.bar(

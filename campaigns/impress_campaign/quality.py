@@ -101,9 +101,8 @@ class QualityController(MultiArmController):
     judges that more cycles buy less than a fresh run would. What that forgoes
     is why it is off: IMPRESS would keep going to `target_front` (3), so
     finishing at the first design trades designs-per-run for runs-per-budget,
-    and measured over 15 repeats it loses about 2 designs per campaign. Which way that trade falls is
-    the experiment's question, and it is only visible now that the figures count
-    designs rather than runs. A run is ended with CANCEL, its designs kept, when:
+    and over 15 repeats it gained nothing that could be told from the scatter.
+    A run is ended with CANCEL, its designs kept, when:
 
       * it has no design after `no_design` gpu_hours — nothing to refine;
       * it has not improved for `patience` gpu_hours — it has plateaued;
@@ -142,7 +141,7 @@ class QualityController(MultiArmController):
         self._patience = patience
         self._stops = stops
         #: Whether a run that has delivered is ended early (FINISH). Off by
-        #: default: it costs about 2 designs per campaign. See the README.
+        #: default: it gained nothing that could be measured. See the README.
         #:
         #: Separates the controller's two halves. The advertised capability is
         #: adaptive CANCELLATION -- stop what will not pay. Ending a run that IS

@@ -21,7 +21,7 @@ WITH, WITHOUT = "#2a78d6", "#8a8a86"
 # title, what is measured, without AuCaM, with AuCaM, unit
 PANELS = [
     ("IMPECCABLE", "campaigns that reached their goal, of 10\n(more is better)", 4, 9, ""),
-    ("IMPRESS", "good designs from the same budget\n(more is better)", 57, 85, ""),
+    ("IMPRESS", "good designs from the same budget\n(more is better)", 54, 80, ""),
     ("ROSE", "time until all six models are ready\n(less is better)", 493, 240, " s"),
 ]
 

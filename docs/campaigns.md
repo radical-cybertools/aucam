@@ -4,7 +4,7 @@ Three example campaigns. Each compares the same work with and without AuCaM
 deciding where the resources go. The scientific tools are replaced by stand-ins,
 so the results show how the budget is used, not new science.
 
-![Three campaigns with and without AuCaM: IMPECCABLE 9 against 4 campaigns, IMPRESS 85 against 57 designs, ROSE 240 against 493 seconds](figures/science_campaigns.png)
+![Three campaigns with and without AuCaM: IMPECCABLE 9 against 4 campaigns, IMPRESS 80 against 54 designs, ROSE 240 against 493 seconds](figures/science_campaigns.png)
 
 ## Drug discovery with IMPECCABLE
 
@@ -34,7 +34,7 @@ does, and one never does. Nobody knows in advance which is which.
 
 **With it**, AuCaM learns which type pays off and launches it more often.
 
-**Result:** 85 good designs on average instead of 57, for the same budget.
+**Result:** 80 good designs on average instead of 54, for the same budget.
 
 [Details and how to run it](https://github.com/radical-cybertools/aucam/tree/devel/campaigns/impress_campaign)
 

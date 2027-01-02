@@ -933,8 +933,8 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         action="store_true",
         default=False,
         help="end a run as soon as it delivers a design. Off by default: it "
-        "forfeits the run's near-free later designs and costs about 2 "
-        "designs per campaign (the `controller` and `both` arms set it)",
+        "forfeits the run's near-free later designs, for no gain "
+        "that was measured (the `controller` and `both` arms set it)",
     )
     p.add_argument(
         "--no-stops",
