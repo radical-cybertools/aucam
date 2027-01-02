@@ -239,20 +239,16 @@ def make_miniapps_worker(
 
         await workflow.start()
 
-        # Final emit — guarantees at least one score even when no
-        # evaluate_simulations() cycle ran (e.g. early shutdown).
+        # Final emit — its score is None when no evaluate_simulations() cycle
+        # gave a prediction (e.g. early shutdown): there is no error to report.
         predictions = getattr(workflow, "sim_predictions", None) or {}
         n_done = len(workflow.completed_sims)
-        if predictions:
-            score = sum(predictions.values()) / len(predictions)
-        else:
-            total = getattr(workflow, "total_num_sim", 1)
-            score = 1.0 - n_done / max(1, total)
+        score = sum(predictions.values()) / len(predictions) if predictions else None
 
         logger.info(
-            "[miniapps_worker] complete  id=%s  score=%.4f  n_done=%d  n_preds=%d",
+            "[miniapps_worker] complete  id=%s  score=%s  n_done=%d  n_preds=%d",
             reporter.wf_id,
-            score,
+            "none" if score is None else f"{score:.4f}",
             n_done,
             len(predictions),
         )

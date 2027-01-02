@@ -171,7 +171,8 @@ def build_spec(
             WorkflowConfig(
                 name="cmd_sim_worker",
                 workflow=cmd_sim_worker,
-                survives_restart=True,  # it ends with reporter.done()
+                # Not survives_restart: each run of this campaign starts its own data
+                # store, so a program from the last run could not be heard.
                 stale_timeout_s=ccfg.workflows.sim_worker.stale_timeout_s,
                 launch_on_start=True,
                 on_completion=_on_complete,
@@ -200,6 +201,7 @@ def build_spec(
         dependencies=dependencies,
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
+        max_consecutive_failures=ccfg.max_consecutive_failures,
         summary_path=summary_path,
         checkpoint_dir=ccfg.checkpoint_dir,
         data_backend=data_backend,

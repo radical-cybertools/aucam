@@ -397,7 +397,6 @@ def build_multi_arm_spec(
         ctrl = QualityController(
             workflow_types=list(_WF_SPECS),
             bars=bars,
-            quality_bar=quality_bar,
             goal_n=ccfg.controller.goal_n,
             no_design=no_design,
             patience=patience,
@@ -443,6 +442,7 @@ def build_multi_arm_spec(
         policy_interval_s=ccfg.policy_interval_s,
         shutdown_timeout_s=ccfg.shutdown_timeout_s,
         checkpoint_dir=ccfg.checkpoint_dir,
+        max_consecutive_failures=ccfg.max_consecutive_failures,
         summary_path=summary_path,
         # Wrapped so the figures can show WHICH type the scheduler picked and when —
         # the launch order and the exploration behind it live only in the scheduler.
@@ -933,8 +933,8 @@ def _build_parser(gcfg: GlobalConfig, ccfg: CampaignConfig) -> argparse.Argument
         action="store_true",
         default=False,
         help="end a run as soon as it delivers a design. Off by default: it "
-        "forfeits the run's near-free later designs and costs about 2 "
-        "designs per campaign (the `controller` and `both` arms set it)",
+        "forfeits the run's near-free later designs, for no gain "
+        "that was measured (the `controller` and `both` arms set it)",
     )
     p.add_argument(
         "--no-stops",
@@ -1016,6 +1016,7 @@ def main() -> int:
 
     gcfg.engine = args.engine if args.engine != "default" else gcfg.engine
     gcfg.verbose = args.verbose
+    _setup_logging(logging.DEBUG if gcfg.verbose else logging.INFO, args.aucam_log)
     gcfg.telemetry.dir = args.telemetry_dir
     if args.telemetry_dir:
         gcfg.telemetry.enabled = True
@@ -1050,7 +1051,7 @@ def main() -> int:
     # A controller that wakes less often than its workflows report cannot see a
     # run in flight, so every per-cycle capability silently does nothing and the
     # arm still produces a plausible-looking number. campaign.yaml ships 5.0,
-    # which suits Delta; a mock run lasts ~1.4 s. This is the single
+    # which suits Delta; a mock run lasts ~0.9 s. This is the single
     # misconfiguration that most easily invalidates a sweep, so it is loud.
     if args.multi_arm and ccfg.policy_interval_s > args.report_interval_s:
         logger.warning(
@@ -1079,8 +1080,6 @@ def main() -> int:
         ccfg.budget.spending["cpu_hours"] = args.spending_cpu_hours
     if args.spending_gpu_hours is not None:
         ccfg.budget.spending["gpu_hours"] = args.spending_gpu_hours
-
-    _setup_logging(logging.DEBUG if gcfg.verbose else logging.INFO, args.aucam_log)
 
     return asyncio.run(run(gcfg, ccfg, args.spec, args))
 

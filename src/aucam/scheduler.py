@@ -208,6 +208,11 @@ class SchedulingPolicy:
 
     # Sizing settings, used by the default size(); set them on an instance.
     size_margin: float = 0.25  # learned amounts and raises × (1 + margin)
+    # Learned CPUs / GPUs stop at this many times the type's starting value.  A
+    # workflow that uses all it is given would otherwise get the margin again
+    # after every run, without end.  Runs measured to use more still get what
+    # they used.
+    max_growth: float = 2.0
 
     def value(self, workflow_type: str, ctx: SizingContext) -> float:
         """How much budget to give this type relative to its learned cost (default 1.0).
@@ -238,9 +243,10 @@ class SchedulingPolicy:
              its own limit (that limit × (1 + size_margin));
           4. the type's starting value (WorkflowConfig.spending_limit) — as given.
 
-        Resources follow the order they always have: the request's own amount,
-        the type's learned peak use × (1 + size_margin) rounded up, the raised
-        amount, then the type's starting value.
+        Resources: the request's own amount, the type's learned peak use ×
+        (1 + size_margin) rounded up, then the type's starting value.  The
+        margin takes the learned amount to at most max_growth × the starting
+        value.
 
         ``LaunchRequest.exact`` turns the floor off for a spending limit the
         request names: use it for a run that is deliberately larger or smaller
@@ -292,6 +298,9 @@ class SchedulingPolicy:
                 value = requested.resources[key]
             elif key in ctx.learned_resources:
                 value = math.ceil(ctx.learned_resources[key] * margin - 1e-9)
+                if start.resources.get(key):
+                    used = math.ceil(ctx.learned_resources[key] - 1e-9)
+                    value = min(value, max(used, self.max_growth * start.resources[key]))
             else:
                 value = start.resources[key]
             res[key] = float(value)
@@ -702,17 +711,13 @@ def _openai_chat(endpoint: str, api_key: str | None) -> Callable:
 
 def _json_from(text: str) -> Any:
     """The first JSON object in a model's reply (it may add text or code fences)."""
+    decoder = json.JSONDecoder()
     start = text.find("{")
     while start != -1:
-        depth = 0
-        for k in range(start, len(text)):
-            depth += {"{": 1, "}": -1}.get(text[k], 0)
-            if depth == 0:
-                try:
-                    return json.loads(text[start : k + 1])
-                except ValueError:
-                    break
-        start = text.find("{", start + 1)
+        try:
+            return decoder.raw_decode(text, start)[0]
+        except ValueError:
+            start = text.find("{", start + 1)
     raise ValueError(f"no JSON object in the model's reply: {text[:200]!r}")
 
 

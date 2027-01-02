@@ -224,6 +224,7 @@ async def exp_bandit() -> dict:
         ],
         scheduling_policy=RecordingBandit(exploration=2.0),
         policy_interval_s=0.2,
+        max_relaunch_wait_s=0,  # the figure is about the policy's picks alone
     )
     o = await _run_campaign(spec)
     return {"picks": picks, "exploration": 2.0, "exit_reason": o.exit_reason}

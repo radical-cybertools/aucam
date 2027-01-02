@@ -1,7 +1,7 @@
 """Configuration, loaded from campaign_configs/*.yaml.
 
 global.yaml is how AuCaM itself runs; campaign.yaml (laptop) and
-campaign_hpc.yaml (Delta) hold the capacity, the goal, the controller and
+campaign_hpc.yaml (Delta) hold the budget, the goal, the controller and
 scheduler settings, the stage workflow types and the IMPECCABLE workload.
 
 The funnel's numbers -- library, stage errors, costs, caps, the per-target
@@ -178,6 +178,7 @@ class CampaignConfig:
     stages: dict[str, StageConfig] = field(default_factory=_stages)
     policy_interval_s: float = 0.2
     shutdown_timeout_s: float = 30.0
+    max_consecutive_failures: int | None = 10
     checkpoint_dir: str | None = None
     summary_path: str | None = "summaries"
 

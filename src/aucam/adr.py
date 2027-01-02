@@ -107,15 +107,9 @@ class ADRController(CampaignController):
                     self._warn_once("spawn", "[ADR] spawn action without task_name — ignored")
                     continue
                 context = dict(getattr(action, "task_kwargs", None) or {})
-                priority = context.pop("priority", None)
+                priority = self._priority(context.pop("priority", None))
                 res.launch_requests.append(
-                    LaunchRequest.make(
-                        name,
-                        LaunchPriority(str(priority).upper())
-                        if priority
-                        else LaunchPriority.NORMAL,
-                        context=context or None,
-                    )
+                    LaunchRequest.make(name, priority, context=context or None)
                 )
             elif kind == "cancel_task":
                 uid = getattr(action, "target_uid", None)
@@ -139,6 +133,23 @@ class ADRController(CampaignController):
             self.directives = dict(directives)
             self.directives_seq += 1
         return res
+
+    def _priority(self, value: Any) -> LaunchPriority:
+        """A launch priority by name; an unknown one is NORMAL, and said once.
+
+        It comes from a model, and one bad word must not cost the whole decision.
+        """
+        if not value:
+            return LaunchPriority.NORMAL
+        try:
+            return LaunchPriority(str(value).upper())
+        except ValueError:
+            self._warn_once(
+                f"priority:{value}",
+                f"[ADR] unknown priority {value!r} — NORMAL is used "
+                f"(known: {', '.join(LaunchPriority)})",
+            )
+            return LaunchPriority.NORMAL
 
     def _warn_once(self, key: str, msg: str) -> None:
         if key not in self._warned:

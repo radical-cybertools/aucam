@@ -268,8 +268,7 @@ def test_idle_exit_s_none_keeps_campaign_waiting() -> None:
             cm = CampaignManager(flow)
             task = asyncio.ensure_future(cm.run(_idle_spec("idle_never", idle_exit_s=None)))
             await asyncio.sleep(6.5)  # longer than the 5 s 'auto' window
-            inst = cm._instance
-            still_running = not task.done() and inst.exit_reason == "unknown"
+            still_running = not task.done()
             cm.stop()
             out = await asyncio.wait_for(task, timeout=15.0)
             return "waiting" if still_running else out.exit_reason

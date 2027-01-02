@@ -23,6 +23,7 @@ from ._campaign_support import (
 from .checkpoint import (
     ActiveWorkflowRecord,
     CampaignCheckpoint,
+    SavedRecords,
     checkpoint_path,
     known_fields,
     write_checkpoint,
@@ -50,6 +51,7 @@ class CheckpointMixin:
         active_records = [
             self._active_record(inst, now) for inst in self._active.values()
         ] + self._awaiting_resume
+        paused = [rec.wf_id for rec in active_records if rec.wf_id in self._paused_ids]
         # A restart charges an active workflow's spent_so_far, so what its
         # finished tasks were charged moves out of ``spent``: it counts once.
         spent = self._allocator.spent(self.name)
@@ -61,7 +63,7 @@ class CheckpointMixin:
             queue=queue_records,
             added_workflows=sorted(self._added_types | self._types_to_add_again),
             active=active_records,
-            paused_wf_ids=[],  # populated by caller when needed
+            paused_wf_ids=paused,
             dep_satisfied=list(self._dep_satisfied),
             dep_triggered=[list(k) for k in self._dep_triggered],
             dep_pending=[_request_record(r) for reqs in self._dep_pending.values() for r in reqs],
@@ -81,7 +83,7 @@ class CheckpointMixin:
             type_resource_stats=self._type_resource_stats,
             type_totals=self._type_totals,
             type_raised={"spending": self._type_raised},
-            allocations=[dataclasses.asdict(r) for r in self._allocations],
+            allocations=SavedRecords.of(self._allocation_rows()),
             pending_credit=dict(self._pending_credit),
             goals=[dataclasses.asdict(g) for g in self._goals],
             metric_range={k: list(v) for k, v in self._metric_range.items()},
@@ -128,6 +130,8 @@ class CheckpointMixin:
             for key, amount in ended.spent.items():
                 ckpt.spent[key] = max(0.0, ckpt.spent.get(key, 0.0) - amount)
             ckpt.active.append(rec)
+            if wf_id in self._paused_ids:
+                ckpt.paused_wf_ids.append(wf_id)
 
     def _checkpoint_path(self):
         if self.spec.checkpoint_dir is None:
@@ -223,6 +227,7 @@ class CheckpointMixin:
             for r in ckpt.allocations
         ]
         self._alloc_by_id = {r.workflow_id: r for r in self._allocations}
+        self._alloc_rows = []
         self._pending_credit = dict(ckpt.pending_credit)
         raised = ckpt.type_raised or {}
         self._type_raised = {k: dict(v) for k, v in (raised.get("spending") or {}).items()}
@@ -266,6 +271,7 @@ class CheckpointMixin:
             self.enqueue(_request_from_record(rec))
 
         # Workflows that were active: follow those that still run, run the rest again
+        self._paused_ids = set(ckpt.paused_wf_ids or [])
         adopted = lost = 0
         for rec in ckpt.active:
             if rec.workflow_type in self._types_to_add_again and self._programs_may_outlive_us():
@@ -365,6 +371,8 @@ class CheckpointMixin:
             resources=rec.resources,
         )
         inst.adopted_at = time.time()
+        # Still waiting for its RESUME: its silence does not mean that it is lost.
+        inst.paused = rec.wf_id in self._paused_ids
         inst.mark_running(rec.started_at, source="the checkpoint")  # it was already running
         self._active[rec.wf_id] = inst
         self._wf_tags[rec.wf_id] = rec.wf_id
@@ -374,8 +382,31 @@ class CheckpointMixin:
         future.add_done_callback(lambda f, i=inst: self._on_done(f, i))
         logger.info(f"[CKPT] {self.name}: adopted {rec.wf_id}, still running before the restart")
 
+    # A paused program that is all there is left is given up after this many times
+    # the silence that counts as lost (10 min by default).
+    PAUSED_PATIENCE = 10
+
+    def _note_only_paused(self, now: float) -> None:
+        """Keep the time since when nothing runs but paused, followed programs."""
+        if self._active and all(
+            i.paused and i.adopted_at is not None and not i.future.done()
+            for i in self._active.values()
+        ):
+            if self._only_paused_since is None:
+                self._only_paused_since = now
+        else:
+            self._only_paused_since = None
+            self._only_paused_logged = False
+
     def _check_adopted(self, live_reports: dict, now: float) -> None:
-        """Finish adopted workflows on their "done" report; give up on silent ones."""
+        """Finish adopted workflows on their "done" report; give up on silent ones.
+
+        A paused one is silent because AuCaM asked it to be, so only its RESUME
+        starts its clock.  But it may have died, and nothing would show that:
+        where no other workflow runs, the campaign would wait for good if the
+        controller never sends one.  So that wait has a limit.
+        """
+        self._note_only_paused(now)
         for wf_id, inst in list(self._active.items()):
             if inst.adopted_at is None or inst.future.done():
                 continue
@@ -387,10 +418,29 @@ class CheckpointMixin:
                 else:
                     inst.future.set_exception(subprocess.CalledProcessError(rc, inst.workflow_type))
                 continue
-            if inst.paused:
-                continue  # silent because AuCaM asked it to be
             wfc = self._wf_config(inst.workflow_type)
             timeout = wfc.stale_timeout_s or max(60.0, 3 * self.spec.policy_interval_s)
+            if inst.paused:
+                since = self._only_paused_since
+                if since is None or now - since <= timeout:
+                    continue
+                limit = self.PAUSED_PATIENCE * timeout
+                if now - since <= limit:
+                    if not self._only_paused_logged:
+                        self._only_paused_logged = True
+                        logger.warning(
+                            "[CM] %s: only programs paused before the restart are left (%s). "
+                            "They wait for the controller's RESUME (obs['paused'] names them); "
+                            "without one within %g s they are run again",
+                            self.name,
+                            ", ".join(self._active),
+                            limit,
+                        )
+                    continue
+                self._give_up(
+                    inst, f"paused, and no RESUME for {limit:g}s with nothing else running"
+                )
+                continue
             last = report.emitted_at if report is not None else None
             fresh = last is not None and last > inst.adopted_at - timeout
             quiet_since = inst.quiet_since(last if fresh else inst.adopted_at)
@@ -399,21 +449,24 @@ class CheckpointMixin:
                 logger.info(f"[WORKFLOW-{wf_id}] adopted, silent since its CANCEL — ended")
                 inst.future.cancel()
             elif now - quiet_since > timeout:
-                # It died with AuCaM after all: charge what it reported, run it again.
-                logger.warning(
-                    f"[WORKFLOW-{wf_id}] adopted, but no report for {timeout:g}s — "
-                    f"treated as lost and queued again"
-                )
-                self._stale_cancels += 1
-                inst.cancel_mode = "forced"
-                inst.future.cancel()
-                self.enqueue(
-                    dataclasses.replace(
-                        inst.request,
-                        context={**inst.request.context, "recovered_from": wf_id},
-                        requester="cm:recovery",
-                    )
-                )
+                self._give_up(inst, f"no report for {timeout:g}s")
+
+    def _give_up(self, inst: _WorkflowInstance, why: str) -> None:
+        """An adopted workflow died with AuCaM after all: charge what it reported,
+        run it again.  If it does live, it is sent CANCEL (_retire_report)."""
+        logger.warning(
+            f"[WORKFLOW-{inst.wf_id}] adopted, but {why} — treated as lost and queued again"
+        )
+        self._stale_cancels += 1
+        inst.cancel_mode = "forced"
+        inst.future.cancel()
+        self.enqueue(
+            dataclasses.replace(
+                inst.request,
+                context={**inst.request.context, "recovered_from": inst.wf_id},
+                requester="cm:recovery",
+            )
+        )
 
     def _restore_ranges(self, ranges: Any, what: str) -> dict[str, list[float]]:
         """`ranges` as [min, max] pairs of numbers, dropping what is not one."""

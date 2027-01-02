@@ -58,6 +58,8 @@ def _log_budget(budget: dict, warn_fraction: float, already_warned: bool) -> boo
         part = f"{dim}: {used:.4f}/{limit:.4f} ({100 * (used / limit if limit else 0):.1f}%)"
         if rate := burn.get(dim, {}).get("rate_per_hour", 0.0):
             part += f" @{rate:.4f}/h"
+        if (eta := burn.get(dim, {}).get("hours_to_limit")) is not None:
+            part += f" eta={eta:.2f}h"
         parts.append(part)
     if parts:
         logger.info("[BUDGET] %s", "  |  ".join(parts))
@@ -169,40 +171,7 @@ class ImpressController(CampaignController):
     ) -> dict:
         """Log live budget and score state each policy cycle."""
         budget = budget or {}
-        burn = budget.get("burn", {})
-        spent_map = budget.get("spent", {})
-        limits = budget.get("limits", {})
-
-        # Budget line (only when something is in flight or spent)
-        if spent_map or limits:
-            parts = []
-            for dim in ("cpu_hours", "gpu_hours"):
-                if dim not in limits:
-                    continue
-                used = spent_map.get(dim, 0.0)
-                limit = limits[dim]
-                frac = used / limit if limit else 0.0
-                b = burn.get(dim, {})
-                rate = b.get("rate_per_hour", 0.0)
-                eta = b.get("hours_to_limit")
-                part = f"{dim}: {used:.4f}/{limit:.4f} ({100 * frac:.1f}%)"
-                if rate:
-                    part += f" @{rate:.4f}/h"
-                if eta is not None:
-                    part += f" eta={eta:.2f}h"
-                parts.append(part)
-            if parts:
-                logger.info("[BUDGET] %s", "  |  ".join(parts))
-
-        # One-time warning when budget is mostly consumed
-        if not self._budget_warned and limits:
-            fracs = [spent_map.get(d, 0.0) / limits[d] for d in limits if limits.get(d)]
-            if fracs and max(fracs) >= self._budget_warn_fraction:
-                self._budget_warned = True
-                logger.warning(
-                    "[BUDGET] WARNING: %.0f%% of budget consumed — approaching limit",
-                    100 * max(fracs),
-                )
+        self._budget_warned = _log_budget(budget, self._budget_warn_fraction, self._budget_warned)
 
         # Live score summary from running workflows
         by_type = budget.get("by_type", {}).get(self.WORKFLOW_TYPE, {})
@@ -290,8 +259,8 @@ class MultiArmController(CampaignController):
         ]
         super().__init__(
             launch=workflow_types,
-            goal_type=workflow_types[0],  # counted across all types in is_goal_reached()
-            goal_n=goal_n,
+            # No goal_type: the goal is counted over every type (is_goal_reached).
+            # With one, AuCaM ends the campaign when that type is set aside.
             rules=rules,
         )
         self._types = workflow_types
@@ -304,10 +273,10 @@ class MultiArmController(CampaignController):
         self._cycle = 0
 
         self._tel_path = Path(telemetry_path) if telemetry_path else None
+        # Opened at the first event, which comes after restore(): a campaign that
+        # goes on from a checkpoint adds to the file, a new one replaces it.
         self._tel_fh = None
-        if self._tel_path:
-            self._tel_path.parent.mkdir(parents=True, exist_ok=True)
-            self._tel_fh = open(self._tel_path, "w")  # noqa: SIM115
+        self._tel_mode = "w"
 
     # ── Goal ──────────────────────────────────────────────────────────────────
 
@@ -324,16 +293,27 @@ class MultiArmController(CampaignController):
     def is_goal_reached(self) -> bool:
         return self.results() >= self._goal_n
 
+    def progress(self, result: WorkflowResult) -> float:
+        """What this run added to results(), whichever type it is."""
+        score = result.final_score
+        return float(result.returncode == 0 and isinstance(score, (int, float)) and score > 0.0)
+
     # ── Checkpoint ────────────────────────────────────────────────────────────
 
     def state(self) -> dict:
-        """The counters, and the scores that results() counts toward the goal."""
-        return {**super().state(), "scores": {t: list(v) for t, v in self._scores.items()}}
+        """The counters, the scores that results() counts toward the goal, and the clock."""
+        return {
+            **super().state(),
+            "scores": {t: list(v) for t, v in self._scores.items()},
+            "elapsed_s": self._elapsed(),
+        }
 
     def restore(self, state) -> None:
         super().restore(state)
         if isinstance(state, dict):
             self._scores = self._per_type_lists(state.get("scores"))
+            self._t0 = time.monotonic() - float(state.get("elapsed_s") or 0.0)
+            self._tel_mode = "a"
 
     def _per_type_lists(self, saved) -> dict[str, list[float]]:
         """Saved numbers per workflow type, with an entry for every type."""
@@ -500,6 +480,11 @@ class MultiArmController(CampaignController):
         self._write_event({**event, "t": self._elapsed()})
 
     def _write_event(self, event: dict) -> None:
-        if self._tel_fh:
-            self._tel_fh.write(json.dumps(event) + "\n")
-            self._tel_fh.flush()
+        if self._tel_path is None:
+            return
+        if self._tel_fh is None:
+            self._tel_path.parent.mkdir(parents=True, exist_ok=True)
+            self._tel_fh = open(self._tel_path, self._tel_mode)  # noqa: SIM115
+            self._tel_mode = "a"  # get_summary() closes it; anything later is added
+        self._tel_fh.write(json.dumps(event) + "\n")
+        self._tel_fh.flush()

@@ -137,7 +137,7 @@ def _bare_instance(**budget):
     )
     # _campaign_uses_gpus reads the workflows: the utilization readout needs to
     # know whether a node's GPU percent is worth reporting beside its CPU percent.
-    inst.spec.workflows = []
+    inst._workflows = {}
     inst.name, inst._allowed, inst._util, inst._load = "x", 1, None, None
     return inst
 

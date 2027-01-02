@@ -36,7 +36,7 @@ workflows:
     # n_iters_b is auto-derived as max(3, n_iters // 3) — not set here
     stale_timeout_s: 60.0
     spending_limit:
-      cpu_hours:  0.0003      # room for 2 CPUs: only the resource check fires
+      cpu_hours:  0.0003      # room for the 2 CPUs it really uses
     respect_limit: true
     resources:
       cpus: 1
@@ -51,5 +51,6 @@ workflows:
 
 policy_interval_s: 0.1         # checks often: sim_worker_b runs only ≈ 0.3 s
 shutdown_timeout_s: 10.0
+max_consecutive_failures: 3   # end the campaign after 3 failed runs in a row
 checkpoint_dir: ~
 summary_path: "."   # the campaign summary is written here as <campaign>_summary.txt (~ = nowhere)

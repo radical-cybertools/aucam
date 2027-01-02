@@ -214,7 +214,7 @@ class WorkflowConfig(BaseModel):
             )
         if isinstance(data, dict) and "block" in data:
             raise ValueError("block was renamed: use workflow=")
-        # Unknown fields are ignored, so these would otherwise vanish silently.
+        # Unknown fields are refused anyway; these get told what replaced them.
         gone = [
             k
             for k in ("launch_cmd", "env", "task_description")
@@ -244,19 +244,26 @@ class WorkflowConfig(BaseModel):
         if "wall_hours" in self.spending_limit:
             raise ValueError(f"{name}: spending_limit has no wall_hours; use max_wall_time_s")
         for key, value in self.spending_limit.items():
-            if not value > 0:  # NaN too: every comparison with it is false
+            if not (_non_negative(value) and value > 0):
                 raise ValueError(
-                    f"{name}: spending_limit[{key!r}] must be above 0, got {value!r}; leave out "
+                    f"{name}: spending_limit[{key!r}] must be above 0 and finite, got "
+                    f"{value!r}; leave out "
                     "a dimension that workflows of this type do not spend"
                 )
         if "wall_hours" in self.cost_rate:
             raise ValueError(f"{name}: cost_rate has no wall_hours; use max_wall_time_s")
         for key, value in self.cost_rate.items():
-            if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+            if not _non_negative(value):
                 raise ValueError(
                     f"{name}: cost_rate[{key!r}] is the cost per hour of run time and "
-                    f"must be a number >= 0; got {value!r}"
+                    f"must be a finite number >= 0; got {value!r}"
                 )
+        for field_name in ("resources", "budget_floor"):
+            for key, value in getattr(self, field_name).items():
+                if not _non_negative(value):
+                    raise ValueError(
+                        f"{name}: {field_name}[{key!r}] must be a finite number >= 0, got {value!r}"
+                    )
 
     @field_validator("resources")
     @classmethod
@@ -313,6 +320,13 @@ class WorkflowConfig(BaseModel):
     def _check_stale_timeout(cls, v):
         if v is not None and not (_non_negative(v) and v > 0):
             raise ValueError("stale_timeout_s must be a finite number > 0 (or None)")
+        return v
+
+    @field_validator("pause_timeout_s")
+    @classmethod
+    def _check_pause_timeout(cls, v):
+        if v is not None and not (_non_negative(v) and v > 0):
+            raise ValueError("pause_timeout_s must be a finite number > 0 (or None)")
         return v
 
     @field_validator("cancel_grace_s")
@@ -409,8 +423,8 @@ class CampaignSpec(BaseModel):
     # to carry that knowledge over.
     scheduling_policy: Any | None = None
     # End the campaign after it has been idle this many seconds: queue empty,
-    # no workflows running or paused, no requests held by dependencies, and at
-    # least one policy cycle run.  "auto" (default) = max(5 s,
+    # no workflows running or paused, and at least one policy cycle run.
+    # Requests held by a dependency do not keep it open.  "auto" (default) = max(5 s,
     # policy_interval_s), so decide() gets at least one cycle to add work;
     # None = never end an idle campaign (it ends by goals, terminate, the
     # spending limit or a signal).
@@ -435,6 +449,12 @@ class CampaignSpec(BaseModel):
     # A directory (existing, or a path ending in a separator) gets
     # "<campaign>_summary.txt" inside it; any other path is used as the file.
     summary_path: str | None = None
+    # A workflow type that keeps failing waits before it is launched again: not
+    # after its first failure in a row, then 1, 2, 4 ... seconds from the launch
+    # of the run that failed, up to this many.  A success ends it, and other
+    # types are not held up.  Without it, runs that fail at once are launched
+    # again as fast as the engine allows.  0: never wait.
+    max_relaunch_wait_s: float = 60.0
 
     # extra="forbid": an unknown field is a mistake, not something to ignore.
     # Pydantic's default silently discards it, so a typo or a renamed setting
@@ -466,8 +486,8 @@ class CampaignSpec(BaseModel):
     @field_validator("idle_exit_s")
     @classmethod
     def _check_idle_exit_s(cls, v):
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and v < 0:
-            raise ValueError("idle_exit_s must be >= 0, 'auto' or None")
+        if isinstance(v, (int, float)) and not _non_negative(v):
+            raise ValueError("idle_exit_s must be a finite number >= 0, 'auto' or None")
         return v
 
     def _check_values(self) -> None:
@@ -483,9 +503,15 @@ class CampaignSpec(BaseModel):
                 raise ValueError(
                     f"dependency {dep.source!r} -> {dep.target!r}: unknown workflow {missing}"
                 )
+        self._check_every_type_can_start(names)
         if not (_non_negative(self.policy_interval_s) and self.policy_interval_s > 0):
             raise ValueError(f"policy_interval_s must be > 0, got {self.policy_interval_s!r}")
-        for name in ("shutdown_timeout_s", "age_threshold_s", "cancel_grace_s"):
+        for name in (
+            "shutdown_timeout_s",
+            "age_threshold_s",
+            "cancel_grace_s",
+            "max_relaunch_wait_s",
+        ):
             if not _non_negative(getattr(self, name)):
                 raise ValueError(f"{name} must be a number >= 0, got {getattr(self, name)!r}")
         if self.reserve_after_s is not None and not _non_negative(self.reserve_after_s):
@@ -497,6 +523,20 @@ class CampaignSpec(BaseModel):
         timeout = self.decide_timeout_s
         if timeout is not None and not (_non_negative(timeout) and timeout > 0):
             raise ValueError(f"decide_timeout_s must be > 0 or None, got {timeout!r}")
+
+    def _check_every_type_can_start(self, names: list[str]) -> None:
+        """A dependency is met once any one source succeeded, so a type can start
+        if it has none, or if one of its sources can.  The rest wait for each other."""
+        targets = {d.target for d in self.dependencies}
+        can_start = {n for n in names if n not in targets}
+        while more := {d.target for d in self.dependencies if d.source in can_start} - can_start:
+            can_start |= more
+        stuck = [n for n in names if n not in can_start]
+        if stuck:
+            raise ValueError(
+                f"workflow types {stuck} can never start: they depend only on each other. Let "
+                "one of them start without a dependency, or on a type that can"
+            )
 
     def idle_exit_after(self) -> float | None:
         """Seconds of idleness after which the campaign ends (None = never)."""

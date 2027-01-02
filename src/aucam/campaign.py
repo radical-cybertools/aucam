@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import logging
+import math
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, MutableMapping
 from typing import Any
 
 from . import _asyncflow
@@ -20,7 +22,6 @@ from ._campaign_support import (  # noqa: F401 — also re-exported
     _DecideTimeoutError,
     _fold_report,
     _goal_key,
-    _jsonable,
     _node_utilization,
     _reported_amount,
     _request_from_record,
@@ -35,13 +36,14 @@ from ._campaign_support import (  # noqa: F401 — also re-exported
 )
 from ._cancelling import CancelMixin, _finished_itself
 from ._checkpointing import CheckpointMixin
-from ._finishing import FinishMixin
+from ._finishing import FinishMixin, _RelaunchWait
 from ._launching import LaunchMixin
 from .budget import BudgetAllocator
 from .checkpoint import (
     CHECKPOINT_VERSION,
     FINISHED_EXIT_REASONS,
     ActiveWorkflowRecord,
+    SavedRecord,
     archive_checkpoint,
     read_checkpoint,
     serialize_checkpoint,
@@ -204,6 +206,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._finish_errors = 0  # workflows whose finish raised and were settled
         self._unknown_dropped = 0  # launch requests for unknown workflow types
         self._unknown_types: set[str] = set()
+        # Types that keep failing: when each may be launched again.
+        self._relaunch_waits: dict[str, _RelaunchWait] = {}
+        self._relaunch_logged: set[str] = set()
+        self._growth_warned: set[str] = set()  # types held at the policy's max_growth
+        self._floor_warned: set[str] = set()  # types dropped for their budget_floor
         self._limit_warned: set[str] = set()  # types with a request limit of 0 or less
         # Workflow types set aside because they failed structurally: type -> why.
         # Not checkpointed, so a restart gives every type another chance.
@@ -220,6 +227,13 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # Workflows cancelled only because AuCaM or its engine stopped, by wf_id:
         # the final checkpoint keeps them (see _keep_interrupted).
         self._interrupted: dict[str, ActiveWorkflowRecord] = {}
+        # Workflows told to PAUSE and not yet to RESUME, for the checkpoint.  By id,
+        # not read off the instances: one that stopping AuCaM interrupted has none.
+        self._paused_ids: set[str] = set()
+        # Since when nothing runs but paused programs followed after a restart,
+        # and whether that was said (see _check_adopted).
+        self._only_paused_since: float | None = None
+        self._only_paused_logged = False
         # Checkpoints: sequence of the latest one built and written (see _write_ckpt).
         self._ckpt_seq = 0
         self._ckpt_written = 0
@@ -267,6 +281,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # per finished workflow, and credit waiting for workflows not finished.
         self._allocations: list[AllocationRecord] = []
         self._alloc_by_id: dict[str, AllocationRecord] = {}
+        self._alloc_rows: list[SavedRecord] = []  # _allocations as dicts and JSON
         self._pending_credit: dict[str, float] = {}
         # Per-type peak CPUs / GPUs in use at once, successful workflows:
         # {workflow_type: {key: {"n": int, "mean": float}}}
@@ -276,6 +291,8 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
         # Last telemetry snapshot — updated each policy cycle, used by _drain_queue.
         self._last_telemetry: TelemetrySnapshot = TelemetrySnapshot()
+        self._events_read = 0  # how much of the event log _node_latest holds
+        self._node_latest: dict[str, NodeResources] = {}  # per "{backend}/{node_id}"
 
         # Task-level accounting (requested resources × duration from AsyncFlow
         # task events).  _wf_tags maps an asyncflow.workflow_id tag (the wf_id,
@@ -295,6 +312,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # telemetry is on (_tracking_tasks).
         self._task_states: dict[str, tuple[str, str]] = {}
         self._tracking_tasks = False
+        self._subscription: _asyncflow.Subscription | None = None
         # Said once when the engine tags task events but omits their resources.
         self._warned_no_task_resources = False
         # Cost estimate set at launch (its limit), per running
@@ -368,11 +386,20 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             self._quarantine_dropped += 1
             return
         self._warn_unusable_limit(request)
+        if self._is_waiting(request):
+            # The same object again, as in [request] * 3: one more run.  The queue
+            # tells its requests apart by identity, so it needs one of its own.
+            request = dataclasses.replace(request, context=dict(request.context))
         if wf_type in self._dep_satisfied:
             self._queue.push(request)
             self._slot_event.set()
         else:
             self._dep_pending.setdefault(wf_type, []).append(request)
+
+    def _is_waiting(self, request: LaunchRequest) -> bool:
+        """Is this very object queued, or held by a dependency, already?"""
+        held = self._dep_pending.get(request.workflow_type, ())
+        return request in self._queue or any(r is request for r in held)
 
     # ── Internals ────────────────────────────────────────────────────────────
 
@@ -539,8 +566,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             # Exit when the campaign is idle (CampaignSpec.idle_exit_s): queue
             # empty, nothing running, and at least one policy cycle has run since
             # AuCaM started, or restarted (so the controller had a chance to add
-            # new requests, or its workflow types again, before we give up).  Requests held by a dependency do not count: only a workflow
-            # that finishes could release them, and none is running.  Not while a
+            # new requests, or its workflow types again, before we give up).
+            # Requests held by a dependency do not count: only a workflow that
+            # finishes could release them, and none is running.  Not while a
             # policy cycle runs: its decide() may be about to launch something.
             idle_after = self.spec.idle_exit_after()
             if (
@@ -563,9 +591,15 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             else:
                 _idle_since = None
             try:
-                await _wait_for_event(self._slot_event, 2.0)
+                await _wait_for_event(self._slot_event, self._next_look())
             except TimeoutError:
                 pass
+
+    def _next_look(self) -> float:
+        """Seconds until the scheduler looks again by itself: 2, or when a wait ends."""
+        now = time.monotonic()
+        waits = [w.due - now for w in self._relaunch_waits.values() if w.due > now]
+        return min(2.0, *waits) if waits else 2.0
 
     def _held_requests(self) -> dict[str, int]:
         """Launch requests that are not in the queue yet, per workflow type.
@@ -679,7 +713,14 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         if len(self._active) >= max_concurrent:
             return
 
-        all_candidates = self._queue.candidates()
+        # A type that keeps failing waits; its requests stay queued, whatever
+        # their priority.
+        now = time.monotonic()
+        all_candidates = [
+            r
+            for r in self._queue.candidates()
+            if (wait := self._relaunch_waits.get(r.workflow_type)) is None or wait.due <= now
+        ]
         if not all_candidates:
             return
         if self._has_refresh and any(
@@ -748,17 +789,28 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             # up only to be immediately rejected inside (e.g. IMPRESS gate 5), so
             # we drop it here before it starts.
             wfc = self._wf_config(req.workflow_type)
+            left = self._budget_left()
             for dim, floor_val in wfc.budget_floor.items():
                 if alloc.spending_limit.get(dim, 0.0) < floor_val - 1e-12:
                     self._queue.remove_request(req)
                     self._unfit_logged.discard(id(req))
                     self._unfit_dropped += 1
-                    dropped += 1
-                    logger.info(
+                    if floor_val > left.get(dim, math.inf) + 1e-12:
+                        # Only then is it the campaign's budget that is spent.
+                        # A floor above what the type is given says nothing
+                        # about what is left: others may run, and so may this
+                        # type when a request names enough for it.
+                        dropped += 1
+                    # Once as a warning: a controller that asks again every cycle
+                    # gets nothing, and with idle_exit_s=None it never ends.
+                    first = req.workflow_type not in self._floor_warned
+                    self._floor_warned.add(req.workflow_type)
+                    logger.log(
+                        logging.WARNING if first else logging.INFO,
                         f"[SCHEDULER-{self.name}] DROP {req.workflow_type}: "
                         f"spending_limit[{dim}]="
                         f"{alloc.spending_limit.get(dim, 0.0):.4g} < "
-                        f"budget_floor {floor_val:.4g}"
+                        f"budget_floor {floor_val:.4g}",
                     )
                     return "dropped"
             cost = self._held_estimate(req, alloc.spending_limit)
@@ -802,19 +854,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # so a cheaper request can take the slot.
         pending = [r for r in normal if id(r) in queued_ids]
         while pending and len(self._active) < max_concurrent:
-            ctx = SchedulingContext(
-                running_by_type=self._running_by_type(),
-                max_concurrency=max_concurrent,
-                max_concurrency_per_type=self.spec.budget.max_concurrency_per_workflow,
-                max_running_by_type=dict(caps),  # a copy: caps is what _try() checks
-                telemetry=self._last_telemetry,
-                history=list(self._history),
-                policy_cycles=self._policy_cycles,
-                campaign_name=self.name,
-                budget_remaining_fraction=1.0 - self._allocator.spending_fraction(self.name),
-                budget_left=self._budget_left(),
-            )
-            selected = self._select(pending, ctx)
+            selected = self._select(pending, self._scheduling_context(max_concurrent))
             if not selected:
                 break
             outcomes = []
@@ -969,9 +1009,17 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             )
             self._unread_since = None
 
+    def _allocation_dicts(self) -> list[dict]:
+        """obs["allocations"]: a dict for each record, the controller's to change."""
+        self._allocation_history()  # sets ``pending``
+        return [
+            # The dicts inside too: the checkpoint is written from these rows.
+            {k: dict(v) if isinstance(v, dict) else v for k, v in row.data().items()}
+            for row in self._allocation_rows()
+        ]
+
     def _collect_telemetry(self) -> TelemetrySnapshot:
         running_wall_s = {wf_id: inst.run_seconds() for wf_id, inst in self._active.items()}
-        node_resources: dict[str, NodeResources] = {}
         # wf_id → "{backend}/{node_id}", from the node_id a workflow reports.
         wf_node: dict[str, str] = {}
 
@@ -979,27 +1027,33 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         if telemetry is not None:
             try:
                 event_log = _asyncflow.event_log(telemetry)
-                # Latest ResourceUpdate per node.
-                seen: set[str] = set()
-                for ev in reversed(event_log):
-                    if ev.event_type != _asyncflow.RESOURCE_UPDATE:
-                        continue
-                    key = f"{ev.backend}/{ev.node_id}"
-                    if key not in seen:
-                        seen.add(key)
-                        node_resources[key] = NodeResources(
-                            backend=ev.backend,
-                            node_id=ev.node_id,
-                            cpu_percent=getattr(ev, "cpu_percent", 0.0),
-                            memory_percent=getattr(ev, "memory_percent", 0.0),
-                            gpu_percent=getattr(ev, "gpu_percent", 0.0),
-                            disk_read_bytes=getattr(ev, "disk_read_bytes", 0.0),
-                            disk_write_bytes=getattr(ev, "disk_write_bytes", 0.0),
-                            net_sent_bytes=getattr(ev, "net_sent_bytes", 0.0),
-                            net_recv_bytes=getattr(ev, "net_recv_bytes", 0.0),
-                        )
+                # Latest ResourceUpdate per node, from the events since the last
+                # cycle: the log holds every event since the telemetry started.
+                if len(event_log) < self._events_read:
+                    self._events_read = 0  # another log
+                    self._node_latest = {}
+                new = event_log[self._events_read :]
+                self._events_read += len(new)
+                latest = {
+                    f"{ev.backend}/{ev.node_id}": ev
+                    for ev in new
+                    if ev.event_type == _asyncflow.RESOURCE_UPDATE
+                }
+                for key, ev in latest.items():
+                    self._node_latest[key] = NodeResources(
+                        backend=ev.backend,
+                        node_id=ev.node_id,
+                        cpu_percent=getattr(ev, "cpu_percent", 0.0),
+                        memory_percent=getattr(ev, "memory_percent", 0.0),
+                        gpu_percent=getattr(ev, "gpu_percent", 0.0),
+                        disk_read_bytes=getattr(ev, "disk_read_bytes", 0.0),
+                        disk_write_bytes=getattr(ev, "disk_write_bytes", 0.0),
+                        net_sent_bytes=getattr(ev, "net_sent_bytes", 0.0),
+                        net_recv_bytes=getattr(ev, "net_recv_bytes", 0.0),
+                    )
             except Exception:
                 logger.debug("[CM] Failed to read Rhapsody resource events", exc_info=True)
+        node_resources = dict(self._node_latest)
 
         # Per-workflow live consumption — from reported metrics or wall_s fallback.
         running_consumption: dict[str, dict[str, float]] = {}
@@ -1071,7 +1125,10 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         """Call the controller's observe(); on an error use the base observe()."""
         ctrl = self.spec.controller
         try:
-            return ctrl.observe(**kwargs)
+            obs = ctrl.observe(**kwargs)
+            if not isinstance(obs, MutableMapping):
+                raise TypeError(f"observe() returned {type(obs).__name__}, not a dict")
+            return obs
         except Exception as exc:
             self._controller_errors += 1
             logger.warning(
@@ -1177,7 +1234,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
             queue_snapshot=self._queue.snapshot(),
             budget=self._budget_view(),
             # allocations: the allocation history (AllocationRecord as dicts).
-            allocations=[dataclasses.asdict(r) for r in self._allocation_history()],
+            allocations=self._allocation_dicts(),
             running=self._running_by_type(),
             live_reports=live_reports,
             telemetry=telemetry,
@@ -1211,6 +1268,9 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # controller with its own observe() has it too: LaunchRule reads it.
         obs["held_requests"] = self._held_requests()
         obs.setdefault("quarantined", dict(self._quarantined))  # and this one
+        # paused: wf_ids waiting for a RESUME.  After a restart it is the only
+        # thing that tells a controller which of them it still has to resume.
+        obs.setdefault("paused", [wf_id for wf_id, i in self._active.items() if i.paused])
         try:
             result, decided_by = await self._decide(obs)
         finally:
@@ -1413,7 +1473,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         much as one that declares ``cost_rate={"gpu_hours": N}``.
         """
         return any(
-            "gpu_hours" in _charge_rate(w.resources, w.cost_rate) for w in self.spec.workflows
+            "gpu_hours" in _charge_rate(w.resources, w.cost_rate) for w in self._workflows.values()
         )
 
     def _update_load(self, telemetry: Any, tasks: dict | None) -> None:
@@ -1792,7 +1852,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # period, at once otherwise.
         for inst in list(self._active.values()):
             if not inst.future.done() and inst.cancel_mode is None:
-                await self._cancel(inst)
+                if inst.adopted_at is not None and inst.wf_id in self._interrupted:
+                    # The next run follows its program again, so it gets no CANCEL.
+                    self._force_cancel(inst)
+                else:
+                    await self._cancel(inst)
 
         if self._active:
             # asyncio.wait() leaves what is still running to _force_cancel(), which
@@ -1889,14 +1953,19 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
 
     # ── Entry point ──────────────────────────────────────────────────────────
 
+    def stop_listening(self) -> None:
+        """End the telemetry subscription: the run is over, the telemetry may not be."""
+        if self._subscription is not None:
+            self._subscription.close()
+
     async def run(self) -> None:
         logger.info(f"[CM] Campaign {self.name}: starting")
         self._warn_limits_over_budget(self.spec.workflows)
         self._warn_floor_over_limit(self.spec.workflows)
 
         # Task-level accounting needs AsyncFlow telemetry (enable_telemetry=True).
-        if _asyncflow.subscribe(self._telemetry, self._on_task_event):
-            self._tracking_tasks = True
+        self._subscription = _asyncflow.subscribe(self._telemetry, self._on_task_event)
+        self._tracking_tasks = self._subscription is not None
 
         # Attempt checkpoint recovery before any workflows are launched.
         restored = False
@@ -1931,6 +2000,16 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                     kept,
                 )
                 ckpt = None
+            elif ckpt is None and ckpt_path.exists():
+                # It is there but cannot be read.  Kept, because the new run
+                # would overwrite the only record of what was spent.
+                kept = archive_checkpoint(ckpt_path, "unreadable")
+                logger.error(
+                    "[CM] %s: the checkpoint cannot be read — starting from scratch, with "
+                    "nothing spent; it is now %s",
+                    self.name,
+                    kept,
+                )
             if ckpt is not None:
                 self._restore_from_checkpoint(ckpt)
                 restored = True

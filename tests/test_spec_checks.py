@@ -29,9 +29,8 @@ async def _quick(flow) -> None:
 
 
 def _wf(name: str, **kw) -> WorkflowConfig:
-    return WorkflowConfig(
-        name=name, workflow=_quick, spending_limit={"cpu_hours": 1.0}, resources={"cpus": 1}, **kw
-    )
+    amounts = {"spending_limit": {"cpu_hours": 1.0}, "resources": {"cpus": 1}}
+    return WorkflowConfig(name=name, workflow=_quick, **{**amounts, **kw})
 
 
 def _budget(**kw) -> CampaignBudget:
@@ -131,6 +130,7 @@ def test_bad_budget_values_are_rejected(kw) -> None:
         {"min_cost_samples": -1},
         {"max_consecutive_failures": 0},
         {"idle_exit_s": -1.0},
+        {"idle_exit_s": float("nan")},
     ],
 )
 def test_bad_spec_values_are_rejected(kw) -> None:
@@ -150,11 +150,48 @@ def test_bad_spec_values_are_rejected(kw) -> None:
         {"max_start_wait_s": 0},
         {"max_start_wait_s": float("inf")},
         {"cancel_grace_s": -1.0},
+        {"pause_timeout_s": 0},
+        {"pause_timeout_s": float("nan")},
     ],
 )
 def test_bad_workflow_values_are_rejected(kw) -> None:
     with pytest.raises(ValueError):
         _wf("a", **kw)
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"spending_limit": {"cpu_hours": float("inf")}},
+        {"cost_rate": {"cpu_hours": float("nan")}},
+        {"cost_rate": {"cpu_hours": float("inf")}},
+        {"resources": {"cpus": -1}},
+        {"resources": {"gpus": float("nan")}},
+        {"budget_floor": {"cpu_hours": -0.5}},
+        {"budget_floor": {"cpu_hours": float("nan")}},
+    ],
+)
+def test_bad_amounts_are_rejected_and_named(kw) -> None:
+    (field, amounts), *_ = kw.items()
+    with pytest.raises(ValueError, match=rf"{field}\['{next(iter(amounts))}'\]"):
+        _wf("a", **kw)
+
+
+def _chain(*pairs: str) -> list[WorkflowDependency]:
+    return [WorkflowDependency(source=p[0], target=p[1]) for p in pairs]
+
+
+def test_types_that_only_wait_for_each_other_are_rejected() -> None:
+    abc = [_wf("a"), _wf("b"), _wf("c")]
+    with pytest.raises(ValueError, match="'b', 'c'"):
+        _spec(workflows=abc, dependencies=_chain("bc", "cb"))
+    with pytest.raises(ValueError, match="'a'"):
+        _spec(workflows=abc, dependencies=_chain("aa"))
+
+
+def test_a_cycle_that_something_starts_is_accepted() -> None:
+    """Any one source unlocks a type, so a -> b, b <-> c runs."""
+    _spec(workflows=[_wf("a"), _wf("b"), _wf("c")], dependencies=_chain("ab", "bc", "cb"))
 
 
 def test_good_workflow_values_are_accepted() -> None:

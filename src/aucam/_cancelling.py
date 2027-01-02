@@ -123,6 +123,10 @@ class CancelMixin:
                     exc,
                 )
             inst.unsent_signal = signal
+            if signal == CampaignDecision.RESUME:
+                # Nobody would send it again after a restart: better to find the
+                # workflow silent and run it again than to leave it paused.
+                self._paused_ids.discard(inst.wf_id)
             return
         inst.unsent_signal = None
         logger.info(f"[WORKFLOW-{inst.wf_id}] {signal.value} signal sent")
@@ -130,7 +134,9 @@ class CancelMixin:
             if inst.paused:
                 inst.resumed_at = time.time()
             inst.paused = False
+            self._paused_ids.discard(inst.wf_id)
             return
+        self._paused_ids.add(inst.wf_id)
         if inst.paused:
             return  # sent again: its time already runs
         inst.paused = True
@@ -220,9 +226,16 @@ class CancelMixin:
             wfc = self._wf_config(inst.workflow_type)
 
             # Stale reporter — only fires once the workflow has emitted ≥1 report,
-            # and not while it is paused: it has nothing to report then.
+            # and not while it is paused: it has nothing to report then.  Nor for
+            # one followed after a restart: _check_adopted() counts its silence
+            # from the restart and runs it again, which a cancel here would not.
             report = live_reports.get(wf_id)
-            if report is not None and wfc.stale_timeout_s is not None and not inst.paused:
+            if (
+                report is not None
+                and wfc.stale_timeout_s is not None
+                and not inst.paused
+                and inst.adopted_at is None
+            ):
                 gap = now - inst.quiet_since(report.emitted_at)
                 if gap > wfc.stale_timeout_s:
                     logger.warning(

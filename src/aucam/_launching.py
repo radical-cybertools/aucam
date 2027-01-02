@@ -10,6 +10,7 @@ import asyncio
 import dataclasses
 import time
 import uuid
+import weakref
 from typing import Any
 
 from . import _asyncflow
@@ -149,21 +150,26 @@ class LaunchMixin:
         # _fut_box lets _block read its own future after registration
         # completes: by then the engine has given it its tag (unit_tag()).
         _fut_box: list = [None]
+        # The engine keeps every block it was given until it shuts down, and may
+        # run more campaigns: a block must not keep this one in memory.
+        campaign = weakref.ref(self)
 
         async def _block(*a, **kw):
-            inst = self._active.get(wf_id)
+            cm = campaign()
+            inst = cm._active.get(wf_id) if cm is not None else None
             if inst is not None:
                 inst.mark_block_started()
             f = _fut_box[0]
-            if f is not None:
+            if f is not None and cm is not None:
                 block_uid = _asyncflow.unit_tag(f)
                 if block_uid:
-                    self._wf_tags[block_uid] = wf_id
+                    cm._wf_tags[block_uid] = wf_id
                     logger.debug("[BLOCK-TAG] wf=%s block_uid=%s", wf_id, block_uid)
             try:
                 return await body(*a, **kw)
             finally:
-                await self._read_final_report(wf_id)
+                if cm is not None:
+                    await cm._read_final_report(wf_id)
 
         _block.__name__ = body.__name__
         _block.__qualname__ = body.__qualname__
@@ -252,6 +258,7 @@ class LaunchMixin:
         if sized is None:
             return None
         named_limit, resources = sized
+        self._note_full_growth(request, ctx, resources)
         # Keep positive amounts only; run time is limited by max_wall_time_s.
         # Where the policy named none, the default sizing decides: without a
         # limit nothing would be held against the campaign for the run, and
@@ -276,6 +283,32 @@ class LaunchMixin:
                     return None
                 spending_limit[key] = float(floor)
         return Allocation(spending_limit=spending_limit, resources=resources)
+
+    def _note_full_growth(
+        self, request: LaunchRequest, ctx: SizingContext, given: dict[str, float]
+    ) -> None:
+        """Say once per type that its learned CPUs or GPUs are held at max_growth."""
+        wf_type = request.workflow_type
+        growth = getattr(self._policy, "max_growth", SchedulingPolicy.max_growth)
+        for key, peak in ctx.learned_resources.items():
+            start = ctx.start.resources.get(key) if ctx.start else None
+            if not start or key in (request.resources or {}) or wf_type in self._growth_warned:
+                continue
+            wanted = peak * (1.0 + getattr(self._policy, "size_margin", 0.0))
+            if start < given.get(key, 0.0) == growth * start < wanted:
+                self._growth_warned.add(wf_type)
+                logger.warning(
+                    "[CM] %s: workflows of type %r get %g %s, %g times the %g the type "
+                    "declares, and learning gives them no more (the scheduling policy's "
+                    "max_growth). Declare more in resources if they need it, or set learn=False "
+                    "to keep the declared amount.",
+                    self.name,
+                    wf_type,
+                    given[key],
+                    key,
+                    growth,
+                    start,
+                )
 
     def _read_allocation(
         self, alloc: Allocation | None
@@ -361,6 +394,7 @@ class LaunchMixin:
         )
 
         self._wf_tags[wf_id] = wf_id
+        events_from = len(_asyncflow.event_log(self._telemetry))
         charge_rate = _charge_rate(resources, wfc.cost_rate)
         future = self._make_future(wfc, wf_id, request.context, limit, resources, charge_rate)
         inst = _WorkflowInstance(
@@ -377,6 +411,7 @@ class LaunchMixin:
         # so for a type that limits that wait the run clock starts at the
         # launch and its first task event or report corrects it.
         inst.awaits_real_start = wfc.max_start_wait_s is not None
+        inst.events_from = events_from
         self._active[wf_id] = inst
         # A workflow holds its spending limit against the campaign's (like a
         # reservation): it can never spend more.

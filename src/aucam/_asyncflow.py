@@ -105,7 +105,21 @@ async def start_telemetry(flow: Any, checkpoint_path: Any, poll_interval_s: floa
     if start is None:
         _missing("start_telemetry")
         return None
-    return await start(checkpoint_path=checkpoint_path, resource_poll_interval=poll_interval_s)
+    before = telemetry(flow)
+    try:
+        return await start(checkpoint_path=checkpoint_path, resource_poll_interval=poll_interval_s)
+    except Exception as exc:
+        logger.warning(
+            "[ASYNCFLOW] telemetry did not start (%s: %s); the campaign runs without it",
+            type(exc).__name__,
+            exc,
+            exc_info=True,
+        )
+        # The engine keeps its manager before starting it.  Left there, the next
+        # run would take it for telemetry the driver had started.
+        if telemetry(flow) is not before and hasattr(flow, "_telemetry"):
+            flow._telemetry = before
+        return None
 
 
 def _missing(what: str) -> None:
@@ -158,12 +172,31 @@ def telemetry(flow: Any) -> Any:
     return getattr(flow, "telemetry", None)
 
 
-def subscribe(tel: Any, callback: Callable[[Any], None]) -> bool:
-    """Have ``callback`` called with every telemetry event; False if it cannot be."""
+class Subscription:
+    """Passes telemetry events on until it is closed.
+
+    The telemetry has no way to unsubscribe and outlives the campaign on an
+    engine that runs several.  It keeps this small object, not the campaign.
+    """
+
+    def __init__(self, callback: Callable[[Any], None]) -> None:
+        self._callback: Callable[[Any], None] | None = callback
+
+    def __call__(self, event: Any) -> None:
+        if self._callback is not None:
+            self._callback(event)
+
+    def close(self) -> None:
+        self._callback = None
+
+
+def subscribe(tel: Any, callback: Callable[[Any], None]) -> Subscription | None:
+    """Have ``callback`` called with every telemetry event; None if it cannot be."""
     if tel is None or not hasattr(tel, "subscribe"):
-        return False
-    tel.subscribe(callback)
-    return True
+        return None
+    subscription = Subscription(callback)
+    tel.subscribe(subscription)
+    return subscription
 
 
 async def stop_telemetry(tel: Any) -> None:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,6 +20,7 @@ from aucam import (  # noqa: E402
     CampaignController,
     CampaignSpec,
     WorkflowConfig,
+    _asyncflow,
 )
 from tests.engine import program, run_campaign  # noqa: E402
 
@@ -105,3 +107,55 @@ def test_task_counts_reach_the_controller() -> None:
     assert seen, "no observation carried task counts"
     assert set(seen[0]) == {"blocked", "waiting", "submitted", "running"}
     assert max(s["running"] for s in seen) >= 1
+
+
+def test_hours_a_workflow_does_not_report_come_from_its_tasks(monkeypatch) -> None:
+    """It reported its tokens only: its CPU hours are what its tasks measured, as charged."""
+    subscribe = _asyncflow.subscribe
+
+    def with_resources(telemetry, callback):
+        """As an engine whose task events carry the CPUs each task asked for."""
+
+        def relay(event) -> None:
+            fields = ("event_type", "event_time", "task_id", "duration_seconds")
+            copy = SimpleNamespace(**{f: getattr(event, f, None) for f in fields})
+            copy.attributes = dict(getattr(event, "attributes", None) or {})
+            if copy.task_id and str(copy.task_id).startswith("task."):
+                copy.attributes["resources"] = {"cpus": 4}
+            callback(copy)
+
+        return subscribe(telemetry, relay)
+
+    monkeypatch.setattr(_asyncflow, "subscribe", with_resources)
+    results: list = []
+
+    async def work(flow, reporter) -> None:
+        @flow.function_task
+        async def step():
+            await asyncio.sleep(SLEEP_S)
+
+        await step()
+        await reporter.emit(metrics={"llm_tokens": 100})
+        await asyncio.sleep(0.2)  # for the task's end event
+
+    spec = CampaignSpec(
+        name="tokens",
+        budget=CampaignBudget(1, 1, spending={"cpu_hours": 10.0, "llm_tokens": 1000}),
+        controller=CampaignController(goal_type="w", goal_n=1),
+        workflows=[
+            WorkflowConfig(
+                name="w",
+                workflow=work,
+                resources={"cpus": 1},
+                spending_limit={"cpu_hours": 1.0, "llm_tokens": 500},
+                on_completion=results.append,
+            )
+        ],
+        policy_interval_s=0.05,
+        shutdown_timeout_s=5.0,
+    )
+    outcome = asyncio.run(asyncio.wait_for(run_campaign(spec, enable_telemetry=True), timeout=60.0))
+    (result,) = results
+    assert result.spent["llm_tokens"] == outcome.spent["llm_tokens"] == 100
+    assert outcome.spent["cpu_hours"] >= 4 * SLEEP_S / 3600 * 0.8
+    assert result.spent["cpu_hours"] == pytest.approx(outcome.spent["cpu_hours"])

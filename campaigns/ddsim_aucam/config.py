@@ -68,7 +68,7 @@ class ControllerConfig:
 class BudgetConfig:
     max_concurrent: int = 2  # parallel miniapps replicas per campaign
     max_concurrency_per_workflow: int = 1
-    # The allocation's total resources (e.g. {"cpus": 16, "gpus": 4}); required.
+    # What the campaign may spend, per dimension (e.g. {"cpu_hours": 2.0}).
     spending: dict[str, float | None] = field(default_factory=dict)
 
 

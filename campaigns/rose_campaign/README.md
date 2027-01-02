@@ -308,13 +308,14 @@ there; rerunning with the same `--name` resumes from it), `--telemetry-dir`
 and `-v`.
 
 `--engine dragon` is the Delta configuration: set `--account` in
-`delta_sbatch.sh` and `sbatch` it from this folder
-(`SCRIPT=run_rose_baseline.py` for the baseline); `delta_env_setup.sh` exports `ROSE_RUN_DIR`, which
+`delta_sbatch.sh`, export `WORK_DIR`, and `sbatch` it from this folder
+(`SCRIPT=run_rose_baseline.py` for the baseline); `delta_env_setup.sh` exports
+`ROSE_RUN_DIR` (`$WORK_DIR/rose-campaign/runs` unless you set it), which
 `campaign_hpc.yaml` expands. The learners' tasks are in-process Python
 functions, which Dragon runs in its own processes, so they must be able to
-import this directory and reach `ROSE_RUN_DIR`. **Tested only in part**: on one
-node, a job stopped by its time limit completed 262 workflows and saved its
-checkpoint; no job there has run to the end.
+import this directory and reach `ROSE_RUN_DIR`. Tested on one node: a campaign
+delivered all six targets in about 6 minutes, and one stopped part-way went on
+from its checkpoint and delivered them too.
 
 ## Files
 

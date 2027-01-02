@@ -347,3 +347,33 @@ def test_a_ranking_that_arrives_is_never_warned_about(caplog):
         for cycle in range(policy.max_age_cycles + 6):
             policy.select([_ranking_req()], _ctx(cycle=cycle))
     assert not [r for r in caplog.records if "never set a ranking" in r.getMessage()]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        'I used {braces} first. {"rank": ["a"], "value": {}}',
+        '{"note": "a } in a string {", "rank": ["a"], "value": {}}',
+        '{"rank": ["a"], "value": {}} and then {"other": 1}',
+        'An open { and then {"rank": ["a"], "value": {}}',
+    ],
+)
+def test_json_from_is_not_misled_by_other_braces(reply):
+    assert _json_from(reply)["rank"] == ["a"]
+
+
+def test_adr_controller_keeps_a_decision_with_an_unknown_priority(caplog):
+    ctl = ADRController(FakeADR(lambda o: None))
+    actions = [
+        _spawn("a", priority="urgent"),
+        _spawn("b", priority="low"),
+        SimpleNamespace(kind="cancel_task", target_uid="ai.a.1"),
+    ]
+    for _ in range(2):
+        res = ctl.translate(_decision(actions=actions))
+    assert [(r.workflow_type, str(r.priority)) for r in res.launch_requests] == [
+        ("a", "NORMAL"),
+        ("b", "LOW"),
+    ]
+    assert res.decisions == {"ai.a.1": CampaignDecision.CANCEL}
+    assert caplog.text.count("urgent") == 1

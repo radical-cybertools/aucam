@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import _asyncflow
 from ._campaign_support import (
@@ -17,6 +17,8 @@ from ._campaign_support import (
     _WorkflowInstance,
     logger,
 )
+from ._cancelling import _finished_itself
+from .checkpoint import SavedRecord
 from .reporter import clean_report
 from .types import (
     AllocationRecord,
@@ -26,6 +28,30 @@ from .types import (
     WorkflowResult,
     WorkflowStatus,
 )
+
+
+class _RelaunchWait(NamedTuple):
+    """A failing type's wait before its next launch (times on the monotonic clock)."""
+
+    failures: int  # in a row, a round of runs launched together counting once
+    counted_at: float  # when the last of them was counted
+    due: float  # no launch before this
+
+
+def _next_wait(
+    before: _RelaunchWait | None, launched: float, now: float, most: float
+) -> _RelaunchWait:
+    """The wait after one more failure: none at first, then 1, 2, 4 … s up to ``most``.
+
+    It runs from the failed run's launch, so runs that take longer than the wait
+    are not held up.  A run launched before the last failure was counted belongs
+    to the same round and changes nothing.
+    """
+    if before is not None and launched < before.counted_at:
+        return before
+    failures = before.failures + 1 if before is not None else 1
+    wait = min(most, 2.0 ** min(failures - 2, 30)) if failures > 1 else 0.0
+    return _RelaunchWait(failures, now, launched + wait)
 
 
 class FinishMixin:
@@ -104,6 +130,12 @@ class FinishMixin:
         for rec in self._allocations:
             rec.pending = rec.workflow_id in open_ids and not self._done
         return list(self._allocations)
+
+    def _allocation_rows(self) -> list[SavedRecord]:
+        """The history as it is saved and shown, each record converted once."""
+        for rec in self._allocations[len(self._alloc_rows) :]:
+            self._alloc_rows.append(SavedRecord(rec, changing=("credit", "pending")))
+        return self._alloc_rows
 
     def _on_done(self, fut: asyncio.Future, _inst: _WorkflowInstance) -> None:
         """Account for a finished workflow: status, spending, result, hooks.
@@ -316,6 +348,7 @@ class FinishMixin:
             final_metrics,
             extra_keys,
             _inst.reported_spend,
+            events_from=_inst.events_from,
         )
         if rc == 0 and _inst.spending_limit:
             # It finished, so it was not cancelled at its limit (T2) -- but a
@@ -341,9 +374,8 @@ class FinishMixin:
         task_level = _inst.wf_id in self._task_level
         # Any dimension the workflow reported is an exact figure; a report that
         # carries only llm_tokens used to be logged as an estimate.
-        reported = any(final_metrics.get(k) is not None for k in contribution) or any(
-            final_metrics.get(k) is not None for k in ("cpu_hours", "gpu_hours")
-        )
+        hours = ("cpu_hours", "gpu_hours")
+        reported = any(final_metrics.get(k) is not None for k in (*contribution, *hours))
         other = {k: v for k, v in contribution.items() if k not in ("cpu_hours", "gpu_hours")}
         if not task_level:
             self._allocator.record(self.name, contribution)
@@ -361,7 +393,16 @@ class FinishMixin:
             spend_method = "exact"
             spend_source = "wf_reported"
             if task_level:
-                self._compare_spend_sources(_inst, contribution)
+                # Hours it did not report are what its tasks measured, which is
+                # what the campaign was charged, not resources x run time.
+                said = {
+                    k: contribution[k]
+                    for k in hours
+                    if k in contribution and final_metrics.get(k) is not None
+                }
+                measured = self._task_usage.get(_inst.wf_id, {})
+                actual_spent = {**measured, **other, **said}
+                self._compare_spend_sources(_inst, said)
         elif task_level:
             # .get(): a workflow can be marked task-level (TaskCreated) and
             # end before any task was charged (cancelled mid-task, zero
@@ -446,7 +487,8 @@ class FinishMixin:
             self._write_in_background(
                 self._retire_report(
                     _inst,
-                    cancelled=rc == -1,
+                    # FINISH stops it too, though it counts as completed.
+                    stopped=rc == -1 or _inst.finish,
                     clear_first=_inst.signal_sent or _inst.cancel_mode == "graceful",
                 )
             )
@@ -472,25 +514,31 @@ class FinishMixin:
         self._check_quarantine(result, status)
         self._ran_tasks.discard(_inst.wf_id)
         self._check_unchargeable(result, status, spend_source)
+        self._note_relaunch_wait(_inst, status)
         self._count_failure(status)
 
     async def _retire_report(
-        self, inst: _WorkflowInstance, cancelled: bool, clear_first: bool = False
+        self, inst: _WorkflowInstance, stopped: bool, clear_first: bool = False
     ) -> None:
         """Remove a finished workflow's report from the data backend.
 
         A program followed after a restart has no task to cancel, so CANCEL is
         all that can stop it.  It is sent last, because removing the report
-        removes the signal too -- on the HPC backends; LocalDictBackend leaves
-        the signal, which is why the stale one is cleared here rather than
-        relied on to have gone.  Not when AuCaM itself is stopping: the next
-        run follows the program again.
+        removes the signal too.  A backend may leave it, so the old one is
+        cleared first.  Nor to one that has reported done: it
+        would never read it.
+
+        When AuCaM itself is stopping, the next run follows that program again,
+        so it gets no CANCEL and its report stays: it may say "done" by now,
+        which the last policy cycle did not see and the next run has to.
         """
         backend = self.spec.data_backend
+        if inst.adopted_at is not None and inst.wf_id in self._interrupted:
+            return
         await backend.delete_report(inst.wf_id)
         if clear_first:
             await backend.clear_signal(inst.wf_id)
-        if cancelled and inst.adopted_at is not None and inst.wf_id not in self._interrupted:
+        if stopped and inst.adopted_at is not None and not _finished_itself(inst):
             await backend.write_signal(inst.wf_id, CampaignDecision.CANCEL)
 
     # Structural failure: the workflow failed having produced nothing — a bad
@@ -519,9 +567,9 @@ class FinishMixin:
     def _check_quarantine(self, result: WorkflowResult, status: WorkflowStatus) -> None:
         """Set a workflow type aside once it has failed structurally twice.
 
-        A broken type would otherwise be launched again every cycle until the
-        budget ran out, because the only backstop (max_consecutive_failures)
-        ends the whole campaign and is off by default.
+        A broken type would otherwise be launched again until the budget ran
+        out, or until max_consecutive_failures, which is off by default, ended
+        the whole campaign.
         """
         wf_type = result.workflow_type
         if status == WorkflowStatus.COMPLETED:
@@ -749,8 +797,8 @@ class FinishMixin:
         workflow's author fix it.
         """
         measured = dict(self._task_usage.get(_inst.wf_id, {}))
-        for key in ("cpu_hours", "gpu_hours"):
-            said, saw = float(reported.get(key) or 0.0), float(measured.get(key) or 0.0)
+        for key in reported:
+            said, saw = float(reported[key] or 0.0), float(measured.get(key) or 0.0)
             if saw <= 0.0 and said <= 0.0:
                 continue
             scale = max(saw, said)
@@ -765,6 +813,28 @@ class FinishMixin:
                 said,
                 saw,
             )
+
+    def _note_relaunch_wait(self, inst: _WorkflowInstance, status: WorkflowStatus) -> None:
+        """Space out the launches of a type that keeps failing; a success ends the wait."""
+        wf_type = inst.workflow_type
+        if status == WorkflowStatus.COMPLETED:
+            self._relaunch_waits.pop(wf_type, None)
+        elif status == WorkflowStatus.FAILED and self.spec.max_relaunch_wait_s > 0:
+            before = self._relaunch_waits.get(wf_type)
+            now = time.monotonic()
+            wait = _next_wait(before, inst.launched_mono, now, self.spec.max_relaunch_wait_s)
+            self._relaunch_waits[wf_type] = wait
+            if wait.due > now and wf_type not in self._relaunch_logged:
+                self._relaunch_logged.add(wf_type)
+                logger.warning(
+                    "[CM] %s: %r keeps failing: it waits before it is launched again, %.3g s now "
+                    "and longer after every failure, up to %.3g s (max_relaunch_wait_s). "
+                    "Other types are not held up.",
+                    self.name,
+                    wf_type,
+                    wait.due - inst.launched_mono,
+                    self.spec.max_relaunch_wait_s,
+                )
 
     def _count_failure(self, status: WorkflowStatus) -> None:
         """Count failures in a row; end the campaign at max_consecutive_failures."""

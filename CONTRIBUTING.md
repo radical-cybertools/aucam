@@ -102,7 +102,7 @@ CI was judged out of scope for this project, so run them by hand:
 
 ```bash
 # with redis-server on PATH
-AUCAM_REDIS_TESTS=1 pytest -m slow -q        # expect 12 passed
+AUCAM_REDIS_TESTS=1 pytest -m slow -q        # expect 15 passed
 ```
 
 They cover the Redis report path — JSON-only decoding, the shared

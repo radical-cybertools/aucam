@@ -141,5 +141,6 @@ workflows:                  # run_campaign.py only
 
 policy_interval_s: 1.0
 shutdown_timeout_s: 30.0
+max_consecutive_failures: 10   # end the campaign after 10 failed runs in a row
 checkpoint_dir: "${ROSE_RUN_DIR}/checkpoints"
 summary_path: "summaries/"  # <campaign>_summary.txt, in this directory (~ = nowhere)

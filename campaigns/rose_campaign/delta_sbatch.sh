@@ -14,7 +14,7 @@
 #   sbatch delta_sbatch.sh --policy both --seed 1
 #   SCRIPT=run_rose_baseline.py sbatch delta_sbatch.sh --seed 1
 #
-# Set --account, and submit from this folder.  --signal gives AuCaM time to
+# Export WORK_DIR, set --account, and submit from this folder.  --signal gives AuCaM time to
 # write a final checkpoint before the walltime limit kills the job.
 #SBATCH --signal=B:TERM@120
 

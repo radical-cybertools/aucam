@@ -90,6 +90,16 @@ If AuCaM runs inside a program that handles SIGINT and SIGTERM itself, use
 that program. Creating the engine installs handlers that shut it down, so set
 yours after it, with `loop.add_signal_handler()`, which replaces them.
 
+## A type that keeps failing
+
+A type whose workflows keep failing waits before AuCaM launches it again: not
+after its first failure in a row, then 1, 2, 4 … seconds after the launch of the
+run that failed, up to `max_relaunch_wait_s` (60). Workflows that run longer than
+the wait are not held up, and neither are other types. Its requests stay in the
+queue, so the campaign is not idle, and one success ends the wait. Set
+`max_relaunch_wait_s=0` to launch again at once, and `max_consecutive_failures` to
+end the campaign instead.
+
 ## When a type is set aside
 
 AuCaM stops launching a workflow type, and the campaign carries on with the
@@ -203,8 +213,14 @@ running:
   reports, but cannot stop it by force: a CANCEL reaches it only if it checks for
   signals. If no report arrives for
   `stale_timeout_s` (by default 60 s or three policy cycles, whichever is
-  longer), AuCaM assumes it was lost and starts it again. Such a program must end
+  longer), AuCaM assumes it was lost and starts it again. That time counts from the
+  restart, however long AuCaM was away. Such a program must end
   with `aucam-report done`, so that AuCaM knows it has finished.
+- A program that was [paused](#pausing-a-workflow) stays paused. The controller has
+  to send `RESUME`: `obs["paused"]` names the workflows that wait for one. AuCaM
+  cannot tell whether such a program still lives. So when nothing else runs, it
+  waits ten times the `stale_timeout_s` above for the `RESUME` (10 minutes by
+  default), then sends `CANCEL` and starts the program again.
 
 Workflow types that the controller
 [added during the run](controller.md#adding-workflow-types) are not in the

@@ -71,6 +71,7 @@ telemetry, for instance — is present but `None`, so read it with `obs.get()`.
 | `wf_spend` | Each running workflow's spending so far |
 | `learned_cost`, `allocations` | What AuCaM has learned per type, and what each finished workflow got and achieved |
 | `goals_unmet` | Names of the goals not met yet |
+| `paused` | Ids of the workflows that were sent `PAUSE` and not yet `RESUME`, also from before a restart |
 | `quarantined` | Types [set aside](running.md#when-a-type-is-set-aside), each with the reason. Requests for them are dropped, so stop asking for them |
 | `telemetry`, `tasks`, `load` | Node readings, task counts and [load](scheduling.md#keeping-the-backlog-in-hand) |
 

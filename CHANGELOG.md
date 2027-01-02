@@ -11,6 +11,29 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Changed
 
+- ROSE and IMPECCABLE campaigns on Delta keep their runs and checkpoints under `$WORK_DIR`, as the
+  other campaigns do, and no longer under `$SCRATCH`. Export `WORK_DIR` before you submit. Their
+  environments are made with Python 3.13; it was the system's 3.9 when Anaconda did not load.
+- A long campaign no longer slows down with every workflow that finished: its history is converted
+  once for `obs["allocations"]` and the checkpoint, and each telemetry event is read once. The
+  checkpoint holds one line per finished workflow and reads the same.
+- A workflow type that keeps failing waits before it is launched again: 1, 2, 4 … seconds after the
+  second failure in a row, up to `CampaignSpec.max_relaunch_wait_s` (60; 0 turns it off). Runs that
+  failed at once were launched again without a pause, about 90 times a second. A success ends the
+  wait, and other types are not held up.
+- Learned CPUs and GPUs stop at twice what the type declares (`SchedulingPolicy.max_growth`). The
+  25 % margin was added again after every run of a workflow that uses all it is given: 4 CPUs
+  became 11. A type measured to use more than twice still gets what it used.
+- A `CampaignSpec` is refused when it can not work: an amount in `spending_limit`, `cost_rate`,
+  `resources` or `budget_floor` that is negative, NaN or infinite, a `pause_timeout_s` of 0 or less,
+  a NaN or infinite `idle_exit_s` (use `None` for never), and workflow types that can never start
+  because they depend only on each other.
+- The `dev` extra installs the telemetry packages, which the test suite needs.
+- IMPECCABLE campaign: `--cpus` is now `--stage-cpus`, the most CPUs one stage workflow gets. The
+  old name still works. It never limited the CPUs in use at once, so the README no longer draws
+  conclusions from it.
+- The HPC and demo campaigns end after 3 failed runs in a row, and ROSE and IMPECCABLE after 10
+  (`max_consecutive_failures`).
 - **Breaking:** a campaign waits for all of its goals. With both `goal_type` /
   `goal_n` and `Goal` objects from `goals()`, whichever was reached first used to
   end it, with `exit_reason="goals_satisfied"` and the other goal unmet. The count
@@ -140,6 +163,7 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Added
 
+- `obs["paused"]`: the workflows waiting for a `RESUME`, also after a restart.
 - `CampaignOutcome.stop_reasons`: why the controller stopped workflows, per type and with
   how often. The summary file shows it, and now also the types that were set aside, with
   the requests dropped with them, and the types that could never run.
@@ -190,6 +214,52 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Fixed
 
+- Telemetry that does not start is a warning, and the campaign runs without it. The next run on
+  that engine no longer takes the half-started telemetry for the driver's own.
+- An engine that runs several campaigns with its telemetry on no longer keeps every finished one
+  in memory.
+- CPU and GPU hours that a workflow does not report, on an engine that measures its tasks, are what
+  the tasks measured in `WorkflowResult.spent` too. They were `resources` x run time there, and
+  did not add up to what the campaign was charged.
+- The GPU utilization is read when only a type added during the campaign uses GPUs.
+- `ADRController`: an unknown launch priority is NORMAL, with a warning. The whole decision was
+  lost, its cancels too.
+- `LLMSchedulingPolicy` reads a reply with braces inside its strings.
+- A request dropped because its type's `budget_floor` is above what the type is given no longer
+  ends the campaign with `spending_limit` while there is budget left: it could end before
+  `decide()` was ever asked. It ends for its budget only when what is left is below the floor.
+- An `observe()` that returns something other than a dict counts as a controller error, and the
+  built-in one is used. Every cycle failed before, with `controller_errors` at 0.
+- A `LaunchRequest` object that is asked for again while it waits, as in `[request] * 3`, gives
+  one run each time. All but one of them were lost.
+- After a restart, a program of a type with `survives_restart` that died while AuCaM was away
+  is run again however long that was. If its last report was older than `stale_timeout_s`, it
+  was cancelled and its work was dropped.
+- A paused program stays paused over a restart, until the controller sends `RESUME`. AuCaM
+  took its silence for a lost workflow, sent it CANCEL and ran it again from the beginning. If
+  nothing else runs and no `RESUME` comes for ten times `stale_timeout_s` (10 minutes by default),
+  it is run again, as it may have died.
+- A program that AuCaM follows after a restart and that reports `done` just before AuCaM is stopped
+  again counts as completed in the next run. Its report was deleted, and it was run again.
+- FINISH stops a program that AuCaM follows after a restart. It counted as completed, but was
+  never told to stop.
+- Stopping AuCaM no longer sends CANCEL to a program it follows after a restart whose type
+  has a grace period: the next run follows it again.
+- A checkpoint that cannot be read is moved aside as `<name>.unreadable-<time>.json`, with an
+  error in the log. The new run used to overwrite it, and with it the record of what was spent.
+- HPC campaign: after a restart, an interrupted `cmd_sim_worker` is queued again at once. AuCaM
+  waited for its reports, which go to the data store of the run before, and charged the wait.
+- IMPRESS campaign: the even split shares out every free slot one type at a time. With several
+  free at once it gave two to the same type. The README's results are measured again.
+- IMPRESS campaign: a workflow type that is set aside no longer ends a `--multi-arm` campaign
+  because it is listed first, and the results of every type count as progress. `--multi-arm` uses
+  `max_consecutive_failures`, a restart adds to the telemetry file instead of replacing it, and
+  the lines about the mock reach the log.
+- DDSim campaign: a run that ends without a prediction reports no score. It reported one between
+  0 and 1, which could be listed as the best.
+- IMPECCABLE campaign: the paired times of `summarize.py` compare the seeds both arms finished.
+- ROSE and IMPECCABLE campaigns on Delta: the environments hold a copy of Python, which Dragon
+  needs. Make an existing one again.
 - A `stop()` or a SIGTERM is no longer lost on Python 3.11 when it comes just as a workflow
   finishes: `asyncio.wait_for()` swallowed the cancellation there, and the campaign ran on to
   its end. A `stop()` called while `run()` is still starting telemetry is kept too, and ends

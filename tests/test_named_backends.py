@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import gc
 from pathlib import Path
 
 import pytest
@@ -225,6 +226,46 @@ def test_one_engine_runs_several_campaigns_with_telemetry(tmp_path) -> None:
 
     outs = _on_engine(run)
     assert [o.completed for o in outs] == [{"w": 1}, {"w": 1}]
+
+
+def test_a_finished_campaign_is_not_kept_by_the_engines_telemetry() -> None:
+    pytest.importorskip("opentelemetry.sdk")
+    from aucam.campaign import _CampaignInstance  # noqa: PLC0415
+
+    async def run(flow):
+        telemetry = await flow.start_telemetry()
+        for n in range(3):
+            await CampaignManager(flow).run(_spec(_wf("w", _noop), name=f"c{n}"))
+        await asyncio.sleep(0)
+        gc.collect()
+        kept = [o for o in gc.get_objects() if type(o) is _CampaignInstance]
+        names = sorted(k.name for k in kept)
+        await telemetry.stop()
+        return names
+
+    gc.collect()
+    assert _on_engine(run) == []
+
+
+def test_telemetry_that_does_not_start_does_not_stop_the_campaign(monkeypatch, caplog) -> None:
+    pytest.importorskip("opentelemetry.sdk")
+    from rhapsody.telemetry.manager import TelemetryManager  # noqa: PLC0415
+
+    async def broken(self) -> None:
+        raise OSError("no space left on device")
+
+    async def run(flow):
+        manager = CampaignManager(flow, enable_telemetry=True)
+        with monkeypatch.context() as m:
+            m.setattr(TelemetryManager, "start", broken)
+            first = await manager.run(_spec(_wf("w", _noop), name="one"))
+        left = flow.telemetry  # what the next run would take for the user's own
+        return first, left, await manager.run(_spec(_wf("w", _noop), name="two"))
+
+    first, left, second = _on_engine(run)
+    assert first.completed == second.completed == {"w": 1}
+    assert left is None
+    assert "no space left on device" in caplog.text
 
 
 def test_aucam_itself_never_creates_or_shuts_down_an_engine() -> None:

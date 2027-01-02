@@ -221,6 +221,7 @@ class CampaignConfig:
     workflows: WorkflowsConfig = field(default_factory=WorkflowsConfig)
     policy_interval_s: float = 1.0
     shutdown_timeout_s: float = 30.0
+    max_consecutive_failures: int | None = 10
     checkpoint_dir: str | None = None
     # Where AuCaM writes the end-of-campaign summary: a directory (a trailing
     # / marks one) gets "<campaign>_summary.txt", any other path is the

@@ -16,7 +16,7 @@ import json
 import logging
 import os
 import time
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +80,48 @@ class QueuedRequestRecord:
     exact: bool = False  # LaunchRequest.exact
 
 
+class SavedRecord:
+    """A dataclass record as a dict and as JSON, kept until the record changes.
+
+    The allocation history has one for every workflow that ever finished, and is
+    read and saved in every policy cycle, while ``changing`` -- the only fields
+    that change -- move for few of them.
+    """
+
+    __slots__ = ("_changing", "_data", "_line", "_record", "_values")
+
+    def __init__(self, record: Any, changing: tuple[str, ...]) -> None:
+        self._record, self._changing = record, changing
+        self._values: tuple | None = None
+        self._data: dict[str, Any] = {}
+        self._line: str | None = None
+
+    def data(self) -> dict[str, Any]:
+        values = tuple(getattr(self._record, name) for name in self._changing)
+        if values != self._values:
+            self._values, self._line = values, None
+            self._data = asdict(self._record)
+        return self._data
+
+    def line(self) -> str:
+        data = self.data()
+        if self._line is None:
+            self._line = json.dumps(data, default=_json_default)
+        return self._line
+
+
+class SavedRecords(list):
+    """Records as dicts, with the JSON of each in ``lines`` (None: not known)."""
+
+    lines: list[str] | None = None
+
+    @classmethod
+    def of(cls, records: list[SavedRecord]) -> SavedRecords:
+        out = cls(r.data() for r in records)
+        out.lines = [r.line() for r in records]
+        return out
+
+
 @dataclass
 class CampaignCheckpoint:
     """Snapshot of a campaign's mutable runtime state."""
@@ -94,7 +136,8 @@ class CampaignCheckpoint:
     # Active workflows at checkpoint time
     active: list[ActiveWorkflowRecord] = field(default_factory=list)
 
-    # wf_ids that were paused (PAUSE signal sent, RESUME not yet sent)
+    # wf_ids, of those in ``active``, that were paused (PAUSE signal sent, RESUME
+    # not yet sent): a restart that follows one goes on waiting for its RESUME
     paused_wf_ids: list[str] = field(default_factory=list)
 
     # DAG dependency unlock state: target workflow types whose lock was already
@@ -241,7 +284,22 @@ def serialize_checkpoint(ckpt: CampaignCheckpoint) -> str:
     another thread: serializing there would walk dicts the loop keeps
     changing.
     """
-    return json.dumps(_to_json(ckpt), indent=2, default=_json_default)
+    # The two lists that grow with every finished workflow are added as text:
+    # walking them record by record each time made a long campaign slow.
+    lines = getattr(ckpt.allocations, "lines", None)
+    if lines is None:
+        lines = [json.dumps(r, default=_json_default) for r in ckpt.allocations]
+    grown = {
+        "dep_triggered": json.dumps(ckpt.dep_triggered, default=_json_default),
+        "allocations": "[\n    " + ",\n    ".join(lines) + "\n  ]",
+    }
+    bare = replace(ckpt, **{name: [] for name in grown})
+    text = json.dumps(_to_json(bare), indent=2, default=_json_default)
+    for name, rows in grown.items():
+        # Two spaces deep is a field of the checkpoint itself, and a string
+        # cannot hold a line break, so this is found once.
+        text = text.replace(f'\n  "{name}": []', f'\n  "{name}": {rows}', 1)
+    return text
 
 
 def archive_checkpoint(path: Path | str, label: str) -> Path | None:
