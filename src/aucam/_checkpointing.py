@@ -382,8 +382,31 @@ class CheckpointMixin:
         future.add_done_callback(lambda f, i=inst: self._on_done(f, i))
         logger.info(f"[CKPT] {self.name}: adopted {rec.wf_id}, still running before the restart")
 
+    # A paused program that is all there is left is given up after this many times
+    # the silence that counts as lost (10 min by default).
+    PAUSED_PATIENCE = 10
+
+    def _note_only_paused(self, now: float) -> None:
+        """Keep the time since when nothing runs but paused, followed programs."""
+        if self._active and all(
+            i.paused and i.adopted_at is not None and not i.future.done()
+            for i in self._active.values()
+        ):
+            if self._only_paused_since is None:
+                self._only_paused_since = now
+        else:
+            self._only_paused_since = None
+            self._only_paused_logged = False
+
     def _check_adopted(self, live_reports: dict, now: float) -> None:
-        """Finish adopted workflows on their "done" report; give up on silent ones."""
+        """Finish adopted workflows on their "done" report; give up on silent ones.
+
+        A paused one is silent because AuCaM asked it to be, so only its RESUME
+        starts its clock.  But it may have died, and nothing would show that:
+        where no other workflow runs, the campaign would wait for good if the
+        controller never sends one.  So that wait has a limit.
+        """
+        self._note_only_paused(now)
         for wf_id, inst in list(self._active.items()):
             if inst.adopted_at is None or inst.future.done():
                 continue
@@ -395,10 +418,29 @@ class CheckpointMixin:
                 else:
                     inst.future.set_exception(subprocess.CalledProcessError(rc, inst.workflow_type))
                 continue
-            if inst.paused:
-                continue  # silent because AuCaM asked it to be
             wfc = self._wf_config(inst.workflow_type)
             timeout = wfc.stale_timeout_s or max(60.0, 3 * self.spec.policy_interval_s)
+            if inst.paused:
+                since = self._only_paused_since
+                if since is None or now - since <= timeout:
+                    continue
+                limit = self.PAUSED_PATIENCE * timeout
+                if now - since <= limit:
+                    if not self._only_paused_logged:
+                        self._only_paused_logged = True
+                        logger.warning(
+                            "[CM] %s: only programs paused before the restart are left (%s). "
+                            "They wait for the controller's RESUME (obs['paused'] names them); "
+                            "without one within %g s they are run again",
+                            self.name,
+                            ", ".join(self._active),
+                            limit,
+                        )
+                    continue
+                self._give_up(
+                    inst, f"paused, and no RESUME for {limit:g}s with nothing else running"
+                )
+                continue
             last = report.emitted_at if report is not None else None
             fresh = last is not None and last > inst.adopted_at - timeout
             quiet_since = inst.quiet_since(last if fresh else inst.adopted_at)
@@ -407,21 +449,24 @@ class CheckpointMixin:
                 logger.info(f"[WORKFLOW-{wf_id}] adopted, silent since its CANCEL — ended")
                 inst.future.cancel()
             elif now - quiet_since > timeout:
-                # It died with AuCaM after all: charge what it reported, run it again.
-                logger.warning(
-                    f"[WORKFLOW-{wf_id}] adopted, but no report for {timeout:g}s — "
-                    f"treated as lost and queued again"
-                )
-                self._stale_cancels += 1
-                inst.cancel_mode = "forced"
-                inst.future.cancel()
-                self.enqueue(
-                    dataclasses.replace(
-                        inst.request,
-                        context={**inst.request.context, "recovered_from": wf_id},
-                        requester="cm:recovery",
-                    )
-                )
+                self._give_up(inst, f"no report for {timeout:g}s")
+
+    def _give_up(self, inst: _WorkflowInstance, why: str) -> None:
+        """An adopted workflow died with AuCaM after all: charge what it reported,
+        run it again.  If it does live, it is sent CANCEL (_retire_report)."""
+        logger.warning(
+            f"[WORKFLOW-{inst.wf_id}] adopted, but {why} — treated as lost and queued again"
+        )
+        self._stale_cancels += 1
+        inst.cancel_mode = "forced"
+        inst.future.cancel()
+        self.enqueue(
+            dataclasses.replace(
+                inst.request,
+                context={**inst.request.context, "recovered_from": inst.wf_id},
+                requester="cm:recovery",
+            )
+        )
 
     def _restore_ranges(self, ranges: Any, what: str) -> dict[str, list[float]]:
         """`ranges` as [min, max] pairs of numbers, dropping what is not one."""

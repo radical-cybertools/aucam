@@ -236,7 +236,11 @@ breaking changes below mean for a campaign, and what to change.
   is run again however long that was. If its last report was older than `stale_timeout_s`, it
   was cancelled and its work was dropped.
 - A paused program stays paused over a restart, until the controller sends `RESUME`. AuCaM
-  took its silence for a lost workflow, sent it CANCEL and ran it again from the beginning.
+  took its silence for a lost workflow, sent it CANCEL and ran it again from the beginning. If
+  nothing else runs and no `RESUME` comes for ten times `stale_timeout_s` (10 minutes by default),
+  it is run again, as it may have died.
+- A program that AuCaM follows after a restart and that reports `done` just before AuCaM is stopped
+  again counts as completed in the next run. Its report was deleted, and it was run again.
 - FINISH stops a program that AuCaM follows after a restart. It counted as completed, but was
   never told to stop.
 - Stopping AuCaM no longer sends CANCEL to a program it follows after a restart whose type

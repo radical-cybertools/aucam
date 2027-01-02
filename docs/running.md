@@ -217,7 +217,10 @@ running:
   restart, however long AuCaM was away. Such a program must end
   with `aucam-report done`, so that AuCaM knows it has finished.
 - A program that was [paused](#pausing-a-workflow) stays paused. The controller has
-  to send `RESUME`: `obs["paused"]` names the workflows that wait for one.
+  to send `RESUME`: `obs["paused"]` names the workflows that wait for one. AuCaM
+  cannot tell whether such a program still lives. So when nothing else runs, it
+  waits ten times the `stale_timeout_s` above for the `RESUME` (10 minutes by
+  default), then sends `CANCEL` and starts the program again.
 
 Workflow types that the controller
 [added during the run](controller.md#adding-workflow-types) are not in the

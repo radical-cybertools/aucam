@@ -1051,7 +1051,7 @@ def main() -> int:
     # A controller that wakes less often than its workflows report cannot see a
     # run in flight, so every per-cycle capability silently does nothing and the
     # arm still produces a plausible-looking number. campaign.yaml ships 5.0,
-    # which suits Delta; a mock run lasts ~1.4 s. This is the single
+    # which suits Delta; a mock run lasts ~0.9 s. This is the single
     # misconfiguration that most easily invalidates a sweep, so it is loud.
     if args.multi_arm and ccfg.policy_interval_s > args.report_interval_s:
         logger.warning(

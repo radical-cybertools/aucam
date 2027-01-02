@@ -26,10 +26,16 @@ class WorkflowQueue:
         self._heap: list[tuple] = []
         self._age_threshold_s = age_threshold_s
         self._seq = 0
+        self._ids: set[int] = set()  # id() of every queued request
+
+    def __contains__(self, request: LaunchRequest) -> bool:
+        """Is this very object queued?  An equal one does not count."""
+        return id(request) in self._ids
 
     def push(self, request: LaunchRequest) -> None:
         pri = PRIORITY_RANK[request.priority]
         heapq.heappush(self._heap, (pri, request.enqueued_at, self._seq, request))
+        self._ids.add(id(request))
         self._seq += 1
 
     def pop(self) -> LaunchRequest | None:
@@ -37,6 +43,7 @@ class WorkflowQueue:
         if not self._heap:
             return None
         _, _, _, req = heapq.heappop(self._heap)
+        self._ids.discard(id(req))
         return req
 
     def peek(self) -> LaunchRequest | None:
@@ -73,6 +80,7 @@ class WorkflowQueue:
                 new_heap.append(entry)
         heapq.heapify(new_heap)
         self._heap = new_heap
+        self._ids -= to_remove
         return removed
 
     def snapshot(self) -> QueueSnapshot:
@@ -109,6 +117,7 @@ class WorkflowQueue:
             return False
         heapq.heapify(new_heap)
         self._heap = new_heap
+        self._ids.discard(target)
         return True
 
     def entries(self) -> list[tuple[LaunchRequest, LaunchPriority]]:
@@ -124,6 +133,7 @@ class WorkflowQueue:
         """Discard all queued requests. Returns the number removed."""
         n = len(self._heap)
         self._heap = []
+        self._ids.clear()
         return n
 
     def __bool__(self) -> bool:

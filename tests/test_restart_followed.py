@@ -108,7 +108,7 @@ def _run(tmp_path, ctl, store, *, stale=0.3, grace=0.0, stop_after=None, feed=No
 
     async def go():
         async with engine() as flow:
-            cm = CampaignManager(flow)
+            cm = ctl.manager = CampaignManager(flow)
             task = asyncio.create_task(cm.run(spec))
             feeder = asyncio.create_task(feed(store)) if feed else None
             if stop_after is not None:
@@ -191,6 +191,58 @@ def test_a_paused_program_that_died_runs_again_once_resumed(tmp_path) -> None:
     _write(tmp_path, paused=True)
     _, launched = _run(tmp_path, ctl, store)
     assert [c["recovered_from"] for c in launched] == [WF]
+
+
+def test_a_paused_program_nobody_resumes_does_not_hold_the_campaign(tmp_path, caplog) -> None:
+    """It may have died: with nothing else running, the wait for a RESUME has a limit."""
+    store, ctl = Store(), Ctl()
+    store.reports[WF] = _report()
+    _write(tmp_path, paused=True)
+    outcome, launched = _run(tmp_path, ctl, store, stale=0.1)
+    assert outcome.exit_reason == "campaign_idle"
+    assert [c["recovered_from"] for c in launched] == [WF]
+    assert store.sent == [(WF, CANCEL)]  # in case it lives
+    said = [r for r in caplog.records if "without one within" in r.getMessage()]
+    assert len(said) == 1
+
+
+def test_a_paused_program_waits_while_others_run(tmp_path) -> None:
+    store, ctl = Store(), Ctl(cycles=40)
+    store.reports[WF] = _report()
+    _write(tmp_path, paused=True)
+    other = ActiveWorkflowRecord("kept.sim.2", "sim", time.time())
+    path = checkpoint_path(str(tmp_path), "kept")
+    ckpt = read_checkpoint(path)
+    ckpt.active.append(other)
+    write_checkpoint(path, ckpt)
+
+    async def feed(s) -> None:  # the other program goes on reporting
+        while True:
+            s.reports[other.wf_id] = WorkflowReport(other.wf_id, 1.0, {}, time.time())
+            await asyncio.sleep(0.02)
+
+    _, launched = _run(tmp_path, ctl, store, stale=0.1, feed=feed)
+    assert launched == [] and ctl.paused[-1] == [WF]
+
+
+def test_done_reported_just_before_aucam_stops_reaches_the_next_run(tmp_path) -> None:
+    """The last policy cycle had not seen it, and stopping removed the report."""
+    store = Store()
+    store.reports[WF] = _report()
+    _write(tmp_path)
+
+    class StopsAfterDone(Ctl):
+        def decide(self, obs: dict) -> PolicyResult:
+            store.reports[WF] = _report(done=True, returncode=0)  # after it was read
+            self.manager.stop()
+            return super().decide(obs)
+
+    _run(tmp_path, StopsAfterDone(), store, stale=30.0)
+    assert WF in store.reports
+    ctl = Ctl()
+    _, launched = _run(tmp_path, ctl, store, stale=30.0)
+    assert launched == []
+    assert [(r.workflow_id, r.returncode) for r in ctl.results] == [(WF, 0)]
 
 
 @pytest.mark.parametrize("grace", [0.0, 0.2])

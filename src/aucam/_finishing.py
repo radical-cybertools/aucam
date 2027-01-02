@@ -525,20 +525,20 @@ class FinishMixin:
         A program followed after a restart has no task to cancel, so CANCEL is
         all that can stop it.  It is sent last, because removing the report
         removes the signal too.  A backend may leave it, so the old one is
-        cleared first.  Not when AuCaM itself is stopping: the next
-        run follows the program again.  Nor to one that has reported done: it
+        cleared first.  Nor to one that has reported done: it
         would never read it.
+
+        When AuCaM itself is stopping, the next run follows that program again,
+        so it gets no CANCEL and its report stays: it may say "done" by now,
+        which the last policy cycle did not see and the next run has to.
         """
         backend = self.spec.data_backend
+        if inst.adopted_at is not None and inst.wf_id in self._interrupted:
+            return
         await backend.delete_report(inst.wf_id)
         if clear_first:
             await backend.clear_signal(inst.wf_id)
-        if (
-            stopped
-            and inst.adopted_at is not None
-            and inst.wf_id not in self._interrupted
-            and not _finished_itself(inst)
-        ):
+        if stopped and inst.adopted_at is not None and not _finished_itself(inst):
             await backend.write_signal(inst.wf_id, CampaignDecision.CANCEL)
 
     # Structural failure: the workflow failed having produced nothing — a bad

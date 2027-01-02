@@ -14,12 +14,14 @@ from aucam import (
     CampaignBudget,
     CampaignController,
     CampaignSpec,
+    LaunchRequest,
     WorkflowConfig,
 )
 from aucam import checkpoint as ckpt_mod
 from aucam.budget import BudgetAllocator
 from aucam.campaign import _CampaignInstance
 from aucam.checkpoint import _from_json, serialize_checkpoint
+from aucam.queue import WorkflowQueue
 
 
 async def _work(flow) -> None: ...
@@ -102,6 +104,49 @@ def test_a_controller_may_change_the_list_it_is_given() -> None:
     obs.pop()
     again = inst._allocation_dicts()
     assert [r["credit"] for r in again] == [0.0, 0.0, 0.0] and "mine" not in again[1]
+
+
+def test_a_controller_may_change_the_dicts_inside_it() -> None:
+    """They were the saved ones: a unit conversion in place reached the checkpoint."""
+    inst = _instance(2)
+    obs = inst._allocation_dicts()
+    obs[0]["spent"]["cpu_hours"] *= 3600
+    obs[1]["spending_limit"]["mine"] = {1, 2}  # JSON cannot hold it
+    saved = json.loads(serialize_checkpoint(inst._build_checkpoint()))["allocations"]
+    assert saved == inst._allocation_dicts()
+    assert saved[0]["spent"] == {"cpu_hours": 0.5}
+    assert saved[1]["spending_limit"] == {"cpu_hours": 1.0}
+
+
+def test_adding_a_request_does_not_go_through_the_queue(monkeypatch) -> None:
+    inst = _instance(0)
+
+    def no(self):
+        raise AssertionError("walked the queue")
+
+    monkeypatch.setattr(WorkflowQueue, "candidates", no)
+    request = LaunchRequest.make("w")
+    for _ in range(3):
+        inst.enqueue(request)
+    monkeypatch.undo()
+    queued = inst._queue.candidates()
+    assert len({id(r) for r in queued}) == 3
+
+
+def test_the_queue_knows_which_objects_it_holds() -> None:
+    a, b, c, d = (LaunchRequest.make(t) for t in "xxyz")
+    q = WorkflowQueue()
+    for r in (a, b, c, d):
+        q.push(r)
+    assert all(r in q for r in (a, b, c, d)) and LaunchRequest.make("x") not in q
+    assert q.pop() is a and a not in q
+    q.remove_request(b)
+    q.remove_by_type("y", 1)
+    assert b not in q and c not in q and d in q
+    q.clear()
+    assert d not in q
+    q.push(a)
+    assert a in q
 
 
 class _Log(list):

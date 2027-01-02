@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import logging
 import math
 import threading
 import time
@@ -209,6 +210,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         self._relaunch_waits: dict[str, _RelaunchWait] = {}
         self._relaunch_logged: set[str] = set()
         self._growth_warned: set[str] = set()  # types held at the policy's max_growth
+        self._floor_warned: set[str] = set()  # types dropped for their budget_floor
         self._limit_warned: set[str] = set()  # types with a request limit of 0 or less
         # Workflow types set aside because they failed structurally: type -> why.
         # Not checkpointed, so a restart gives every type another chance.
@@ -228,6 +230,10 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
         # Workflows told to PAUSE and not yet to RESUME, for the checkpoint.  By id,
         # not read off the instances: one that stopping AuCaM interrupted has none.
         self._paused_ids: set[str] = set()
+        # Since when nothing runs but paused programs followed after a restart,
+        # and whether that was said (see _check_adopted).
+        self._only_paused_since: float | None = None
+        self._only_paused_logged = False
         # Checkpoints: sequence of the latest one built and written (see _write_ckpt).
         self._ckpt_seq = 0
         self._ckpt_written = 0
@@ -393,7 +399,7 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     def _is_waiting(self, request: LaunchRequest) -> bool:
         """Is this very object queued, or held by a dependency, already?"""
         held = self._dep_pending.get(request.workflow_type, ())
-        return any(r is request for r in (*self._queue.candidates(), *held))
+        return request in self._queue or any(r is request for r in held)
 
     # ── Internals ────────────────────────────────────────────────────────────
 
@@ -795,11 +801,16 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
                         # about what is left: others may run, and so may this
                         # type when a request names enough for it.
                         dropped += 1
-                    logger.info(
+                    # Once as a warning: a controller that asks again every cycle
+                    # gets nothing, and with idle_exit_s=None it never ends.
+                    first = req.workflow_type not in self._floor_warned
+                    self._floor_warned.add(req.workflow_type)
+                    logger.log(
+                        logging.WARNING if first else logging.INFO,
                         f"[SCHEDULER-{self.name}] DROP {req.workflow_type}: "
                         f"spending_limit[{dim}]="
                         f"{alloc.spending_limit.get(dim, 0.0):.4g} < "
-                        f"budget_floor {floor_val:.4g}"
+                        f"budget_floor {floor_val:.4g}",
                     )
                     return "dropped"
             cost = self._held_estimate(req, alloc.spending_limit)
@@ -1001,7 +1012,11 @@ class _CampaignInstance(AccountingMixin, LaunchMixin, FinishMixin, CheckpointMix
     def _allocation_dicts(self) -> list[dict]:
         """obs["allocations"]: a dict for each record, the controller's to change."""
         self._allocation_history()  # sets ``pending``
-        return [dict(row.data()) for row in self._allocation_rows()]
+        return [
+            # The dicts inside too: the checkpoint is written from these rows.
+            {k: dict(v) if isinstance(v, dict) else v for k, v in row.data().items()}
+            for row in self._allocation_rows()
+        ]
 
     def _collect_telemetry(self) -> TelemetrySnapshot:
         running_wall_s = {wf_id: inst.run_seconds() for wf_id, inst in self._active.items()}

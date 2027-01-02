@@ -227,6 +227,33 @@ def test_a_floor_above_the_types_limit_is_warned_about(caplog) -> None:
     assert any("budget_floor" in r.getMessage() for r in caplog.records)
 
 
+def test_requests_dropped_for_their_floor_are_warned_about_once(caplog) -> None:
+    """A request below the floor is dropped each time the controller asks."""
+
+    class Asks(CampaignController):
+        n = 0
+
+        def decide(self, obs):
+            self.n += 1
+            res = super().decide(obs)
+            res.launch_requests = [LaunchRequest.make("w", spending_limit={"cpu_hours": 0.1})]
+            res.terminate = self.n >= 5
+            return res
+
+    wf = _type(
+        cheap,
+        name="w",
+        spending_limit={"cpu_hours": 2.0},
+        budget_floor={"cpu_hours": 1.0},
+        launch_on_start=False,
+    )
+    with caplog.at_level(logging.INFO, logger="aucam.campaign"):
+        asyncio.run(asyncio.wait_for(run_campaign(_spec(Asks(), [wf])), 20))
+    drops = [r.levelno for r in caplog.records if "DROP w" in r.getMessage()]
+    assert len(drops) > 1
+    assert drops == [logging.WARNING] + [logging.INFO] * (len(drops) - 1)
+
+
 def test_a_floor_at_or_below_the_limit_is_not_warned_about(caplog) -> None:
     spec = _spec(
         CampaignController(launch=["w"], goal_type="w", goal_n=1),
