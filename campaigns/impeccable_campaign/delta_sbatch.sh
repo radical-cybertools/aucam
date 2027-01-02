@@ -9,7 +9,7 @@
 #SBATCH --output=impeccable-campaign-%j.out
 #
 # Run the IMPECCABLE campaign on Delta; arguments pass through to
-# run_campaign.py.  Set --account, and calibrate kernel_s_per_rep in
+# run_campaign.py.  Export WORK_DIR, set --account, and calibrate kernel_s_per_rep in
 # campaign_hpc.yaml, and submit from this folder.  --signal gives AuCaM time to
 # write a final checkpoint before the walltime limit kills the job.
 #SBATCH --signal=B:TERM@120

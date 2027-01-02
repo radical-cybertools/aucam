@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Environment for the IMPECCABLE campaign on Delta (NSF ACCESS, NCSA).
 #
+#   export WORK_DIR=<your_work_dir>
 #   source delta_env_setup.sh
 #
 # Sets the variables campaign_hpc.yaml expands: IMPECCABLE_DIR (the mini-app's
@@ -24,7 +25,7 @@ fi
 source "$IMPECCABLE_VENV/bin/activate"
 
 export IMPECCABLE_DIR="${IMPECCABLE_DIR:-$HOME/workflow-mini-apps/examples/agentic-impeccable}"
-export IMPECCABLE_RUN_DIR="${IMPECCABLE_RUN_DIR:-$SCRATCH/impeccable-campaign}"
+export IMPECCABLE_RUN_DIR="${IMPECCABLE_RUN_DIR:-${WORK_DIR:?set WORK_DIR, or IMPECCABLE_RUN_DIR}/impeccable-campaign}"
 mkdir -p "$IMPECCABLE_RUN_DIR"
 
 echo "IMPECCABLE_DIR     = $IMPECCABLE_DIR"

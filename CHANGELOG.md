@@ -11,6 +11,8 @@ breaking changes below mean for a campaign, and what to change.
 
 ### Changed
 
+- ROSE and IMPECCABLE campaigns on Delta keep their runs and checkpoints under `$WORK_DIR`, as the
+  other campaigns do, and no longer under `$SCRATCH`. Export `WORK_DIR` before you submit.
 - A long campaign no longer slows down with every workflow that finished: its history is converted
   once for `obs["allocations"]` and the checkpoint, and each telemetry event is read once. The
   checkpoint holds one line per finished workflow and reads the same.

@@ -51,7 +51,6 @@ def _job(tmp_path: Path, name: str, submit_from: Path, dragon: str, **env: str):
         env={
             "PATH": f"{stubs}:{os.environ['PATH']}",
             "HOME": str(tmp_path),
-            "SCRATCH": str(tmp_path / "scratch"),
             "SLURM_JOB_ID": "1",
             "SLURM_NNODES": "1",
             "SLURM_SUBMIT_DIR": str(submit_from),
@@ -102,6 +101,23 @@ def test_job_with_the_concurrent_engine(tmp_path, name) -> None:
     assert job.returncode == 7, out
     args = (tmp_path / "python.args").read_text().split()
     assert args[args.index("--engine") + 1] == "concurrent"
+
+
+@pytest.mark.parametrize("name", ["impeccable_campaign", "rose_campaign"])
+def test_runs_are_kept_under_the_work_dir(tmp_path, name) -> None:
+    """Also with $SCRATCH set, which has a quota of its own."""
+    job = _job(tmp_path, name, CAMPAIGNS / name, "exit 0", SCRATCH=str(tmp_path / "scratch"))
+    out, _ = job.communicate(timeout=30)
+    assert job.returncode == 0, out
+    made = [d.name for d in tmp_path.iterdir() if d.is_dir()]
+    assert name.replace("_", "-") in made and "scratch" not in made
+
+
+@pytest.mark.parametrize("name", ["impeccable_campaign", "rose_campaign"])
+def test_a_job_without_a_work_dir_says_so(tmp_path, name) -> None:
+    job = _job(tmp_path, name, CAMPAIGNS / name, "exit 0", WORK_DIR="")
+    out, _ = job.communicate(timeout=30)
+    assert job.returncode != 0 and "set WORK_DIR" in out
 
 
 @pytest.mark.skipif(shutil.which("pkill") is None, reason="needs pkill")

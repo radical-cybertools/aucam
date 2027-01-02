@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Environment for the ROSE campaign on Delta (NSF ACCESS, NCSA).
 #
+#   export WORK_DIR=<your_work_dir>
 #   source delta_env_setup.sh
 #
 # Sets ROSE_RUN_DIR, which campaign_hpc.yaml expands: the learners' state,
@@ -23,7 +24,7 @@ fi
 # shellcheck disable=SC1091
 source "$ROSE_VENV/bin/activate"
 
-export ROSE_RUN_DIR="${ROSE_RUN_DIR:-$SCRATCH/rose-campaign/runs}"
+export ROSE_RUN_DIR="${ROSE_RUN_DIR:-${WORK_DIR:?set WORK_DIR, or ROSE_RUN_DIR}/rose-campaign/runs}"
 mkdir -p "$ROSE_RUN_DIR"
 
 echo "ROSE_RUN_DIR = $ROSE_RUN_DIR"
