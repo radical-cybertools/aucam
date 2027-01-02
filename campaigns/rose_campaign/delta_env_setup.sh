@@ -11,11 +11,16 @@
 set -u
 
 module reset >/dev/null 2>&1 || true
-module load anaconda3_cpu >/dev/null 2>&1 || true
+module load python/3.13.5-gcc13.3.1 || true  # checked below
 
 # The venv holding aucam, rose, radical.asyncflow, rhapsody and numpy.
 : "${ROSE_VENV:=$HOME/ve/rose-campaign}"
 if [ ! -d "$ROSE_VENV" ]; then
+    if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+        echo "ERROR: AuCaM needs Python 3.11 or newer, and python3 is $(python3 --version)" >&2
+        # shellcheck disable=SC2317
+        return 1 2>/dev/null || exit 1
+    fi
     echo "creating $ROSE_VENV"
     # --copies: Dragon resolves links, and with a linked python its workers
     # would start the system one, outside this environment.

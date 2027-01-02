@@ -114,6 +114,34 @@ def test_runs_are_kept_under_the_work_dir(tmp_path, name) -> None:
 
 
 @pytest.mark.parametrize("name", ["impeccable_campaign", "rose_campaign"])
+def test_no_environment_is_made_with_a_python_too_old_for_aucam(tmp_path, name) -> None:
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    _stub(stubs / "module", f'echo "$@" >> "{tmp_path}/modules"')
+    # As /usr/bin/python3 on Delta: the version check fails.
+    _stub(
+        stubs / "python3",
+        f'case "$1" in -c) exit 1;; --version) echo Python 3.9.21;; '
+        f'*) echo "$@" > "{tmp_path}/made";; esac',
+    )
+    done = subprocess.run(
+        ["bash", "-c", "source ./delta_env_setup.sh"],
+        cwd=CAMPAIGNS / name,
+        env={
+            "PATH": f"{stubs}:{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "WORK_DIR": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert done.returncode != 0 and "3.11" in done.stderr and "3.9.21" in done.stderr
+    assert not (tmp_path / "made").exists()
+    assert "load python/3." in (tmp_path / "modules").read_text()
+
+
+@pytest.mark.parametrize("name", ["impeccable_campaign", "rose_campaign"])
 def test_a_job_without_a_work_dir_says_so(tmp_path, name) -> None:
     job = _job(tmp_path, name, CAMPAIGNS / name, "exit 0", WORK_DIR="")
     out, _ = job.communicate(timeout=30)
